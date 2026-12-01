@@ -12,6 +12,7 @@ type CreateUserRequest = {
   internal_finance_enabled?: unknown;
   production_approval_enabled?: unknown;
   production_operations_enabled?: unknown;
+  supplier_list_management_enabled?: unknown;
 };
 type UserOperationRequest = {
   user_id?: unknown;
@@ -23,6 +24,7 @@ type UserOperationRequest = {
   internal_finance_enabled?: unknown;
   production_approval_enabled?: unknown;
   production_operations_enabled?: unknown;
+  supplier_list_management_enabled?: unknown;
 };
 
 const json = (body: Record<string, unknown>, status: number) =>
@@ -165,6 +167,34 @@ async function setProductionOperationsPermission(
   return { error: result.error ? { message: result.error.message } : null };
 }
 
+async function setSupplierListManagementPermission(
+  admin: NonNullable<ReturnType<typeof adminClient>>,
+  organizationId: string,
+  userId: string,
+  actorUserId: string,
+  enabled: boolean,
+): Promise<{ error: { message: string } | null }> {
+  const result = enabled
+    ? await admin.from("organization_member_capabilities").upsert(
+        {
+          organization_id: organizationId,
+          user_id: userId,
+          capability: "supplier_list_manager",
+          granted_by: actorUserId,
+        },
+        { onConflict: "organization_id,user_id,capability" },
+      )
+    : await admin
+        .from("organization_member_capabilities")
+        .delete()
+        .eq("organization_id", organizationId)
+        .eq("user_id", userId)
+        .eq("capability", "supplier_list_manager");
+  if (result.error && !enabled && isMissingMemberCapabilityTable(result.error))
+    return { error: null };
+  return { error: result.error ? { message: result.error.message } : null };
+}
+
 type PermissionTableName =
   | "production_approval_permissions"
   | "production_operations_permissions";
@@ -262,6 +292,7 @@ export async function GET() {
     { data: productionApprovals, error: productionApprovalError },
     { data: productionOperations, error: productionOperationsError },
     { data: financeCapabilities, error: financeCapabilityError },
+    { data: supplierListCapabilities, error: supplierListCapabilityError },
   ] = await Promise.all([
     userIds.length
       ? admin.from("profiles").select("id, signature_url").in("id", userIds)
@@ -296,6 +327,14 @@ export async function GET() {
           .eq("capability", "revised_finance")
           .in("user_id", userIds)
       : Promise.resolve({ data: [], error: null }),
+    userIds.length
+      ? admin
+          .from("organization_member_capabilities")
+          .select("user_id, capability")
+          .eq("organization_id", organizationId)
+          .eq("capability", "supplier_list_manager")
+          .in("user_id", userIds)
+      : Promise.resolve({ data: [], error: null }),
   ]);
   if (
     profileError ||
@@ -305,7 +344,9 @@ export async function GET() {
     (productionOperationsError &&
       !isMissingProductionOperationsTable(productionOperationsError)) ||
     (financeCapabilityError &&
-      !isMissingMemberCapabilityTable(financeCapabilityError))
+      !isMissingMemberCapabilityTable(financeCapabilityError)) ||
+    (supplierListCapabilityError &&
+      !isMissingMemberCapabilityTable(supplierListCapabilityError))
   )
     return json(
       {
@@ -315,6 +356,7 @@ export async function GET() {
           productionApprovalError?.message ??
           productionOperationsError?.message ??
           financeCapabilityError?.message ??
+          supplierListCapabilityError?.message ??
           "Unable to load user details.",
       },
       500,
@@ -345,6 +387,9 @@ export async function GET() {
   const revisedFinanceUserIds = new Set(
     (financeCapabilities ?? []).map((capability) => capability.user_id),
   );
+  const supplierListManagerUserIds = new Set(
+    (supplierListCapabilities ?? []).map((capability) => capability.user_id),
+  );
   return Response.json({
     users: (memberships ?? [])
       .filter((member) => member.role !== "super_admin")
@@ -363,6 +408,7 @@ export async function GET() {
           project_types: projectTypesByUserId.get(member.user_id) ?? [],
           production_approval_enabled: productionApprovalUserIds.has(member.user_id),
           production_operations_enabled: productionOperationsUserIds.has(member.user_id),
+          supplier_list_management_enabled: supplierListManagerUserIds.has(member.user_id),
           signature_url: profileByUserId.get(member.user_id)?.signature_url ?? null,
           created_at: member.created_at,
           banned: Boolean(
@@ -400,6 +446,8 @@ export async function POST(request: Request) {
   const role = isManagedUserRole(body?.role) ? body.role : null;
   const productionApprovalEnabled = body?.production_approval_enabled === true;
   const productionOperationsEnabled = body?.production_operations_enabled === true;
+  const supplierListManagementEnabled =
+    body?.supplier_list_management_enabled === true;
   const internalFinanceEnabled =
     canReceiveInternalFinanceCapability(role) &&
     body?.internal_finance_enabled === true;
@@ -438,6 +486,21 @@ export async function POST(request: Request) {
     );
     if (permissionTableError)
       return json({ error: permissionTableError.message }, permissionTableError.status);
+  }
+
+  if (supplierListManagementEnabled) {
+    const capabilityTableCheck = await admin
+      .from("organization_member_capabilities")
+      .select("organization_id")
+      .eq("organization_id", organizationId)
+      .limit(1);
+    if (capabilityTableCheck.error && isMissingMemberCapabilityTable(capabilityTableCheck.error))
+      return json(
+        { error: "Apply the supplier list management migration before enabling this permission." },
+        409,
+      );
+    if (capabilityTableCheck.error)
+      return json({ error: capabilityTableCheck.error.message }, 500);
   }
 
   const { data: created, error: createError } =
@@ -521,6 +584,23 @@ export async function POST(request: Request) {
       await admin.from("profiles").delete().eq("id", userId);
       await admin.auth.admin.deleteUser(userId);
       return json({ error: permissionError.message }, 500);
+    }
+  }
+
+  if (supplierListManagementEnabled) {
+    const { error: capabilityError } = await setSupplierListManagementPermission(
+      admin,
+      organizationId,
+      userId,
+      actorUserId,
+      true,
+    );
+    if (capabilityError) {
+      await admin.from("organization_member_capabilities").delete().eq("organization_id", organizationId).eq("user_id", userId);
+      await admin.from("organization_members").delete().eq("organization_id", organizationId).eq("user_id", userId);
+      await admin.from("profiles").delete().eq("id", userId);
+      await admin.auth.admin.deleteUser(userId);
+      return json({ error: capabilityError.message }, 500);
     }
   }
 
@@ -643,11 +723,28 @@ export async function PATCH(request: Request) {
     !isMissingMemberCapabilityTable(capabilityReadError)
   )
     return json({ error: capabilityReadError.message }, 500);
+  const { data: existingSupplierCapability, error: supplierCapabilityReadError } =
+    await managed.admin
+      .from("organization_member_capabilities")
+      .select("capability")
+      .eq("organization_id", organizationId)
+      .eq("user_id", userId)
+      .eq("capability", "supplier_list_manager")
+      .maybeSingle();
+  if (
+    supplierCapabilityReadError &&
+    !isMissingMemberCapabilityTable(supplierCapabilityReadError)
+  )
+    return json({ error: supplierCapabilityReadError.message }, 500);
   const internalFinanceEnabled =
     canReceiveInternalFinanceCapability(role) &&
     (typeof body?.internal_finance_enabled === "boolean"
       ? body.internal_finance_enabled
       : existingCapability?.capability === "revised_finance");
+  const supplierListManagementEnabled =
+    typeof body?.supplier_list_management_enabled === "boolean"
+      ? body.supplier_list_management_enabled
+      : existingSupplierCapability?.capability === "supplier_list_manager";
   let productionApprovalEnabled = productionApprovalRequested === true;
   if (
     role === "sales_pricing_officer" &&
@@ -793,6 +890,16 @@ export async function PATCH(request: Request) {
       return json({ error: operationsPermissionError.message }, 500);
   }
 
+  const supplierCapabilityMutation = await setSupplierListManagementPermission(
+    managed.admin,
+    organizationId,
+    userId,
+    actorUserId,
+    supplierListManagementEnabled,
+  );
+  if (supplierCapabilityMutation.error)
+    return json({ error: supplierCapabilityMutation.error.message }, 500);
+
   return Response.json({ message: "User account updated." });
 }
 
@@ -828,6 +935,16 @@ export async function DELETE(request: Request) {
   );
   if (operationsPermissionError)
     return json({ error: operationsPermissionError.message }, 500);
+
+  const { error: supplierCapabilityError } = await setSupplierListManagementPermission(
+    managed.admin,
+    organizationId,
+    userId,
+    actorUserId,
+    false,
+  );
+  if (supplierCapabilityError)
+    return json({ error: supplierCapabilityError.message }, 500);
 
   const { error: membershipError } = await managed.admin
     .from("organization_members")

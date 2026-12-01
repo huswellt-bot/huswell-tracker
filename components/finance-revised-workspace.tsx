@@ -2041,14 +2041,48 @@ export function FinanceRevisedWorkspace({
 
   const visibleProjects = useMemo(() => {
     const search = projectSearch.trim().toLowerCase();
-    if (!search) return projects;
-    return projects.filter((project) => [
-      textValue(project, "project_name"),
-      textValue(project, "client_name"),
-      textValue(project, "company_name"),
-      textValue(project, "quotation_number"),
-    ].some((value) => value.toLowerCase().includes(search)));
-  }, [projectSearch, projects]);
+    const filteredProjects = search
+      ? projects.filter((project) => [
+        textValue(project, "project_name"),
+        textValue(project, "client_name"),
+        textValue(project, "company_name"),
+        textValue(project, "quotation_number"),
+      ].some((value) => value.toLowerCase().includes(search)))
+      : projects;
+    const latestApprovedActivity = new Map<string, { transactionDate: number; createdAt: number }>();
+
+    transactions.forEach((transaction) => {
+      if (textValue(transaction, "status") !== "approved") return;
+      const projectFundId = textValue(transaction, "project_fund_id");
+      if (!projectFundId) return;
+      const activity = {
+        transactionDate: Date.parse(textValue(transaction, "transaction_date")) || 0,
+        createdAt: Date.parse(textValue(transaction, "created_at")) || 0,
+      };
+      const current = latestApprovedActivity.get(projectFundId);
+      if (!current || activity.transactionDate > current.transactionDate || (activity.transactionDate === current.transactionDate && activity.createdAt > current.createdAt)) {
+        latestApprovedActivity.set(projectFundId, activity);
+      }
+    });
+
+    return [...filteredProjects].sort((left, right) => {
+      const leftActivity = latestApprovedActivity.get(textValue(left, "project_fund_id"));
+      const rightActivity = latestApprovedActivity.get(textValue(right, "project_fund_id"));
+      if (leftActivity && !rightActivity) return -1;
+      if (!leftActivity && rightActivity) return 1;
+      if (leftActivity && rightActivity) {
+        if (leftActivity.transactionDate !== rightActivity.transactionDate) {
+          return rightActivity.transactionDate - leftActivity.transactionDate;
+        }
+        if (leftActivity.createdAt !== rightActivity.createdAt) {
+          return rightActivity.createdAt - leftActivity.createdAt;
+        }
+      }
+      const statusOrder = textValue(left, "project_status").localeCompare(textValue(right, "project_status"));
+      if (statusOrder) return statusOrder;
+      return textValue(left, "project_name").localeCompare(textValue(right, "project_name"));
+    });
+  }, [projectSearch, projects, transactions]);
 
   const renderProjects = () => (
     <Panel
@@ -2062,11 +2096,12 @@ export function FinanceRevisedWorkspace({
               <tr>
                 <th>Description</th>
                 <th>Quotation</th>
+                <th>Quotation Total</th>
                 <th>Total Direct Cost</th>
                 <th>Cash In</th>
                 <th>Cash Out</th>
                 <th>Project balance</th>
-                <th>Outstanding support</th>
+                <th>Working Fund Due</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -2077,7 +2112,8 @@ export function FinanceRevisedWorkspace({
                     <p className="font-semibold text-[var(--color-text-primary)]">{textValue(project, "project_name", "Project")}</p>
                     <ClientCompanyNames className="mt-1 text-[10px] text-[var(--color-text-secondary)]" clientName={project.client_name} companyName={project.company_name} excludeNames={[textValue(project, "project_name", "Project")]} />
                   </td>
-                  <td className="font-semibold text-[var(--color-text-primary)]"><p>{textValue(project, "quotation_number", "—")}</p><p className="mt-1 tabular-nums text-[10px] text-[var(--color-text-secondary)]">{amount(project.total_quotation)}</p></td>
+                  <td className="font-semibold text-[var(--color-text-primary)]">{textValue(project, "quotation_number", "—")}</td>
+                  <td className="font-semibold tabular-nums text-[var(--color-text-primary)]">{amount(project.total_quotation)}</td>
                   <td className="font-semibold tabular-nums text-[var(--color-text-primary)]">{amount(project.total_direct_cost)}</td>
                   <td className="font-semibold tabular-nums text-[var(--color-success-text)]">{amount(project.client_cash_in)}</td>
                   <td className="font-semibold tabular-nums text-[var(--color-text-primary)]">{amount(project.cash_out)}</td>
@@ -2605,7 +2641,7 @@ export function FinanceRevisedWorkspace({
             <Metric label="Project Cash Out" value={amount(selectedProject.cash_out)} />
             <Metric label="Working Fund support" value={amount(selectedProject.working_fund_support)} />
             <Metric label="Working Fund repaid" value={amount(selectedProject.working_fund_repaid)} tone="positive" />
-            <Metric label="Outstanding support" value={amount(selectedProject.outstanding_working_fund)} tone={numberValue(selectedProject, "outstanding_working_fund") ? "warning" : "positive"} />
+            <Metric label="Working Fund Due" value={amount(selectedProject.outstanding_working_fund)} tone={numberValue(selectedProject, "outstanding_working_fund") ? "warning" : "positive"} />
           </dl>
           <Panel title="Costing breakdown" detail="Pricing Officer submitted direct-cost lines grouped under each quotation product. GM markups, selling price, VAT, commission, and profit are excluded.">
             {detailLoading ? <LoadingState variant="section" label="Loading submitted costing..." /> : costingError ? <div className="space-y-3 p-4 text-[11px]"><p className="text-[var(--color-danger)]">The costing breakdown could not be loaded, so PDF export is disabled.</p><p className="text-[var(--color-text-secondary)]">{costingError}</p><button type="button" className="button-secondary" onClick={() => void openProject(selectedProject)} disabled={detailLoading}>Retry costing</button></div> : costingLines.length ? <div className="flex flex-col gap-4 p-4">

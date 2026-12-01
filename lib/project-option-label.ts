@@ -3,6 +3,7 @@ export type ProjectOptionLabelParts = {
   projectName?: unknown;
   companyName?: unknown;
   clientName?: unknown;
+  date?: unknown;
   fallback?: string;
 };
 
@@ -44,6 +45,7 @@ export const formatProjectOptionLabel = ({
   projectName,
   companyName,
   clientName,
+  date,
   fallback = "Project",
 }: ProjectOptionLabelParts) =>
-  uniqueProjectOptionParts([quotationNumber, projectName, companyName, clientName]).join(" \u00b7 ") || fallback;
+  uniqueProjectOptionParts([quotationNumber, projectName, companyName, clientName, date]).join(" \u00b7 ") || fallback;

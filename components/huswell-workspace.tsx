@@ -31,6 +31,7 @@ import {
 } from "@react-pdf/renderer";
 import {
   Archive,
+  AlertTriangle,
   Boxes,
   CalendarDays,
   Check,
@@ -263,6 +264,7 @@ type TableName =
   | "business_settings"
   | "customers"
   | "suppliers"
+  | "supplier_supplies"
   | "employees"
   | "inventory_items"
   | "inventory_movements"
@@ -1000,6 +1002,7 @@ const tables: TableName[] = [
   "business_settings",
   "customers",
   "suppliers",
+  "supplier_supplies",
   "employees",
   "inventory_items",
   "inventory_movements",
@@ -1994,6 +1997,7 @@ const roleReadableTables: Record<string, TableName[]> = {
     "leads",
     "customers",
     "suppliers",
+    "supplier_supplies",
     "inventory_items",
     "quotations",
     "quotation_items",
@@ -2018,6 +2022,8 @@ const roleReadableTables: Record<string, TableName[]> = {
     "business_settings",
     "leads",
     "customers",
+    "suppliers",
+    "supplier_supplies",
     "quotations",
     "quotation_items",
     "price_quotation_illustrations",
@@ -2044,6 +2050,7 @@ const roleReadableTables: Record<string, TableName[]> = {
     "business_settings",
     "customers",
     "suppliers",
+    "supplier_supplies",
     "employees",
     "inventory_items",
     "quotations",
@@ -2057,6 +2064,8 @@ const roleReadableTables: Record<string, TableName[]> = {
   ],
   warehouse: [
     "customers",
+    "suppliers",
+    "supplier_supplies",
     "employees",
     "inventory_items",
     "inventory_movements",
@@ -2072,6 +2081,7 @@ const roleReadableTables: Record<string, TableName[]> = {
     "profiles",
     "customers",
     "suppliers",
+    "supplier_supplies",
     "employees",
     "inventory_items",
     "quotations",
@@ -2087,6 +2097,8 @@ const roleReadableTables: Record<string, TableName[]> = {
     "policies",
   ],
   payroll: [
+    "suppliers",
+    "supplier_supplies",
     "employees",
     "payroll_periods",
     "payroll_entries",
@@ -2098,6 +2110,8 @@ const roleReadableTables: Record<string, TableName[]> = {
   ],
   production: [
     "customers",
+    "suppliers",
+    "supplier_supplies",
     "employees",
     "inventory_items",
     "inventory_movements",
@@ -2109,10 +2123,11 @@ const roleReadableTables: Record<string, TableName[]> = {
     "announcements",
     "policies",
   ],
-  lead_coordinator: ["profiles", "organization_members", "leads", "lead_transfer_history", "announcements", "policies"],
+  lead_coordinator: ["profiles", "organization_members", "leads", "suppliers", "supplier_supplies", "lead_transfer_history", "announcements", "policies"],
   viewer: [
     "customers",
     "suppliers",
+    "supplier_supplies",
     "employees",
     "inventory_items",
     "inventory_movements",
@@ -2199,7 +2214,7 @@ const workspaceViewTables = (
       "quotation_payment_records",
       "pricing_officer_project_types",
     ];
-  if (view === "Supplier's List") return ["suppliers", "business_settings"];
+  if (view === "Supplier's List") return ["suppliers", "supplier_supplies"];
   // The Production page reads through its access-controlled RPCs. Do not
   // preload the legacy production tables for users who only have the new
   // Production page view.
@@ -2320,7 +2335,8 @@ const workspaceViewCriticalTables = (
       "organization_members",
       "pricing_officer_project_types",
     ];
-  } else if (view === "Supplier's List") criticalTables = ["suppliers"];
+  } else if (view === "Supplier's List")
+    criticalTables = ["suppliers", "supplier_supplies"];
   else if (view === "Production") criticalTables = [];
   else if (view === "Catalog" || view === "Inventory") criticalTables = ["inventory_items"];
   else if (view === "Sales") criticalTables = ["invoices", "customers", "payments"];
@@ -11815,18 +11831,328 @@ function SupplierMaterials({
   );
 }
 
+function SupplierDetailPage({
+  supplier,
+  supplies,
+  orgId,
+  canManage,
+  reload,
+  notice,
+  onBack,
+}: {
+  supplier: Row;
+  supplies: Row[];
+  orgId: string;
+  canManage: boolean;
+  reload: () => Promise<void>;
+  notice: (message: string) => void;
+  onBack: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<Row | null>(null);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+
+  const fields: Field[] = [
+    { key: "material_substrate", label: "Material / Substrate", required: true },
+    { key: "specification", label: "Specification", required: true },
+    { key: "roll_width_m", label: "Roll width (m)", type: "number", required: true },
+    { key: "roll_length_m", label: "Roll length (m)", type: "number", required: true },
+    { key: "roll_price", label: "Price / Roll", type: "number", required: true },
+  ];
+  const emptyValues = (): Record<string, string> => ({
+    material_substrate: "",
+    specification: "",
+    roll_width_m: "",
+    roll_length_m: "",
+    roll_price: "",
+  });
+  const sortedSupplies = [...supplies].sort((left, right) => {
+    const createdDifference = text(left.created_at, "").localeCompare(
+      text(right.created_at, ""),
+    );
+    if (createdDifference !== 0) return createdDifference;
+    return text(left.id, "").localeCompare(text(right.id, ""));
+  });
+  const formatMeasure = (value: unknown) =>
+    n(value).toLocaleString("en-PH", { maximumFractionDigits: 4 });
+  const formatPrice = (value: unknown) => wholePeso.format(n(value));
+  const linkValue = (value: unknown) => {
+    const entry = supplierListValues(value)[0];
+    return entry ? (
+      <a
+        href={supplierLinkHref(entry)}
+        target="_blank"
+        rel="noreferrer"
+        className="text-[#1769e8] hover:underline"
+      >
+        {entry}
+      </a>
+    ) : (
+      <span className="text-[#8b92a1]">—</span>
+    );
+  };
+  const listValue = (value: unknown, fallback?: unknown) => {
+    const entries = supplierListValues(value, fallback);
+    return entries.length ? (
+      <span className="whitespace-pre-line">{entries.join(" · ")}</span>
+    ) : (
+      <span className="text-[#8b92a1]">—</span>
+    );
+  };
+  const infoItems: { label: string; value: ReactNode }[] = [
+    { label: "Contact", value: text(supplier.contact_name, "—") },
+    { label: "Country", value: text(supplier.country, "—") },
+    { label: "Project type", value: text(supplier.project_type, "—") },
+    { label: "Email", value: listValue(supplier.emails, supplier.email) },
+    { label: "Contact number", value: listValue(supplier.contact_numbers, supplier.phone) },
+    { label: "WhatsApp", value: text(supplier.whatsapp, "—") },
+    { label: "Viber", value: text(supplier.viber, "—") },
+    { label: "Instagram", value: linkValue(supplier.instagram_link) },
+    { label: "Facebook", value: linkValue(supplier.facebook_link) },
+    { label: "Website", value: linkValue(supplier.website_link) },
+    {
+      label: "Address",
+      value: <span className="whitespace-pre-line">{text(supplier.address, "—")}</span>,
+    },
+    {
+      label: "Products / Services",
+      value: (
+        <span className="whitespace-pre-line">
+          {text(supplier.products_services, "—")}
+        </span>
+      ),
+    },
+  ];
+
+  const close = () => {
+    setOpen(false);
+    setEditing(null);
+    setValues({});
+  };
+  const startNew = () => {
+    setEditing(null);
+    setValues(emptyValues());
+    setOpen(true);
+  };
+  const startEdit = (supply: Row) => {
+    setEditing(supply);
+    setValues({
+      material_substrate: text(supply.material_substrate, ""),
+      specification: text(supply.specification, ""),
+      roll_width_m: text(supply.roll_width_m, ""),
+      roll_length_m: text(supply.roll_length_m, ""),
+      roll_price: text(supply.roll_price, ""),
+    });
+    setOpen(true);
+  };
+  const saveSupply = async () => {
+    if (!canManage) return notice("You have view-only access to this supply list.");
+    const materialSubstrate = (values.material_substrate ?? "").trim();
+    const specification = (values.specification ?? "").trim();
+    const rollWidth = Number(values.roll_width_m);
+    const rollLength = Number(values.roll_length_m);
+    const rollPrice = Number(values.roll_price);
+    if (!materialSubstrate) return notice("Enter a material or substrate.");
+    if (!specification) return notice("Enter a specification.");
+    if (!Number.isFinite(rollWidth) || rollWidth <= 0)
+      return notice("Enter a roll width greater than zero.");
+    if (!Number.isFinite(rollLength) || rollLength <= 0)
+      return notice("Enter a roll length greater than zero.");
+    if (!Number.isFinite(rollPrice) || rollPrice < 0)
+      return notice("Enter a valid roll price.");
+
+    setSaving(true);
+    const payload = {
+      material_substrate: materialSubstrate,
+      specification,
+      roll_width_m: rollWidth,
+      roll_length_m: rollLength,
+      roll_price: rollPrice,
+    };
+    const client = createClient();
+    const request = editing?.id
+      ? client
+          .from("supplier_supplies")
+          .update(payload)
+          .eq("id", editing.id)
+          .eq("organization_id", orgId)
+          .eq("supplier_id", supplier.id)
+      : client.from("supplier_supplies").insert({
+          ...payload,
+          organization_id: orgId,
+          supplier_id: supplier.id,
+        });
+    const { error } = await request;
+    setSaving(false);
+    if (error) {
+      return notice(
+        error.code === "23505"
+          ? "This material, specification, and roll size already exists for this supplier."
+          : error.message,
+      );
+    }
+    close();
+    notice(editing ? "Supply reference updated." : "Supply reference added.");
+    await reload();
+  };
+  const deleteSupply = async (supply: Row) => {
+    if (!canManage || !supply.id) return;
+    setSaving(true);
+    const { error } = await createClient()
+      .from("supplier_supplies")
+      .delete()
+      .eq("id", supply.id)
+      .eq("organization_id", orgId)
+      .eq("supplier_id", supplier.id);
+    setSaving(false);
+    if (error) return notice(error.message);
+    notice("Supply reference deleted.");
+    await reload();
+  };
+
+  return (
+    <div className="-m-3 min-h-[calc(100vh-76px)] bg-white p-3 sm:-m-4 sm:p-4 lg:-m-5 lg:p-5">
+      <div className="mb-3">
+        <Button secondary onClick={onBack}>
+          <ChevronLeft size={15} /> Back to Supplier&apos;s List
+        </Button>
+      </div>
+      <Panel
+        title={text(supplier.company_name, "Supplier")}
+        detail="Supplier information"
+      >
+        <div className="grid gap-x-6 gap-y-4 border-t border-[#edf0f5] p-4 sm:grid-cols-2 lg:grid-cols-3">
+          {infoItems.map((item) => (
+            <div key={item.label} className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-[.06em] text-[#8b92a1]">
+                {item.label}
+              </p>
+              <div className="mt-1 break-words text-[12px] text-[#202938]">
+                {item.value}
+              </div>
+            </div>
+          ))}
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-[.06em] text-[#8b92a1]">
+              Status
+            </p>
+            <div className="mt-1">
+              <Status value={supplier.is_active === false ? "unavailable" : "available"} />
+            </div>
+          </div>
+        </div>
+      </Panel>
+      <div className="mt-4">
+        <Panel
+          title="Supply List"
+          detail="Reference prices for this supplier. Price per square foot is calculated from the roll price and roll size."
+          action={
+            canManage ? (
+              <Button onClick={startNew}>
+                <Plus size={15} /> Add Supply
+              </Button>
+            ) : undefined
+          }
+        >
+          {sortedSupplies.length ? (
+            <Table
+              labels={[
+                "No.",
+                "Material / Substrate",
+                "Specification",
+                "Roll Size",
+                "Price / Roll",
+                "Price / Sq. Ft.",
+                "Actions",
+              ]}
+              minWidth={900}
+              compact
+              className="supplier-supply-table modern-page-table"
+            >
+              {sortedSupplies.map((supply, index) => (
+                <tr key={text(supply.id, String(index))} className="hover:bg-[#fbfcff]">
+                  <td className="px-3 py-2.5 text-center align-middle">{index + 1}</td>
+                  <td className="px-3 py-2.5 align-middle font-semibold text-[#202938]">
+                    {text(supply.material_substrate)}
+                  </td>
+                  <td className="px-3 py-2.5 align-middle">{text(supply.specification)}</td>
+                  <td className="whitespace-nowrap px-3 py-2.5 align-middle">
+                    {formatMeasure(supply.roll_width_m)} × {formatMeasure(supply.roll_length_m)} m
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2.5 text-right align-middle font-medium">
+                    {formatPrice(supply.roll_price)}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2.5 text-right align-middle font-medium">
+                    {formatPrice(supply.price_per_sq_ft)}
+                  </td>
+                  <td className="px-3 py-2.5 align-middle">
+                    {canManage ? (
+                      <div className="flex justify-center gap-2">
+                        <ActionIcon
+                          label={"Edit " + text(supply.material_substrate)}
+                          confirm={false}
+                          disabled={saving}
+                          onClick={() => startEdit(supply)}
+                        >
+                          <Pencil size={14} />
+                        </ActionIcon>
+                        <ActionIcon
+                          label={"Delete " + text(supply.material_substrate)}
+                          tone="red"
+                          disabled={saving}
+                          confirmationDescription="This removes the reference price row for this supplier."
+                          onClick={() => void deleteSupply(supply)}
+                        >
+                          <Trash2 size={14} />
+                        </ActionIcon>
+                      </div>
+                    ) : (
+                      <span className="text-center text-[#8b92a1]">—</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </Table>
+          ) : (
+            <Empty>No supplies have been added for this supplier yet.</Empty>
+          )}
+        </Panel>
+      </div>
+      {open && (
+        <Dialog
+          title={editing ? "Edit Supply" : "Add Supply"}
+          fields={fields}
+          values={values}
+          setValues={setValues}
+          save={() => void saveSupply()}
+          close={close}
+          saving={saving}
+          saveLabel={editing ? "Save changes" : "Add supply"}
+          className="max-w-xl"
+        >
+          <p className="mt-4 border-t border-[#edf0f5] pt-4 text-[11px] text-[#687386]">
+            Price / Sq. Ft. is calculated automatically from the roll price and
+            roll dimensions.
+          </p>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
 function SupplierList({
   store,
   orgId,
   reload,
   notice,
-  role,
+  canManageSupplierList,
 }: {
   store: Store;
   orgId: string;
   reload: () => Promise<void>;
   notice: (message: string) => void;
-  role: string;
+  canManageSupplierList: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Row | null>(null);
@@ -11836,11 +12162,35 @@ function SupplierList({
   const [query, setQuery] = useState("");
   const [saving, setSaving] = useState(false);
   const [exportingBackup, setExportingBackup] = useState(false);
-  const canCreate = memberRole(role) || role === "sales_pricing_officer";
-  const canManage = memberRole(role);
-  const countryOptions = supplierCountryOptions(
-    store.business_settings[0]?.supplier_countries,
+  const [selectedSupplierId, setSelectedSupplierId] = useState<string | null>(null);
+  const [countryOptions, setCountryOptions] = useState<string[]>(() =>
+    supplierCountryOptions(store.business_settings[0]?.supplier_countries),
   );
+  const canCreate = canManageSupplierList;
+  const canManage = canManageSupplierList;
+
+  useEffect(() => {
+    if (!canManageSupplierList) {
+      setCountryOptions([]);
+      return;
+    }
+    let active = true;
+    void createClient()
+      .from("business_settings")
+      .select("supplier_countries")
+      .eq("organization_id", orgId)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (active) {
+          setCountryOptions(
+            error ? [] : supplierCountryOptions(data?.supplier_countries),
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [canManageSupplierList, orgId]);
 
   const fields: Field[] = [
     { key: "contact_name", label: "Name" },
@@ -11956,6 +12306,7 @@ function SupplierList({
     );
   };
   const saveSupplier = async () => {
+    if (!canManage) return notice("You have view-only access to the Supplier's List.");
     const companyName = (values.company_name ?? "").trim();
     if (!companyName) return notice("Enter a supplier company.");
     const projectType = (values.project_type ?? "").trim();
@@ -12043,6 +12394,7 @@ function SupplierList({
     const supplierId = text(supplier.id, "");
     const hasDependencies = [
       store.inventory_items.some((item) => text(item.supplier_id, "") === supplierId),
+      store.supplier_supplies.some((supply) => text(supply.supplier_id, "") === supplierId),
       store.expenses.some((expense) => text(expense.supplier_id, "") === supplierId),
       store.supplier_payables.some((payable) => text(payable.supplier_id, "") === supplierId),
     ].some(Boolean);
@@ -12095,6 +12447,25 @@ function SupplierList({
     );
   };
 
+  const selectedSupplier = selectedSupplierId
+    ? store.suppliers.find((supplier) => text(supplier.id, "") === selectedSupplierId)
+    : null;
+  if (selectedSupplier) {
+    return (
+      <SupplierDetailPage
+        supplier={selectedSupplier}
+        supplies={store.supplier_supplies.filter(
+          (supply) => text(supply.supplier_id, "") === selectedSupplierId,
+        )}
+        orgId={orgId}
+        canManage={canManage}
+        reload={reload}
+        notice={notice}
+        onBack={() => setSelectedSupplierId(null)}
+      />
+    );
+  }
+
   return (
     <div className="-m-3 min-h-[calc(100vh-76px)] bg-white sm:-m-4 sm:min-h-[calc(100vh-84px)] lg:-m-5">
       <Panel
@@ -12130,7 +12501,9 @@ function SupplierList({
             <b className="text-[15px] text-[#151922]">{filteredSuppliers.length}</b>
           </span>
           <span className="text-[11px] text-[#8b92a1]">
-            {canManage ? "General Managers manage supplier records." : "You can add supplier records."}
+            {canManage
+              ? "Assigned supplier managers can add, edit, and delete records."
+              : "Everyone can view supplier records; assigned managers can make changes."}
           </span>
         </div>
         <div className="flex flex-wrap gap-2 border-t border-[#edf0f5] px-4 py-2 sm:px-6 lg:px-7">
@@ -12171,6 +12544,14 @@ function SupplierList({
                 <tr key={text(supplier.id)} className="hover:bg-[#fbfcff]">
                   <td className="whitespace-nowrap px-5 py-3 align-middle">
                     <div className="flex gap-2">
+                      <ActionIcon
+                        label={"View supplies for " + text(supplier.company_name)}
+                        confirm={false}
+                        disabled={saving}
+                        onClick={() => setSelectedSupplierId(text(supplier.id, ""))}
+                      >
+                        <Eye size={15} />
+                      </ActionIcon>
                       {canManage && (
                         <ActionIcon
                           label={`Edit ${text(supplier.company_name)}`}
@@ -12187,7 +12568,7 @@ function SupplierList({
                           tone="red"
                           disabled={saving}
                           confirm
-                          confirmationDescription="This deletes the supplier only when no materials, expenses, or payables are linked to it."
+                          confirmationDescription="This deletes the supplier only when no materials, supply-list rows, expenses, or payables are linked to it."
                           onClick={() => void deleteSupplier(supplier)}
                         >
                           <Trash2 size={15} />
@@ -12196,7 +12577,15 @@ function SupplierList({
                     </div>
                   </td>
                   <td className="px-5 py-3 align-middle">{text(supplier.contact_name, "—")}</td>
-                  <td className="px-5 py-3 align-middle font-semibold text-[#202938]">{text(supplier.company_name)}</td>
+                  <td className="px-5 py-3 align-middle font-semibold text-[#202938]">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSupplierId(text(supplier.id, ""))}
+                      className="text-left hover:text-[#c43b43] hover:underline"
+                    >
+                      {text(supplier.company_name)}
+                    </button>
+                  </td>
                   <td className="max-w-[280px] whitespace-pre-line px-5 py-3 align-middle text-[#626b7a]">{text(supplier.address, "—")}</td>
                   <td className="px-5 py-3 align-middle">{displayList(supplier.emails, supplier.email, "email")}</td>
                   <td className="px-5 py-3 align-middle">{displayList(supplier.contact_numbers, supplier.phone, "phone")}</td>
@@ -20441,6 +20830,7 @@ type ProductionOperatorProject = {
   client_name: string | null;
   project_name: string | null;
   project_type: string | null;
+  approved_at: string | null;
   production_job_id: string | null;
   job_no: string | null;
   project_schedule_id: string | null;
@@ -20456,6 +20846,10 @@ type ProductionOperatorProject = {
   delivery_proof_storage_path: string | null;
   payment_receipt_storage_path: string | null;
 };
+
+const isFinalProductionStage = (
+  project: Pick<ProductionOperatorProject, "status_key">,
+) => ["completed", "delivered"].includes(project.status_key);
 
 type ProductionQuotationPdfPayload = {
   quote?: Row | null;
@@ -20735,6 +21129,7 @@ function ProductionOperator({
   const [savingId, setSavingId] = useState<string | null>(null);
   const [productionPage, setProductionPage] = useState(1);
   const [productionStage, setProductionStage] = useState<"active" | "completed" | "delivered">("active");
+  const [deliveredMonthFilter, setDeliveredMonthFilter] = useState("");
   const [calendarMonth, setCalendarMonth] = useState(currentMonth());
   const [calendarDateFilter, setCalendarDateFilter] = useState<string | null>(null);
   const [addProjectOpen, setAddProjectOpen] = useState(false);
@@ -20787,11 +21182,17 @@ function ProductionOperator({
     useState<ProductionOperatorCashAdvanceRequest | null>(null);
   const [cashAdvanceHistoryStatus, setCashAdvanceHistoryStatus] = useState("approved");
   const [completionProject, setCompletionProject] = useState<ProductionOperatorProject | null>(null);
+  const [returnToActiveProject, setReturnToActiveProject] = useState<ProductionOperatorProject | null>(null);
   const [deliveryProject, setDeliveryProject] = useState<ProductionOperatorProject | null>(null);
   const [deliveryProofFile, setDeliveryProofFile] = useState<File | null>(null);
   const [paymentReceiptFile, setPaymentReceiptFile] = useState<File | null>(null);
   const [deliveryInputKey, setDeliveryInputKey] = useState(0);
   const [deliverySaving, setDeliverySaving] = useState(false);
+  const [receiptUploadProject, setReceiptUploadProject] = useState<ProductionOperatorProject | null>(null);
+  const [receiptUploadFile, setReceiptUploadFile] = useState<File | null>(null);
+  const [receiptUploadInputKey, setReceiptUploadInputKey] = useState(0);
+  const [receiptUploadSaving, setReceiptUploadSaving] = useState(false);
+  const [receiptUploadConfirmationOpen, setReceiptUploadConfirmationOpen] = useState(false);
   const [deliveryEvidence, setDeliveryEvidence] = useState<{
     project: ProductionOperatorProject;
     proofUrl: string | null;
@@ -20893,6 +21294,14 @@ function ProductionOperator({
     setCashAdvanceHistoryStatus("approved");
   };
 
+  const canManageProductionDetails = () =>
+    canEdit && detailsProject !== null && !isFinalProductionStage(detailsProject);
+  const requireManageableProductionDetails = () => {
+    if (canManageProductionDetails()) return true;
+    notice("Completed and Delivered projects are read-only.");
+    return false;
+  };
+
   const refreshProductionDetails = async () => {
     if (detailsProject) await fetchProductionDetails(detailsProject);
   };
@@ -20914,6 +21323,23 @@ function ProductionOperator({
     await load();
   };
 
+  const returnProjectToActive = async (project: ProductionOperatorProject) => {
+    if (!project.production_job_id) return;
+    setSavingId(project.production_job_id);
+    const { error } = await createClient().rpc("return_production_project_to_active", {
+      p_organization_id: orgId,
+      p_production_job_id: project.production_job_id,
+    });
+    setSavingId(null);
+    if (error) {
+      notice(error.message);
+      return;
+    }
+    setReturnToActiveProject(null);
+    notice("Production project returned to Active.");
+    await load();
+  };
+
   const resetDeliveryFiles = () => {
     setDeliveryProofFile(null);
     setPaymentReceiptFile(null);
@@ -20925,10 +21351,10 @@ function ProductionOperator({
     setDeliveryProject(project);
   };
 
-  const validateDeliveryFile = (file: File | null, label: string) => {
+  const validateDeliveryFile = (file: File | null, label: string, required = true) => {
     if (!file) {
-      notice(`Upload the ${label.toLowerCase()} image.`);
-      return false;
+      if (required) notice(`Upload the ${label.toLowerCase()} image.`);
+      return !required;
     }
     if (!productionEvidenceFileTypes.includes(file.type as (typeof productionEvidenceFileTypes)[number])) {
       notice(`${label} must be a JPEG, PNG, or WebP image.`);
@@ -20944,13 +21370,15 @@ function ProductionOperator({
   const submitDelivery = async () => {
     if (!deliveryProject?.production_job_id) return;
     if (!validateDeliveryFile(deliveryProofFile, "Proof of Delivery")) return;
-    if (!validateDeliveryFile(paymentReceiptFile, "Client Payment Receipt")) return;
-    if (!deliveryProofFile || !paymentReceiptFile) return;
+    if (!validateDeliveryFile(paymentReceiptFile, "Client Payment Receipt", false)) return;
+    if (!deliveryProofFile) return;
 
     const client = createClient();
     const jobId = deliveryProject.production_job_id;
     const proofPath = `${orgId}/production-jobs/${jobId}/${crypto.randomUUID()}.${productionEvidenceFileExtension(deliveryProofFile)}`;
-    const receiptPath = `${orgId}/production-jobs/${jobId}/${crypto.randomUUID()}.${productionEvidenceFileExtension(paymentReceiptFile)}`;
+    const receiptPath = paymentReceiptFile
+      ? `${orgId}/production-jobs/${jobId}/${crypto.randomUUID()}.${productionEvidenceFileExtension(paymentReceiptFile)}`
+      : null;
     setDeliverySaving(true);
     try {
       const { error: proofError } = await client.storage
@@ -20962,14 +21390,16 @@ function ProductionOperator({
         });
       if (proofError) throw proofError;
 
-      const { error: receiptError } = await client.storage
-        .from("production-delivery-evidence")
-        .upload(receiptPath, paymentReceiptFile, {
-          cacheControl: "3600",
-          contentType: paymentReceiptFile.type,
-          upsert: false,
-        });
-      if (receiptError) throw receiptError;
+      if (paymentReceiptFile && receiptPath) {
+        const { error: receiptError } = await client.storage
+          .from("production-delivery-evidence")
+          .upload(receiptPath, paymentReceiptFile, {
+            cacheControl: "3600",
+            contentType: paymentReceiptFile.type,
+            upsert: false,
+          });
+        if (receiptError) throw receiptError;
+      }
 
       const { error } = await client.rpc("mark_production_project_delivered", {
         p_organization_id: orgId,
@@ -20979,21 +21409,85 @@ function ProductionOperator({
         p_delivery_proof_content_type: deliveryProofFile.type,
         p_delivery_proof_file_size: deliveryProofFile.size,
         p_payment_receipt_storage_path: receiptPath,
-        p_payment_receipt_file_name: paymentReceiptFile.name,
-        p_payment_receipt_content_type: paymentReceiptFile.type,
-        p_payment_receipt_file_size: paymentReceiptFile.size,
+        p_payment_receipt_file_name: paymentReceiptFile?.name ?? null,
+        p_payment_receipt_content_type: paymentReceiptFile?.type ?? null,
+        p_payment_receipt_file_size: paymentReceiptFile?.size ?? null,
       });
       if (error) throw error;
 
       setDeliverySaving(false);
       setDeliveryProject(null);
       resetDeliveryFiles();
-      notice("Production project marked Delivered.");
+      notice(
+        paymentReceiptFile
+          ? "Production project marked Delivered."
+          : "Production project marked Delivered. The client payment receipt is still missing.",
+      );
       await load();
     } catch (error) {
-      await client.storage.from("production-delivery-evidence").remove([proofPath, receiptPath]);
+      await client.storage
+        .from("production-delivery-evidence")
+        .remove([proofPath, receiptPath].filter((path): path is string => Boolean(path)));
       setDeliverySaving(false);
       notice(error instanceof Error ? error.message : "Delivery could not be saved.");
+    }
+  };
+
+  const resetReceiptUpload = () => {
+    setReceiptUploadFile(null);
+    setReceiptUploadInputKey((current) => current + 1);
+    setReceiptUploadConfirmationOpen(false);
+  };
+
+  const openReceiptUploadDialog = (project: ProductionOperatorProject) => {
+    if (!canEdit || project.status_key !== "delivered" || project.payment_receipt_storage_path) return;
+    resetReceiptUpload();
+    setReceiptUploadProject(project);
+  };
+
+  const closeReceiptUploadDialog = () => {
+    if (receiptUploadSaving) return;
+    setReceiptUploadProject(null);
+    resetReceiptUpload();
+  };
+
+  const submitReceiptUpload = async () => {
+    if (!canEdit || !receiptUploadProject?.production_job_id || !receiptUploadFile) return;
+    if (!validateDeliveryFile(receiptUploadFile, "Client Payment Receipt")) return;
+
+    const client = createClient();
+    const jobId = receiptUploadProject.production_job_id;
+    const receiptPath = `${orgId}/production-jobs/${jobId}/${crypto.randomUUID()}.${productionEvidenceFileExtension(receiptUploadFile)}`;
+    setReceiptUploadSaving(true);
+    try {
+      const { error: uploadError } = await client.storage
+        .from("production-delivery-evidence")
+        .upload(receiptPath, receiptUploadFile, {
+          cacheControl: "3600",
+          contentType: receiptUploadFile.type,
+          upsert: false,
+        });
+      if (uploadError) throw uploadError;
+
+      const { error } = await client.rpc("add_production_project_payment_receipt", {
+        p_organization_id: orgId,
+        p_production_job_id: jobId,
+        p_payment_receipt_storage_path: receiptPath,
+        p_payment_receipt_file_name: receiptUploadFile.name,
+        p_payment_receipt_content_type: receiptUploadFile.type,
+        p_payment_receipt_file_size: receiptUploadFile.size,
+      });
+      if (error) throw error;
+
+      setReceiptUploadSaving(false);
+      setReceiptUploadProject(null);
+      resetReceiptUpload();
+      notice("Client payment receipt uploaded and permanently attached to the Delivered project.");
+      await load();
+    } catch (error) {
+      await client.storage.from("production-delivery-evidence").remove([receiptPath]);
+      setReceiptUploadSaving(false);
+      notice(error instanceof Error ? error.message : "Client payment receipt could not be uploaded.");
     }
   };
 
@@ -21025,6 +21519,7 @@ function ProductionOperator({
   };
 
   const saveBoxMaker = async () => {
+    if (!requireManageableProductionDetails()) return;
     if (!boxMakerEditor?.name.trim()) return;
     setDetailsSaving(true);
     const result = boxMakerEditor.id
@@ -21048,6 +21543,7 @@ function ProductionOperator({
   };
 
   const archiveBoxMaker = async (boxMaker: ProductionOperatorBoxMaker) => {
+    if (!requireManageableProductionDetails()) return;
     setDetailsSaving(true);
     const { error } = await createClient().rpc("archive_production_box_maker", {
       p_organization_id: orgId,
@@ -21063,6 +21559,7 @@ function ProductionOperator({
   };
 
   const openAssignmentEditor = (assignment?: ProductionOperatorAssignment) => {
+    if (!requireManageableProductionDetails()) return;
     setAssignmentEditor(
       assignment
         ? {
@@ -21116,6 +21613,7 @@ function ProductionOperator({
   };
 
   const saveAssignment = async () => {
+    if (!requireManageableProductionDetails()) return;
     if (!assignmentEditor || !detailsProject?.production_job_id) return;
     const laborCost = Number(assignmentEditor.labor_cost);
     if (!assignmentEditor.box_maker_id) {
@@ -21156,6 +21654,7 @@ function ProductionOperator({
   };
 
   const archiveAssignment = async (assignment: ProductionOperatorAssignment) => {
+    if (!requireManageableProductionDetails()) return;
     setDetailsSaving(true);
     const { error } = await createClient().rpc("archive_production_box_maker_assignment", {
       p_organization_id: orgId,
@@ -21174,6 +21673,7 @@ function ProductionOperator({
     assignment?: ProductionOperatorAssignment,
     revisionRequest?: ProductionOperatorCashAdvanceRequest,
   ) => {
+    if (!requireManageableProductionDetails()) return;
     if (revisionRequest) {
       setCashAdvanceHistoryAssignment(null);
       setCashAdvanceHistoryNote(null);
@@ -21187,6 +21687,7 @@ function ProductionOperator({
   };
 
   const submitCashAdvanceRequest = async () => {
+    if (!requireManageableProductionDetails()) return;
     if (!cashAdvanceRequestEditor) return;
     const assignment = cashAdvanceRequestEditor.assignment;
     if (!assignment) {
@@ -21321,6 +21822,7 @@ function ProductionOperator({
       quotationNumber: project.quotation_no,
       projectName: project.project_name,
       companyName: project.client_name,
+      date: project.approved_at ? day(project.approved_at) : undefined,
     }),
     searchText: [
       text(project.quotation_no),
@@ -21528,18 +22030,26 @@ function ProductionOperator({
       : project.status_key === "completed"
         ? "completed"
         : "active";
-  const visibleProductionProjects = activeProjects.filter((project) => {
-    if (["cancelled", "archived"].includes(project.status_key)) return false;
-    return stageForProject(project) === productionStage;
-  });
+  const projectsForProductionStage = (stage: "active" | "completed" | "delivered") =>
+    activeProjects.filter((project) => {
+      if (["cancelled", "archived"].includes(project.status_key)) return false;
+      return stageForProject(project) === stage;
+    });
+  const deliveredProjects = projectsForProductionStage("delivered");
+  const deliveredProjectsForFilter = deliveredMonthFilter
+    ? deliveredProjects.filter(
+        (project) => text(project.delivered_at, "").slice(0, 7) === deliveredMonthFilter,
+      )
+    : deliveredProjects;
+  const visibleProductionProjects =
+    productionStage === "delivered" && deliveredMonthFilter
+      ? deliveredProjectsForFilter
+      : projectsForProductionStage(productionStage);
   const productionCalendarProjects = visibleProductionProjects.filter((project) => Boolean(text(project.due_date, "").trim()));
-  const productionCalendarDotColor = (statusKey: string) => {
-    if (statusKey === "delivered") return "#64748b";
-    if (statusKey === "completed") return "#218b55";
-    if (statusKey === "in_production") return "#2864c7";
-    if (statusKey === "queued") return "#8b92a1";
-    return "#a76605";
-  };
+  const productionCalendarProjectType = (project: ProductionOperatorProject) =>
+    text(project.project_type, "").trim() || "Other / Unspecified";
+  const productionCalendarDotColor = (projectType: string) =>
+    quotationProjectTypeColors[projectType.trim()] ?? "#64748b";
   const calendarMonths = Array.from({ length: 3 }, (_, index) => {
     const start = monthStartFromValue(calendarMonth);
     start.setMonth(start.getMonth() + index);
@@ -21553,15 +22063,18 @@ function ProductionOperator({
     current.push(project);
     calendarProjectsByDate.set(dueDate, current);
   });
-  const calendarStatusLegend = Array.from(
+  const calendarProjectTypeLegend = Array.from(
     new Map(
-      productionCalendarProjects.map((project) => [
-        project.status_key,
-        {
-          label: text(project.status_label, productionOperatorStatusLabel(project.status_key)),
-          color: productionCalendarDotColor(project.status_key),
-        },
-      ]),
+      productionCalendarProjects.map((project) => {
+        const projectType = productionCalendarProjectType(project);
+        return [
+          projectType,
+          {
+            label: projectType,
+            color: productionCalendarDotColor(projectType),
+          },
+        ] as const;
+      }),
     ).values(),
   );
   const productionTableProjects = calendarDateFilter
@@ -21574,9 +22087,9 @@ function ProductionOperator({
     activeProductionPage * TABLE_PAGE_SIZE,
   );
   const productionStageLabels = [
-    { key: "active" as const, label: "Active", count: activeProjects.filter((project) => stageForProject(project) === "active").length },
-    { key: "completed" as const, label: "Completed", count: activeProjects.filter((project) => stageForProject(project) === "completed").length },
-    { key: "delivered" as const, label: "Delivered", count: activeProjects.filter((project) => stageForProject(project) === "delivered").length },
+    { key: "active" as const, label: "Active", count: projectsForProductionStage("active").length },
+    { key: "completed" as const, label: "Completed", count: projectsForProductionStage("completed").length },
+    { key: "delivered" as const, label: "Delivered", count: deliveredProjectsForFilter.length },
   ];
   const normalizedStatusPickerSearch = statusPickerSearch.trim().toLowerCase();
   const activeStatusTypes = statusTypes.filter((statusType) =>
@@ -21587,6 +22100,7 @@ function ProductionOperator({
   const archivedStatusTypes = statusTypes.filter((statusType) =>
     !statusType.is_active && !statusType.is_system && (!normalizedStatusPickerSearch || statusType.name.toLowerCase().includes(normalizedStatusPickerSearch)),
   );
+  const detailsCanEdit = canManageProductionDetails();
 
   return (
     <div className="space-y-5">
@@ -21657,17 +22171,17 @@ function ProductionOperator({
               </Button>
             </div>
             <p className="text-[11px] text-[var(--color-text-secondary)]">
-              Due dates for the selected stage. Select a date to filter the table.
+              Due dates for the selected stage, colored by Project Type. Select a date to filter the table.
             </p>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-[var(--color-text-secondary)]">
-            {calendarStatusLegend.map((legend) => (
+            {calendarProjectTypeLegend.map((legend) => (
               <span key={legend.label} className="inline-flex items-center gap-1.5">
                 <span className="size-2.5 rounded-full" style={{ backgroundColor: legend.color }} aria-hidden="true" />
                 {legend.label}
               </span>
             ))}
-            {!calendarStatusLegend.length && <span>No due dates in this stage.</span>}
+            {!calendarProjectTypeLegend.length && <span>No due dates in this stage.</span>}
             {calendarDateFilter && (
               <button
                 type="button"
@@ -21726,8 +22240,8 @@ function ProductionOperator({
                                 <span
                                   key={`${project.production_job_id}-${project.status_key}`}
                                   className="size-2.5 rounded-full ring-1 ring-black/10"
-                                  style={{ backgroundColor: productionCalendarDotColor(project.status_key) }}
-                                  aria-label={`${text(project.status_label, productionOperatorStatusLabel(project.status_key))} due`}
+                                  style={{ backgroundColor: productionCalendarDotColor(productionCalendarProjectType(project)) }}
+                                  aria-label={`${productionCalendarProjectType(project)} due`}
                                 />
                               ))}
                               {dueProjects.length > 4 && <span className="text-[9px] font-semibold text-[var(--color-text-tertiary)]">+{dueProjects.length - 4}</span>}
@@ -21768,14 +22282,49 @@ function ProductionOperator({
             ))}
           </div>
         </div>
+        {productionStage === "delivered" && (
+          <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] pb-3">
+            <label className="flex items-center gap-2 text-[12px] text-[var(--color-text-secondary)]">
+              <span className="whitespace-nowrap">Delivered month</span>
+              <input
+                aria-label="Delivered project month and year"
+                type="month"
+                value={deliveredMonthFilter}
+                onClick={(event) => event.currentTarget.showPicker?.()}
+                onChange={(event) => {
+                  setDeliveredMonthFilter(event.target.value);
+                  setCalendarDateFilter(null);
+                  setProductionPage(1);
+                }}
+                className="min-h-9 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[12px] text-[var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]"
+              />
+            </label>
+            {!deliveredMonthFilter && (
+              <span className="text-[11px] text-[var(--color-text-tertiary)]">All months and years</span>
+            )}
+            {deliveredMonthFilter && (
+              <Button
+                secondary
+                compact
+                onClick={() => {
+                  setDeliveredMonthFilter("");
+                  setCalendarDateFilter(null);
+                  setProductionPage(1);
+                }}
+              >
+                All
+              </Button>
+            )}
+          </div>
+        )}
         {loading ? (
           <Empty>Loading Production projects...</Empty>
         ) : visibleProductionRows.length ? (
           <>
             <Table
-              labels={["Quotation ID", "Project", "Project Type", "Status", "Remarks", "Actions"]}
+              labels={["Quotation ID", "Project", "Project Type", "Due Date", "Status", "Remarks", "Actions"]}
               minWidth={1280}
-              columnWidths={["15%", "22%", "18%", "13%", "20%", "12%"]}
+              columnWidths={["14%", "21%", "17%", "12%", "12%", "14%", "10%"]}
             >
               {visibleProductionRows.map((project) => (
                   <tr key={project.production_job_id ?? project.quotation_id}>
@@ -21800,6 +22349,9 @@ function ProductionOperator({
                         />
                         {text(project.project_type, "-")}
                       </span>
+                    </td>
+                    <td className="whitespace-nowrap px-5 py-3 text-[var(--color-text-secondary)]">
+                      {day(project.due_date)}
                     </td>
                     <td className="px-5 py-3">
                       <span
@@ -21830,7 +22382,7 @@ function ProductionOperator({
                           <FileText size={15} />
                         </ActionIcon>
                         <ActionIcon
-                          label={canEdit ? "Manage Production Details" : "View Production Details"}
+                          label={canEdit && !isFinalProductionStage(project) ? "Manage Production Details" : "View Production Details"}
                           confirm={false}
                           loading={detailsLoading && detailsProject?.production_job_id === project.production_job_id}
                           disabled={!project.production_job_id || Boolean(detailsSaving)}
@@ -21845,6 +22397,23 @@ function ProductionOperator({
                             onClick={() => void openDeliveryEvidence(project)}
                           >
                             <ImageIcon size={14} />
+                          </ActionIcon>
+                        )}
+                        {project.status_key === "delivered" && !project.payment_receipt_storage_path && (
+                          <ActionIcon
+                            label={canEdit ? "Upload missing client payment receipt (one-time)" : "Client payment receipt missing"}
+                            tone="amber"
+                            confirm={false}
+                            disabled={receiptUploadSaving}
+                            onClick={() => {
+                              if (!canEdit) {
+                                notice("Only Production Operations can upload the missing client payment receipt.");
+                                return;
+                              }
+                              openReceiptUploadDialog(project);
+                            }}
+                          >
+                            <AlertTriangle size={15} />
                           </ActionIcon>
                         )}
                         {canEdit && (
@@ -21885,15 +22454,26 @@ function ProductionOperator({
                           </Button>
                         )}
                         {canEdit && project.status_key === "completed" && (
-                          <Button
-                            compact
-                            small
-                            tone="green"
-                            disabled={Boolean(savingId)}
-                            onClick={() => openDeliveryDialog(project)}
-                          >
-                            Deliver
-                          </Button>
+                          <>
+                            <Button
+                              compact
+                              small
+                              secondary
+                              disabled={Boolean(savingId)}
+                              onClick={() => setReturnToActiveProject(project)}
+                            >
+                              <Undo2 size={13} /> Return to Active
+                            </Button>
+                            <Button
+                              compact
+                              small
+                              tone="green"
+                              disabled={Boolean(savingId)}
+                              onClick={() => openDeliveryDialog(project)}
+                            >
+                              Deliver
+                            </Button>
+                          </>
                         )}
                       </div>
                     </td>
@@ -21914,8 +22494,10 @@ function ProductionOperator({
               ? `No ${productionStage} projects are due on ${day(calendarDateFilter)}.`
               : productionStage === "completed"
                 ? "No completed projects are waiting for delivery."
-                : productionStage === "delivered"
-                  ? "No delivered projects yet."
+              : productionStage === "delivered"
+                  ? deliveredMonthFilter
+                    ? "No delivered projects match the selected delivery month."
+                    : "No delivered projects yet."
                   : "No active projects are in Production. Use Add project to select an approved quotation."}
           </Empty>
         )}
@@ -21970,7 +22552,7 @@ function ProductionOperator({
                         Daily Fund available: <span className="font-semibold tabular-nums text-[var(--color-text-primary)]">{peso.format(n(productionDetails.daily_fund_available))}</span>
                       </p>
                     </div>
-                    {canEdit && (
+                    {detailsCanEdit && (
                       <div className="flex flex-wrap justify-end gap-2">
                         <Button
                           compact
@@ -22041,7 +22623,7 @@ function ProductionOperator({
                               >
                                 <ReceiptText size={14} />
                               </ActionIcon>
-                              {canEdit && (
+                              {detailsCanEdit && (
                                 <>
                                   <ActionIcon
                                     label={`Edit ${assignment.box_maker_name} assignment`}
@@ -22086,7 +22668,7 @@ function ProductionOperator({
         </div>
       )}
 
-      {canEdit && boxMakerEditor && (
+      {detailsCanEdit && boxMakerEditor && (
         <div className="fixed inset-0 z-[80] grid place-items-center bg-[#151922]/30 p-4">
           <form
             className="w-full max-w-sm rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-xl"
@@ -22128,7 +22710,7 @@ function ProductionOperator({
         </div>
       )}
 
-      {canEdit && cashAdvanceRequestEditor && detailsProject && productionDetails && (
+      {detailsCanEdit && cashAdvanceRequestEditor && detailsProject && productionDetails && (
         <div className="fixed inset-0 z-[70] grid place-items-center bg-[#151922]/30 p-4">
           <form
             className="w-full max-w-lg rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-xl"
@@ -22369,7 +22951,7 @@ function ProductionOperator({
                               <MessageSquareText size={14} />
                             </ActionIcon>
                           )}
-                          {canEdit &&
+                          {detailsCanEdit &&
                             request.id === latestCashAdvanceRevision?.id &&
                             n(cashAdvanceHistoryAssignment.pending_cash_advance) <= 0 && (
                               <ActionIcon
@@ -22417,7 +22999,7 @@ function ProductionOperator({
         />
       )}
 
-      {canEdit && assignmentEditor && productionDetails && (
+      {detailsCanEdit && assignmentEditor && productionDetails && (
         <div className="fixed inset-0 z-[70] grid place-items-center bg-[#151922]/30 p-4">
           <form
             className="w-full max-w-lg rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-xl"
@@ -22439,7 +23021,7 @@ function ProductionOperator({
                   value={assignmentEditor.box_maker_id}
                   boxMakers={productionDetails.box_makers}
                   disabled={detailsSaving}
-                  canManage={canEdit}
+                  canManage={detailsCanEdit}
                   onChange={(value) =>
                     setAssignmentEditor((current) =>
                       current ? { ...current, box_maker_id: value } : current,
@@ -22982,10 +23564,19 @@ function ProductionOperator({
       <ConfirmationDialog
         open={Boolean(completionProject)}
         title="Mark project Completed?"
-        description="This moves the project to the Completed stage. Completed projects cannot be reopened and must be delivered separately with the required evidence."
+        description="This moves the project to the Completed stage. It can be returned to Active by an authorized Production Operations user if more work is needed, or delivered with the required evidence."
         onCancel={() => setCompletionProject(null)}
         onConfirm={() => {
           if (completionProject) void completeProject(completionProject);
+        }}
+      />
+      <ConfirmationDialog
+        open={Boolean(returnToActiveProject)}
+        title="Return project to Active?"
+        description="This moves the project back to the Active stage and clears its Production completion timestamp so work can continue. Linked Project Calendar completion and CRM status will remain unchanged."
+        onCancel={() => setReturnToActiveProject(null)}
+        onConfirm={() => {
+          if (returnToActiveProject) void returnProjectToActive(returnToActiveProject);
         }}
       />
       {canEdit && deliveryProject && (
@@ -23017,7 +23608,7 @@ function ProductionOperator({
               </button>
             </div>
             <p className="mt-4 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 text-[11px] leading-4 text-[var(--color-text-secondary)]">
-              Both images are required. The Client Payment Receipt is delivery evidence only and does not create a Finance transaction.
+              Proof of Delivery is required. The Client Payment Receipt is optional delivery evidence only and does not create a Finance transaction.
             </p>
             <div className="mt-4 grid gap-4">
               <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
@@ -23033,7 +23624,7 @@ function ProductionOperator({
                 />
               </label>
               <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
-                Client Payment Receipt
+                Client Payment Receipt <span className="font-normal text-[var(--color-text-secondary)]">(optional)</span>
                 <FileUploadControl
                   inputKey={`${deliveryInputKey}-receipt`}
                   accept="image/jpeg,image/png,image/webp"
@@ -23056,13 +23647,80 @@ function ProductionOperator({
               >
                 Cancel
               </Button>
-              <Button loading={deliverySaving} disabled={!deliveryProofFile || !paymentReceiptFile} onClick={() => void submitDelivery()}>
+              <Button loading={deliverySaving} disabled={!deliveryProofFile} onClick={() => void submitDelivery()}>
                 <Check size={14} /> Save and deliver
               </Button>
             </div>
           </form>
         </div>
       )}
+      {canEdit && receiptUploadProject && (
+        <div className="fixed inset-0 z-[70] grid place-items-center overflow-y-auto bg-[#151922]/30 p-4">
+          <section
+            className="w-full max-w-lg rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="receipt-upload-title"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="receipt-upload-title" className="text-[15px] font-semibold text-[var(--color-text-primary)]">
+                  Add client payment receipt
+                </h2>
+                <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
+                  {text(receiptUploadProject.quotation_no, "Quotation")} · {text(receiptUploadProject.project_name, "Project")}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close payment receipt upload"
+                className="text-[var(--color-text-secondary)]"
+                disabled={receiptUploadSaving}
+                onClick={closeReceiptUploadDialog}
+              >
+                <X size={17} />
+              </button>
+            </div>
+            <p className="mt-4 rounded-[var(--radius-control)] border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-3 py-2 text-[11px] leading-4 text-[var(--color-warning-text)]">
+              This Delivered project has no client payment receipt. Confirm carefully before uploading: the receipt can be uploaded only once and cannot be removed or replaced afterward.
+            </p>
+            <label className="mt-4 grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
+              Client Payment Receipt
+              <FileUploadControl
+                inputKey={receiptUploadInputKey}
+                accept="image/jpeg,image/png,image/webp"
+                ariaLabel="Choose client payment receipt image"
+                emptyLabel="Choose JPEG, PNG, or WebP image"
+                files={receiptUploadFile ? [receiptUploadFile] : []}
+                disabled={receiptUploadSaving}
+                onFilesSelected={(files) => setReceiptUploadFile(files[0] ?? null)}
+              />
+            </label>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button secondary disabled={receiptUploadSaving} onClick={closeReceiptUploadDialog}>
+                Cancel
+              </Button>
+              <Button
+                loading={receiptUploadSaving}
+                disabled={!receiptUploadFile}
+                onClick={() => setReceiptUploadConfirmationOpen(true)}
+              >
+                <Upload size={14} /> Review upload
+              </Button>
+            </div>
+          </section>
+        </div>
+      )}
+      <ConfirmationDialog
+        open={Boolean(receiptUploadProject && receiptUploadConfirmationOpen)}
+        title="Confirm one-time receipt upload?"
+        description="After confirmation, this client payment receipt will be permanently attached to the Delivered project. It cannot be removed or replaced from Production. Continue?"
+        onCancel={() => setReceiptUploadConfirmationOpen(false)}
+        onConfirm={() => {
+          setReceiptUploadConfirmationOpen(false);
+          void submitReceiptUpload();
+        }}
+      />
       {deliveryEvidence && (
         <div className="fixed inset-0 z-[70] grid place-items-center overflow-y-auto bg-[#151922]/30 p-4">
           <section className="w-full max-w-3xl rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-xl">
@@ -26232,6 +26890,9 @@ export function HuswellWorkspace({
   const client = useMemo(() => createClient(), []);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [currentUserLoaded, setCurrentUserLoaded] = useState(false);
+  const [supplierListManagerEnabled, setSupplierListManagerEnabled] = useState(
+    role === "super_admin",
+  );
   const workspaceRefreshTimer = useRef<number | null>(null);
   const sidebarQueueRefreshTimer = useRef<number | null>(null);
   const refreshActivityCount = useRef(0);
@@ -26734,6 +27395,7 @@ export function HuswellWorkspace({
     project_manager: [
       "Dashboard",
       "Leads",
+      "Supplier's List",
       "Price Quotations",
       "Finance Foundation",
       "Announcements",
@@ -26751,14 +27413,15 @@ export function HuswellWorkspace({
       "Announcements",
       "Policy",
     ],
-    sales: ["Dashboard", "Quotations", "Catalog", "Sales", "Directory", "Announcements", "Policy"],
-    warehouse: ["Dashboard", "Catalog", "Inventory", "Production", "Announcements", "Policy"],
-    accountant: ["Finance Overview", "Finance Transactions", "Finance Monitoring", "Finance Requests", "Finance Commissions", "Finance Transactions History", "Announcements", "Policy"],
-    lead_coordinator: ["Leads", "Lead Costing", "Announcements", "Policy"],
-    payroll: ["Dashboard", "Payroll & Leave", "Letter Request", "Directory", "Announcements", "Policy"],
-    production: ["Dashboard", "Production", "Inventory", "Finance Foundation", "Announcements", "Policy"],
+    sales: ["Dashboard", "Supplier's List", "Quotations", "Catalog", "Sales", "Directory", "Announcements", "Policy"],
+    warehouse: ["Dashboard", "Supplier's List", "Catalog", "Inventory", "Production", "Announcements", "Policy"],
+    accountant: ["Finance Overview", "Supplier's List", "Finance Transactions", "Finance Monitoring", "Finance Requests", "Finance Commissions", "Finance Transactions History", "Announcements", "Policy"],
+    lead_coordinator: ["Leads", "Supplier's List", "Lead Costing", "Announcements", "Policy"],
+    payroll: ["Dashboard", "Supplier's List", "Payroll & Leave", "Letter Request", "Directory", "Announcements", "Policy"],
+    production: ["Dashboard", "Supplier's List", "Production", "Inventory", "Finance Foundation", "Announcements", "Policy"],
     viewer: [
       "Dashboard",
+      "Supplier's List",
       "Quotations",
       "Production",
       "Catalog",
@@ -26799,6 +27462,33 @@ export function HuswellWorkspace({
       active = false;
     };
   }, [client]);
+  useEffect(() => {
+    if (!currentUserLoaded) return;
+    if (role === "super_admin") {
+      setSupplierListManagerEnabled(true);
+      return;
+    }
+    if (!currentUserId) {
+      setSupplierListManagerEnabled(false);
+      return;
+    }
+    let active = true;
+    void client
+      .from("organization_member_capabilities")
+      .select("capability")
+      .eq("organization_id", organizationId)
+      .eq("user_id", currentUserId)
+      .eq("capability", "supplier_list_manager")
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (active) setSupplierListManagerEnabled(!error && Boolean(data));
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, currentUserId, currentUserLoaded, organizationId, role]);
+  const canManageSupplierList =
+    role === "super_admin" || supplierListManagerEnabled;
   const sidebarBadge = (key: SidebarQueueCountKey) => {
     const count = sidebarQueueCounts?.[key];
     return count && count > 0 ? count : undefined;
@@ -26918,6 +27608,7 @@ export function HuswellWorkspace({
     {
       label: "Company",
       items: [
+        { view: "Supplier's List", icon: UsersRound },
         { view: "Announcements", icon: MessageSquareText },
         { view: "Policy", icon: ScrollText },
       ],
@@ -26965,6 +27656,7 @@ export function HuswellWorkspace({
     {
       label: "Company",
       items: [
+        { view: "Supplier's List", icon: UsersRound },
         { view: "Announcements", icon: MessageSquareText },
         { view: "Policy", icon: ScrollText },
       ],
@@ -27001,6 +27693,7 @@ export function HuswellWorkspace({
     {
       label: "Company",
       items: [
+        { view: "Supplier's List", icon: UsersRound },
         { view: "Announcements", icon: MessageSquareText },
         { view: "Policy", icon: ScrollText },
         { view: "Letter Request", icon: FileText, badge: sidebarBadge("letter_requests") },
@@ -27363,7 +28056,7 @@ export function HuswellWorkspace({
         orgId={organizationId}
         reload={reload}
         notice={setMessage}
-        role={role}
+        canManageSupplierList={canManageSupplierList}
       />
     ) : active === "Quotations" ? (
       <Panel
