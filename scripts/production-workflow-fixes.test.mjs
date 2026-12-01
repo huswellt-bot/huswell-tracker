@@ -9,6 +9,15 @@ const accessMigration = readFileSync(
   join(root, "supabase", "migrations", "20261126120000_production_access_payment_status_fixes.sql"),
   "utf8",
 );
+const gmProductionMigration = readFileSync(
+  join(
+    root,
+    "supabase",
+    "migrations",
+    "20261201090000_gm_production_management_and_auto_cash_advance.sql",
+  ),
+  "utf8",
+);
 const costingMigration = readFileSync(
   join(root, "supabase", "migrations", "20261126120001_optimize_quotation_costing_read_policies.sql"),
   "utf8",
@@ -36,6 +45,33 @@ test("Production payment workflows lock active projects and cancel pending reque
   assert.match(accessMigration, /Request cancelled because the Production project was removed/);
   assert.match(accessMigration, /The Production project is no longer active/);
   assert.match(accessMigration, /select \* into v_job[\s\S]*for update;/);
+});
+
+test("General Manager Production capability remains delegated and excludes other management roles", () => {
+  assert.match(
+    gmProductionMigration,
+    /member\.role::text <> all \(array\['super_admin', 'owner', 'accountant'\]\)/,
+  );
+  assert.match(
+    workspace,
+    /const canEditProduction =\s+productionOperationsEnabled && \(role === "admin" \|\| !productionViewOnly\);/,
+  );
+  assert.match(workspace, /cashAdvanceAutoApprove = role === "admin" && productionOperationsEnabled/);
+});
+
+test("General Manager cash advances post atomically without changing the normal review path", () => {
+  assert.match(
+    gmProductionMigration,
+    /v_auto_approve boolean := private\.has_text_role\(p_organization_id, array\['admin'\]\);/,
+  );
+  assert.match(gmProductionMigration, /if v_auto_approve then/);
+  assert.match(gmProductionMigration, /status = 'approved'/);
+  assert.match(gmProductionMigration, /daily_fund_transaction_id = v_transaction_id/);
+  assert.match(gmProductionMigration, /post_finance_revised_transaction_pool_v2/);
+  assert.match(gmProductionMigration, /Automatically approved for General Manager Production Operations/);
+  assert.match(accessMigration, /You cannot approve your own payment request/);
+  assert.match(workspace, /Approve and record/);
+  assert.match(workspace, /Box Maker payment was automatically approved and recorded/);
 });
 
 test("quotation costing reads use one guarded helper per costing table", () => {

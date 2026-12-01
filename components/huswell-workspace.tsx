@@ -20722,10 +20722,12 @@ function ProductionOperator({
   orgId,
   notice,
   canEdit = true,
+  cashAdvanceAutoApprove = false,
 }: {
   orgId: string;
   notice: (message: string) => void;
   canEdit?: boolean;
+  cashAdvanceAutoApprove?: boolean;
 }) {
   const [projects, setProjects] = useState<ProductionOperatorProject[]>([]);
   const [statusTypes, setStatusTypes] = useState<ProductionOperatorStatusType[]>([]);
@@ -21205,7 +21207,11 @@ function ProductionOperator({
       return;
     }
     if (!cashAdvanceRequestEditor.request_note.trim()) {
-      notice("Add a remark for the General Manager.");
+      notice(
+        cashAdvanceAutoApprove
+          ? "Add a payment remark."
+          : "Add a remark for the General Manager.",
+      );
       return;
     }
     const dailyFundAvailable = n(productionDetails?.daily_fund_available);
@@ -21239,8 +21245,12 @@ function ProductionOperator({
     setCashAdvanceRequestEditor(null);
     notice(
       cashAdvanceRequestEditor.revision_request_id
-        ? "Payment request resubmitted to the General Manager."
-        : "Payment request sent to the General Manager.",
+        ? cashAdvanceAutoApprove
+          ? "Payment request resubmitted and automatically approved."
+          : "Payment request resubmitted to the General Manager."
+        : cashAdvanceAutoApprove
+          ? "Box Maker payment was automatically approved and recorded."
+          : "Payment request sent to the General Manager.",
     );
     await refreshProductionDetails();
   };
@@ -21976,7 +21986,7 @@ function ProductionOperator({
                           onClick={() => openCashAdvanceRequest()}
                         >
                           <Wallet size={13} />
-                          Request payment
+                          {cashAdvanceAutoApprove ? "Record payment" : "Request payment"}
                         </Button>
                       </div>
                     )}
@@ -22130,7 +22140,11 @@ function ProductionOperator({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">
-                  {cashAdvanceRequestEditor.revision_request_id ? "Resubmit payment request" : "Request Box Maker payment"}
+                  {cashAdvanceRequestEditor.revision_request_id
+                    ? "Resubmit payment request"
+                    : cashAdvanceAutoApprove
+                      ? "Record Box Maker payment"
+                      : "Request Box Maker payment"}
                 </h2>
                 <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
                   {text(detailsProject.project_name, "Untitled project")} · {cashAdvanceRequestAssignment?.box_maker_name ?? "Select a Box Maker"}
@@ -22179,7 +22193,7 @@ function ProductionOperator({
                 className="mt-1"
               />
               <span className="text-[11px] font-normal text-[var(--color-text-secondary)]">
-                Select a Box Maker already assigned to this project. A new request can be sent after the previous one is approved or revised.
+                Select a Box Maker already assigned to this project. {cashAdvanceAutoApprove ? "A new payment can be recorded after the previous one is approved or revised." : "A new request can be sent after the previous one is approved or revised."}
               </span>
             </label>
             {cashAdvanceRequestAssignment ? (
@@ -22215,7 +22229,9 @@ function ProductionOperator({
             <p className="mt-3 rounded-[var(--radius-control)] border border-[var(--color-border)] px-3 py-2 text-[11px] leading-4 text-[var(--color-text-secondary)]">
               {cashAdvanceRequestEditor.revision_request_id
                 ? "Update the request using the General Manager's note, then resubmit it for approval. The Daily Fund is deducted only after approval."
-                : "The amount remains pending until the General Manager approves it. The Daily Fund is deducted only after approval."}
+                : cashAdvanceAutoApprove
+                  ? "This payment will be approved and posted immediately. The Daily Fund is deducted now."
+                  : "The amount remains pending until the General Manager approves it. The Daily Fund is deducted only after approval."}
             </p>
             <div className="mt-4 grid gap-4">
               <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
@@ -22238,7 +22254,7 @@ function ProductionOperator({
                 />
               </label>
               <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
-                Remark for General Manager
+                {cashAdvanceAutoApprove ? "Payment remark" : "Remark for General Manager"}
                 <textarea
                   required
                   maxLength={2000}
@@ -22268,7 +22284,11 @@ function ProductionOperator({
                 onClick={() => void submitCashAdvanceRequest()}
               >
                 {cashAdvanceRequestEditor.revision_request_id ? <RotateCcw size={14} /> : <Send size={14} />}
-                {cashAdvanceRequestEditor.revision_request_id ? "Resubmit for approval" : "Send request"}
+                {cashAdvanceRequestEditor.revision_request_id
+                  ? "Resubmit for approval"
+                  : cashAdvanceAutoApprove
+                    ? "Approve and record"
+                    : "Send request"}
               </Button>
             </div>
           </form>
@@ -26136,7 +26156,9 @@ export function HuswellWorkspace({
   const productionViewOnly = isManagementRole || hasInternalFinanceAccess;
   const canViewProduction =
     isManagementRole || hasInternalFinanceAccess || productionOperationsEnabled;
-  const canEditProduction = productionOperationsEnabled && !productionViewOnly;
+  const canEditProduction =
+    productionOperationsEnabled && (role === "admin" || !productionViewOnly);
+  const cashAdvanceAutoApprove = role === "admin" && productionOperationsEnabled;
   const financeViewsForRole = useMemo(
     () => isManagementRole
       ? gmFinanceSidebarViews
@@ -27356,6 +27378,7 @@ export function HuswellWorkspace({
           orgId={organizationId}
           notice={setMessage}
           canEdit={canEditProduction}
+          cashAdvanceAutoApprove={cashAdvanceAutoApprove}
         />
       ) : (
         <Panel
