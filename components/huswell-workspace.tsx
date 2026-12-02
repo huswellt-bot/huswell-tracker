@@ -20851,6 +20851,38 @@ const isFinalProductionStage = (
   project: Pick<ProductionOperatorProject, "status_key">,
 ) => ["completed", "delivered"].includes(project.status_key);
 
+const isProductionProjectOverdue = (
+  project: Pick<ProductionOperatorProject, "status_key" | "due_date">,
+) => {
+  const dueDate = text(project.due_date, "").slice(0, 10);
+  return Boolean(dueDate && !isFinalProductionStage(project) && dueDate < isoToday());
+};
+
+const productionErrorMessage = (error: unknown, fallback: string) => {
+  const candidate =
+    typeof error === "object" && error !== null
+      ? (error as { code?: unknown; message?: unknown; status?: unknown })
+      : null;
+  const message =
+    typeof candidate?.message === "string"
+      ? candidate.message
+      : error instanceof Error
+        ? error.message
+        : "";
+  const code = typeof candidate?.code === "string" ? candidate.code : "";
+  const status = Number(candidate?.status);
+  if (
+    status === 401 ||
+    code === "PGRST301" ||
+    /jwt|not authenticated|permission denied for function|session\s+(?:expired|missing)/i.test(
+      `${code} ${message}`,
+    )
+  ) {
+    return "Please log in again to continue.";
+  }
+  return message || fallback;
+};
+
 type ProductionQuotationPdfPayload = {
   quote?: Row | null;
   items?: Row[];
@@ -21214,9 +21246,10 @@ function ProductionOperator({
     if (projectsResult.error || statusTypesResult.error) {
       setLoading(false);
       notice(
-        projectsResult.error?.message ??
-          statusTypesResult.error?.message ??
+        productionErrorMessage(
+          projectsResult.error ?? statusTypesResult.error,
           "Production data could not load.",
+        ),
       );
       return;
     }
@@ -21228,6 +21261,46 @@ function ProductionOperator({
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    const client = createClient();
+    let refreshTimer: number | null = null;
+    const scheduleRefresh = () => {
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        void load();
+      }, 250);
+    };
+    const channel = client
+      .channel(`production-monitoring:${orgId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "production_jobs",
+          filter: `organization_id=eq.${orgId}`,
+        },
+        scheduleRefresh,
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "production_job_activity",
+          filter: `organization_id=eq.${orgId}`,
+        },
+        scheduleRefresh,
+      );
+    channel.subscribe();
+
+    return () => {
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      void client.removeChannel(channel);
+    };
+  }, [load, orgId]);
 
   useEffect(() => {
     if (!statusPickerOpen) setStatusPickerSearch("");
@@ -21242,7 +21315,7 @@ function ProductionOperator({
     });
     setDetailsLoading(false);
     if (error) {
-      notice(error.message);
+      notice(productionErrorMessage(error, "Production details could not load."));
       setProductionDetails(null);
       return false;
     }
@@ -21315,7 +21388,7 @@ function ProductionOperator({
     });
     setSavingId(null);
     if (error) {
-      notice(error.message);
+      notice(productionErrorMessage(error, "The Production project could not be completed."));
       return;
     }
     setCompletionProject(null);
@@ -21332,7 +21405,7 @@ function ProductionOperator({
     });
     setSavingId(null);
     if (error) {
-      notice(error.message);
+      notice(productionErrorMessage(error, "The Production project could not return to Active."));
       return;
     }
     setReturnToActiveProject(null);
@@ -21429,7 +21502,7 @@ function ProductionOperator({
         .from("production-delivery-evidence")
         .remove([proofPath, receiptPath].filter((path): path is string => Boolean(path)));
       setDeliverySaving(false);
-      notice(error instanceof Error ? error.message : "Delivery could not be saved.");
+      notice(productionErrorMessage(error, "Delivery could not be saved."));
     }
   };
 
@@ -21487,7 +21560,7 @@ function ProductionOperator({
     } catch (error) {
       await client.storage.from("production-delivery-evidence").remove([receiptPath]);
       setReceiptUploadSaving(false);
-      notice(error instanceof Error ? error.message : "Client payment receipt could not be uploaded.");
+      notice(productionErrorMessage(error, "Client payment receipt could not be uploaded."));
     }
   };
 
@@ -21508,7 +21581,7 @@ function ProductionOperator({
     ]);
     const error = proofResult.error ?? receiptResult.error;
     if (error) {
-      notice(error.message);
+      notice(productionErrorMessage(error, "Delivery evidence could not be opened."));
       return;
     }
     setDeliveryEvidence({
@@ -21534,7 +21607,7 @@ function ProductionOperator({
         });
     setDetailsSaving(false);
     if (result.error) {
-      notice(result.error.message);
+      notice(productionErrorMessage(result.error, "The Box Maker could not be saved."));
       return;
     }
     setBoxMakerEditor(null);
@@ -21551,7 +21624,7 @@ function ProductionOperator({
     });
     setDetailsSaving(false);
     if (error) {
-      notice(error.message);
+      notice(productionErrorMessage(error, "The Box Maker could not be archived."));
       return;
     }
     notice(`${boxMaker.name} was archived from the Box Maker list.`);
@@ -21645,7 +21718,8 @@ function ProductionOperator({
     });
     setDetailsSaving(false);
     if (result.error) {
-      notice(result.error.message);
+      const message = productionErrorMessage(result.error, "The Box Maker assignment could not be saved.");
+      notice(message);
       return;
     }
     setAssignmentEditor(null);
@@ -21662,7 +21736,7 @@ function ProductionOperator({
     });
     setDetailsSaving(false);
     if (error) {
-      notice(error.message);
+      notice(productionErrorMessage(error, "The Box Maker assignment could not be archived."));
       return;
     }
     notice(`${assignment.box_maker_name} was removed from this project.`);
@@ -21737,10 +21811,11 @@ function ProductionOperator({
         });
     setDetailsSaving(false);
     if (result.error) {
-      if (/daily fund/i.test(result.error.message)) {
-        setDailyFundError(result.error.message);
+      const message = productionErrorMessage(result.error, "The payment request could not be saved.");
+      if (/daily fund/i.test(message)) {
+        setDailyFundError(message);
       }
-      notice(result.error.message);
+      notice(message);
       return;
     }
     setCashAdvanceRequestEditor(null);
@@ -21794,7 +21869,7 @@ function ProductionOperator({
     if (error) {
       nextWindow.close();
       setPdfLoadingId(null);
-      notice(error.message);
+      notice(productionErrorMessage(error, "The approved quotation PDF could not be loaded."));
       return;
     }
     const payload = (data ?? null) as ProductionQuotationPdfPayload | null;
@@ -21849,7 +21924,7 @@ function ProductionOperator({
     });
     setSavingId(null);
     if (error) {
-      notice(error.message);
+      notice(productionErrorMessage(error, "The approved project could not be added to Production."));
       return;
     }
     notice("Approved project added to Production.");
@@ -21895,7 +21970,7 @@ function ProductionOperator({
     });
     setSavingId(null);
     if (error) {
-      notice(error.message);
+      notice(productionErrorMessage(error, "The Production status could not be saved."));
       return;
     }
     setStatusEditor(null);
@@ -21913,7 +21988,7 @@ function ProductionOperator({
     });
     setSavingId(null);
     if (error) {
-      notice(error.message);
+      notice(productionErrorMessage(error, "The Production project could not be removed."));
       return;
     }
     notice("Production project removed. It can be added again from Add project.");
@@ -21937,7 +22012,7 @@ function ProductionOperator({
           p_legacy_status: statusTypeEditor.legacy_status,
         });
     if (result.error) {
-      notice(result.error.message);
+      notice(productionErrorMessage(result.error, "The Production status type could not be saved."));
       return;
     }
     setStatusTypeEditor(null);
@@ -21960,7 +22035,7 @@ function ProductionOperator({
     });
     setSavingId(null);
     if (error) {
-      notice(error.message);
+      notice(productionErrorMessage(error, "The Production status type could not be updated."));
       return;
     }
     notice(isActive ? "Production status type restored." : "Production status type archived.");
@@ -22326,7 +22401,9 @@ function ProductionOperator({
               minWidth={1280}
               columnWidths={["14%", "21%", "17%", "12%", "12%", "14%", "10%"]}
             >
-              {visibleProductionRows.map((project) => (
+              {visibleProductionRows.map((project) => {
+                const overdue = isProductionProjectOverdue(project);
+                return (
                   <tr key={project.production_job_id ?? project.quotation_id}>
                     <td className="whitespace-nowrap px-5 py-3 font-medium">
                       {text(project.quotation_no, "-")}
@@ -22350,8 +22427,17 @@ function ProductionOperator({
                         {text(project.project_type, "-")}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap px-5 py-3 text-[var(--color-text-secondary)]">
-                      {day(project.due_date)}
+                    <td
+                      className={`whitespace-nowrap px-5 py-3 ${overdue ? "font-semibold text-[var(--color-danger-text)]" : "text-[var(--color-text-secondary)]"}`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>{day(project.due_date)}</span>
+                        {overdue ? (
+                          <span className="inline-flex items-center rounded-full border border-[var(--color-danger-border)] bg-[var(--color-danger-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--color-danger-text)]">
+                            Overdue
+                          </span>
+                        ) : null}
+                      </div>
                     </td>
                     <td className="px-5 py-3">
                       <span
@@ -22478,7 +22564,8 @@ function ProductionOperator({
                       </div>
                     </td>
                   </tr>
-              ))}
+                );
+              })}
             </Table>
             <TablePagination
               page={activeProductionPage}

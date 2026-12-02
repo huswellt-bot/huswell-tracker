@@ -54,6 +54,15 @@ const productionReturnToActiveMigration = readFileSync(
   ),
   "utf8",
 );
+const productionMonitoringReliabilityMigration = readFileSync(
+  join(
+    root,
+    "supabase",
+    "migrations",
+    "20261202090000_production_monitoring_reliability.sql",
+  ),
+  "utf8",
+);
 const costingMigration = readFileSync(
   join(root, "supabase", "migrations", "20261126120001_optimize_quotation_costing_read_policies.sql"),
   "utf8",
@@ -160,6 +169,28 @@ test("Production payment workflows lock active projects and cancel pending reque
   assert.match(accessMigration, /Request cancelled because the Production project was removed/);
   assert.match(accessMigration, /The Production project is no longer active/);
   assert.match(accessMigration, /select \* into v_job[\s\S]*for update;/);
+});
+
+test("Production Monitoring stays current, flags overdue work, and preserves historical due-date gaps", () => {
+  assert.match(
+    productionMonitoringReliabilityMigration,
+    /production_jobs_active_due_date_required/,
+  );
+  assert.match(
+    productionMonitoringReliabilityMigration,
+    /coalesce\(status::text, ''\) in \('delivered', 'cancelled', 'archived'\)/,
+  );
+  assert.match(
+    workspace,
+    /production-monitoring:\$\{orgId\}/,
+  );
+  assert.match(
+    workspace,
+    /table: "production_jobs"[\s\S]*filter: `organization_id=eq\.\$\{orgId\}`/,
+  );
+  assert.match(workspace, /isProductionProjectOverdue/);
+  assert.match(workspace, /Overdue/);
+  assert.match(workspace, /Please log in again to continue\./);
 });
 
 test("General Manager Production capability remains delegated and excludes other management roles", () => {
