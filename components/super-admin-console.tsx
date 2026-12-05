@@ -657,6 +657,14 @@ export function SuperAdminConsole({
                         role === "sales_pricing_officer"
                           ? editValues.production_approval_enabled
                           : false,
+                      production_operations_enabled:
+                        role === "hp_operator"
+                          ? false
+                          : editValues.production_operations_enabled,
+                      supplier_list_management_enabled:
+                        role === "hp_operator"
+                          ? false
+                          : editValues.supplier_list_management_enabled,
                     });
                   }}
                   disabled={editValues.role === "owner"}
@@ -668,6 +676,7 @@ export function SuperAdminConsole({
                   <option value="sales_pricing_officer">Sales &amp; Pricing Officer</option>
                   <option value="accountant">Accounting &amp; Finance</option>
                   <option value="lead_coordinator">Lead &amp; Costing Coordinator</option>
+                  <option value="hp_operator">HP Operator</option>
                   <option value="sales">Sales</option>
                   <option value="production">Production</option>
                   <option value="warehouse">Warehouse</option>
@@ -726,6 +735,7 @@ export function SuperAdminConsole({
                 <input
                   type="checkbox"
                   checked={editValues.supplier_list_management_enabled}
+                  disabled={editValues.role === "hp_operator"}
                   onChange={(event) =>
                     setEditValues({
                       ...editValues,
@@ -766,6 +776,7 @@ export function SuperAdminConsole({
                 <input
                   type="checkbox"
                   checked={editValues.production_operations_enabled}
+                  disabled={editValues.role === "hp_operator"}
                   onChange={(event) =>
                     setEditValues({
                       ...editValues,
@@ -934,6 +945,14 @@ export function SuperAdminConsole({
                         role === "sales_pricing_officer"
                           ? values.production_approval_enabled
                           : false,
+                      production_operations_enabled:
+                        role === "hp_operator"
+                          ? false
+                          : values.production_operations_enabled,
+                      supplier_list_management_enabled:
+                        role === "hp_operator"
+                          ? false
+                          : values.supplier_list_management_enabled,
                     });
                   }}
                   className="mt-1.5 w-full rounded-lg border border-[#cfd8e3] bg-white px-3 py-2 text-[14px] outline-none focus:border-[#c43b43]"
@@ -943,6 +962,7 @@ export function SuperAdminConsole({
                   <option value="sales_pricing_officer">Sales &amp; Pricing Officer</option>
                   <option value="accountant">Accounting &amp; Finance</option>
                   <option value="lead_coordinator">Lead &amp; Costing Coordinator</option>
+                  <option value="hp_operator">HP Operator</option>
                   <option value="sales">Sales</option>
                   <option value="production">Production</option>
                   <option value="warehouse">Warehouse</option>
@@ -1001,6 +1021,7 @@ export function SuperAdminConsole({
                 <input
                   type="checkbox"
                   checked={values.production_operations_enabled}
+                  disabled={values.role === "hp_operator"}
                   onChange={(event) =>
                     setValues({
                       ...values,
@@ -1041,6 +1062,7 @@ export function SuperAdminConsole({
                 <input
                   type="checkbox"
                   checked={values.supplier_list_management_enabled}
+                  disabled={values.role === "hp_operator"}
                   onChange={(event) =>
                     setValues({
                       ...values,

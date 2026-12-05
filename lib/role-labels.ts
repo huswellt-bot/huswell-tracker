@@ -23,6 +23,8 @@ export const workspaceRoleLabel = (
       return "Accounting & Finance";
     case "lead_coordinator":
       return "Lead & Costing Coordinator";
+    case "hp_operator":
+      return "HP Operator";
     default:
       return role.replaceAll("_", " ");
   }

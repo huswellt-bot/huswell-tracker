@@ -109,6 +109,8 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { TABLE_PAGE_SIZE, TablePagination } from "@/components/ui/table-pagination";
 import { ThemeToggle } from "@/components/theme-provider";
 import { LetterRequestWorkspace } from "@/components/letter-request-workspace";
+import { PrintingWorkspace } from "@/components/printing-workspace";
+import { LaborPaymentSummary } from "@/components/labor-payment-summary";
 import {
   DEFAULT_PRINT_COSTING_DEFAULTS,
   normalizePrintCostingDefaults,
@@ -153,6 +155,7 @@ type View =
   | "Supplier's List"
   | "Quotations"
   | "Production"
+  | "Labor Payment Summary"
   | "Catalog"
   | "Inventory"
   | "Sales"
@@ -177,6 +180,7 @@ type View =
   | "Finance Transactions History"
   | "Payroll & Leave"
   | "Letter Request"
+  | "Printing"
   | "Directory"
   | "Targets"
   | "Approvals"
@@ -2218,7 +2222,7 @@ const workspaceViewTables = (
   // The Production page reads through its access-controlled RPCs. Do not
   // preload the legacy production tables for users who only have the new
   // Production page view.
-  if (view === "Production") return [];
+  if (view === "Production" || view === "Labor Payment Summary") return [];
   if (view === "Catalog") return ["inventory_items"];
   if (view === "Inventory")
     return [
@@ -2238,6 +2242,7 @@ const workspaceViewTables = (
     return ["employees", "payroll_periods", "payroll_entries", "leave_requests"];
   if (view === "Letter Request")
     return ["employee_requests", "employee_request_events"];
+  if (view === "Printing") return [];
   if (view === "Directory") return ["customers", "suppliers", "employees"];
   if (view === "Targets") return ["target_goals"];
   if (view === "Payment Monitoring" || view === "Payment Reviews")
@@ -2337,13 +2342,14 @@ const workspaceViewCriticalTables = (
     ];
   } else if (view === "Supplier's List")
     criticalTables = ["suppliers", "supplier_supplies"];
-  else if (view === "Production") criticalTables = [];
+  else if (view === "Production" || view === "Labor Payment Summary") criticalTables = [];
   else if (view === "Catalog" || view === "Inventory") criticalTables = ["inventory_items"];
   else if (view === "Sales") criticalTables = ["invoices", "customers", "payments"];
   else if (view === "Expenses") criticalTables = ["expenses", "suppliers"];
   else if (view === "Commissions") criticalTables = ["commission_summaries", "profiles"];
   else if (view === "Payroll & Leave") criticalTables = ["employees", "payroll_periods", "payroll_entries", "leave_requests"];
   else if (view === "Letter Request") criticalTables = ["employee_requests", "employee_request_events"];
+  else if (view === "Printing") criticalTables = [];
   else if (view === "Directory") criticalTables = ["customers", "suppliers", "employees"];
   else if (view === "Targets") criticalTables = ["target_goals"];
   else if (view === "Payment Monitoring" || view === "Payment Reviews") criticalTables = [
@@ -19070,18 +19076,15 @@ function ProductionCashAdvanceReview({
   saving,
   close,
   decide,
+  canReviewCashAdvances,
 }: {
   request: ProductionCashAdvanceRequest;
   saving: boolean;
   close: () => void;
   decide: (decision: "approved" | "rejected" | "needs_revision", note: string) => void;
+  canReviewCashAdvances: boolean;
 }) {
   const [decisionNote, setDecisionNote] = useState("");
-  const isDailyFundPayment = !request.project_fund_id;
-  const availableFund = isDailyFundPayment
-    ? request.daily_fund_available ?? request.project_fund_available
-    : request.project_fund_available;
-  const insufficientFund = n(availableFund) + 0.001 < n(request.requested_amount);
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-[#151922]/35 p-4">
       <section className="mx-auto my-8 w-full max-w-3xl rounded-[14px] border border-[#d9e0e9] bg-white p-5 shadow-xl">
@@ -19096,16 +19099,14 @@ function ProductionCashAdvanceReview({
             <X size={18} />
           </button>
         </div>
-        <Table labels={["Project", "Box Maker", "Labor Cost", "Paid", "Requested", isDailyFundPayment ? "Daily Fund Available" : "Project Fund Available"]} minWidth={860}>
+        <Table labels={["Project", "Box Maker", "Labor Cost", "Paid", "Requested", "After GM approval"]} minWidth={860}>
           <tr>
             <td className="px-4 py-3">{text(request.project_name, "-")}</td>
             <td className="px-4 py-3 font-medium">{text(request.box_maker_name, "-")}</td>
             <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(request.labor_cost))}</td>
             <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(request.approved_cash_advance))}</td>
             <td className="px-4 py-3 text-right font-semibold tabular-nums">{peso.format(n(request.requested_amount))}</td>
-            <td className={`px-4 py-3 text-right font-semibold tabular-nums ${insufficientFund ? "text-[#b42318]" : "text-[#218b55]"}`}>
-              {peso.format(n(availableFund))}
-            </td>
+            <td className="px-4 py-3 text-right font-semibold text-[#218b55]">Awaiting Finance cashout</td>
           </tr>
         </Table>
         <section className="mt-4 rounded-lg border border-[#d9e0e9] bg-[#fafbfc] p-3">
@@ -19117,48 +19118,56 @@ function ProductionCashAdvanceReview({
             Requested by {text(request.requester_name, "Team member")} · {day(request.requested_at)}
           </p>
         </section>
-        {insufficientFund && (
-          <p className="mt-4 rounded-lg border border-[#fed7d7] bg-[#fff5f5] p-3 text-[12px] leading-5 text-[#9b1c1c]">
-            The {isDailyFundPayment ? "Daily Fund" : "Project Fund"} does not have enough available balance. Approval is blocked until the fund has enough available balance.
+        <p className="mt-4 rounded-lg border border-[#d9e0e9] bg-[#fafbfc] p-3 text-[12px] leading-5 text-[#4b5565]">
+          Approval records the GM decision only. Finance must select this approved payment in the Box Maker cashout modal before the Daily Fund is deducted and the Box Maker paid total changes.
+        </p>
+        {canReviewCashAdvances ? (
+          <label className="mt-4 block text-[12px] font-medium text-[#202938]">
+            General Manager decision remark
+            <textarea
+              rows={3}
+              maxLength={2000}
+              value={decisionNote}
+              onChange={(event) => setDecisionNote(event.target.value)}
+              className="input mt-1 min-h-[76px] resize-y"
+              placeholder="Required when rejecting or requesting revision; optional when approving"
+            />
+          </label>
+        ) : (
+          <p className="mt-4 rounded-lg border border-[#d9e0e9] bg-[#fafbfc] p-3 text-[12px] leading-5 text-[#687386]">
+            View-only management access. Only the General Manager can approve, reject, or request a revision for this payment.
           </p>
         )}
-        <label className="mt-4 block text-[12px] font-medium text-[#202938]">
-          General Manager decision remark
-          <textarea
-            rows={3}
-            maxLength={2000}
-            value={decisionNote}
-            onChange={(event) => setDecisionNote(event.target.value)}
-            className="input mt-1 min-h-[76px] resize-y"
-            placeholder="Required when rejecting or requesting revision; optional when approving"
-          />
-        </label>
         <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4">
           <Button secondary onClick={close}>Close</Button>
-          <Button
-            secondary
-            loading={saving}
-            disabled={saving || !decisionNote.trim()}
-            onClick={() => decide("needs_revision", decisionNote.trim())}
-          >
-            <RotateCcw size={14} /> Request revision
-          </Button>
-          <Button
-            secondary
-            loading={saving}
-            disabled={saving || !decisionNote.trim()}
-            onClick={() => decide("rejected", decisionNote.trim())}
-          >
-            <X size={14} /> Reject request
-          </Button>
-          <Button
-            tone="green"
-            loading={saving}
-            disabled={saving || insufficientFund}
-            onClick={() => decide("approved", decisionNote.trim())}
-          >
-            <Check size={14} /> Approve and deduct {isDailyFundPayment ? "Daily Fund" : "Project Fund"}
-          </Button>
+          {canReviewCashAdvances ? (
+            <>
+              <Button
+                secondary
+                loading={saving}
+                disabled={saving || !decisionNote.trim()}
+                onClick={() => decide("rejected", decisionNote.trim())}
+              >
+                <X size={14} /> Reject request
+              </Button>
+              <Button
+                secondary
+                loading={saving}
+                disabled={saving || !decisionNote.trim()}
+                onClick={() => decide("needs_revision", decisionNote.trim())}
+              >
+                <RotateCcw size={14} /> Request revision
+              </Button>
+              <Button
+                tone="green"
+                loading={saving}
+                disabled={saving}
+                onClick={() => decide("approved", decisionNote.trim())}
+              >
+                <Check size={14} /> Approve request
+              </Button>
+            </>
+          ) : null}
         </div>
       </section>
     </div>
@@ -19171,12 +19180,14 @@ function Submissions({
   reload,
   notice,
   productionOnly = false,
+  canReviewCashAdvances = false,
 }: {
   store: Store;
   orgId: string;
   reload: () => Promise<void>;
   notice: (message: string) => void;
   productionOnly?: boolean;
+  canReviewCashAdvances?: boolean;
 }) {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Row | null>(null);
@@ -19351,6 +19362,10 @@ function Submissions({
     decision: "approved" | "rejected" | "needs_revision",
     note: string,
   ) => {
+    if (!canReviewCashAdvances) {
+      notice("Only the General Manager can review Box Maker payments.");
+      return;
+    }
     if (!request.id) return;
     setSavingId(request.id);
     try {
@@ -19367,8 +19382,8 @@ function Submissions({
       notice(
         decision === "approved"
           ? request.project_fund_id
-            ? "Historical Box Maker payment approved and deducted from the Project Fund."
-            : "Box Maker payment approved and deducted from the Daily Fund."
+            ? "Historical Box Maker payment approved and recorded."
+            : "Box Maker payment approved. Finance can now complete the cashout."
           : decision === "needs_revision"
             ? "Box Maker payment request returned for revision."
             : "Box Maker payment request rejected.",
@@ -19964,7 +19979,7 @@ function Submissions({
       requester: text(request.requester_name, "Team member"),
       submittedAt: request.requested_at,
       selectable: false,
-      action: <ActionIcon label="Review Box Maker payment" confirm={false} onClick={() => setCashAdvanceReview(request)}><FileText size={15} /></ActionIcon>,
+      action: <ActionIcon label={canReviewCashAdvances ? "Review Box Maker payment" : "View Box Maker payment"} confirm={false} onClick={() => setCashAdvanceReview(request)}><FileText size={15} /></ActionIcon>,
     })),
     ...visiblePendingApprovalRequests.map((request) => ({
       key: `approval-${text(request.id)}`,
@@ -20397,7 +20412,7 @@ function Submissions({
         </Table>
       ) : <Empty>No Project Calendar completion requests are awaiting review.</Empty>)}
       {tab === "cash_advances" && (visiblePendingCashAdvanceRequests.length ? (
-        <Table labels={["Project", "Box Maker", "Requested", "Available Fund", "Requester", "Submitted", "Remark", "Review"]} minWidth={1260}>
+        <Table labels={["Project", "Box Maker", "Requested", "After approval", "Requester", "Submitted", "Remark", "Review"]} minWidth={1260}>
           {visiblePendingCashAdvanceRequests.map((request) => (
             <tr key={request.id}>
               <td className="px-5 py-3">
@@ -20406,14 +20421,12 @@ function Submissions({
               </td>
               <td className="px-5 py-3 font-medium">{text(request.box_maker_name, "-")}</td>
               <td className="px-5 py-3 text-right font-semibold tabular-nums">{peso.format(n(request.requested_amount))}</td>
-              <td className={`px-5 py-3 text-right font-semibold tabular-nums ${n(request.daily_fund_available ?? request.project_fund_available) + 0.001 < n(request.requested_amount) ? "text-[#b42318]" : "text-[#218b55]"}`}>
-                {peso.format(n(request.daily_fund_available ?? request.project_fund_available))}
-              </td>
+              <td className="px-5 py-3 text-right font-semibold text-[#218b55]">Finance cashout</td>
               <td className="px-5 py-3">{text(request.requester_name, "Team member")}</td>
               <td className="px-5 py-3 whitespace-nowrap text-[var(--color-text-secondary)]">{day(request.requested_at)}</td>
               <td className="max-w-[260px] whitespace-normal px-5 py-3 text-[var(--color-text-secondary)]">{text(request.request_note, "-")}</td>
               <td className="px-5 py-3 text-center">
-                <ActionIcon label="Review Box Maker payment" confirm={false} onClick={() => setCashAdvanceReview(request)}>
+                <ActionIcon label={canReviewCashAdvances ? "Review Box Maker payment" : "View Box Maker payment"} confirm={false} onClick={() => setCashAdvanceReview(request)}>
                   <FileText size={15} />
                 </ActionIcon>
               </td>
@@ -20547,6 +20560,7 @@ function Submissions({
           request={cashAdvanceReview}
           saving={savingId === cashAdvanceReview.id}
           close={() => setCashAdvanceReview(null)}
+          canReviewCashAdvances={canReviewCashAdvances}
           decide={(decision, note) => void decideCashAdvance(cashAdvanceReview, decision, note)}
         />
       )}
@@ -20946,6 +20960,8 @@ type ProductionCashAdvanceRequest = {
   requester_name: string;
   requested_at: string;
   decided_at: string | null;
+  cashout_status?: string;
+  cashout_completed_at?: string | null;
   payment_date?: string | null;
   balance_after_payment?: number | null;
 };
@@ -20962,6 +20978,8 @@ type ProductionOperatorCashAdvanceRequest = Pick<
   | "requester_name"
   | "requested_at"
   | "decided_at"
+  | "cashout_status"
+  | "cashout_completed_at"
   | "payment_date"
   | "balance_after_payment"
 >;
@@ -21149,11 +21167,13 @@ function ProductionOperator({
   notice,
   canEdit = true,
   cashAdvanceAutoApprove = false,
+  onOpenLaborPaymentSummary,
 }: {
   orgId: string;
   notice: (message: string) => void;
   canEdit?: boolean;
   cashAdvanceAutoApprove?: boolean;
+  onOpenLaborPaymentSummary?: () => void;
 }) {
   const [projects, setProjects] = useState<ProductionOperatorProject[]>([]);
   const [statusTypes, setStatusTypes] = useState<ProductionOperatorStatusType[]>([]);
@@ -21212,7 +21232,7 @@ function ProductionOperator({
     useState<ProductionOperatorAssignment | null>(null);
   const [cashAdvanceHistoryNote, setCashAdvanceHistoryNote] =
     useState<ProductionOperatorCashAdvanceRequest | null>(null);
-  const [cashAdvanceHistoryStatus, setCashAdvanceHistoryStatus] = useState("approved");
+  const [cashAdvanceHistoryStatus, setCashAdvanceHistoryStatus] = useState("awaiting_cashout");
   const [completionProject, setCompletionProject] = useState<ProductionOperatorProject | null>(null);
   const [returnToActiveProject, setReturnToActiveProject] = useState<ProductionOperatorProject | null>(null);
   const [deliveryProject, setDeliveryProject] = useState<ProductionOperatorProject | null>(null);
@@ -21230,7 +21250,6 @@ function ProductionOperator({
     proofUrl: string | null;
     receiptUrl: string | null;
   } | null>(null);
-  const [dailyFundError, setDailyFundError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -21352,7 +21371,7 @@ function ProductionOperator({
     setCashAdvanceRequestEditor(null);
     setCashAdvanceHistoryAssignment(null);
     setCashAdvanceHistoryNote(null);
-    setCashAdvanceHistoryStatus("approved");
+    setCashAdvanceHistoryStatus("awaiting_cashout");
     if (!(await fetchProductionDetails(project))) setDetailsProject(null);
   };
 
@@ -21364,7 +21383,7 @@ function ProductionOperator({
     setCashAdvanceRequestEditor(null);
     setCashAdvanceHistoryAssignment(null);
     setCashAdvanceHistoryNote(null);
-    setCashAdvanceHistoryStatus("approved");
+    setCashAdvanceHistoryStatus("awaiting_cashout");
   };
 
   const canManageProductionDetails = () =>
@@ -21782,18 +21801,7 @@ function ProductionOperator({
       return;
     }
     if (!cashAdvanceRequestEditor.request_note.trim()) {
-      notice(
-        cashAdvanceAutoApprove
-          ? "Add a payment remark."
-          : "Add a remark for the General Manager.",
-      );
-      return;
-    }
-    const dailyFundAvailable = n(productionDetails?.daily_fund_available);
-    if (!cashAdvanceRequestEditor.revision_request_id && requestedAmount > dailyFundAvailable + 0.001) {
-      setDailyFundError(
-        `The requested payment is ${peso.format(requestedAmount)}, but only ${peso.format(dailyFundAvailable)} is currently available in the Daily Fund.`,
-      );
+      notice("Add a remark for the General Manager.");
       return;
     }
     setDetailsSaving(true);
@@ -21812,9 +21820,6 @@ function ProductionOperator({
     setDetailsSaving(false);
     if (result.error) {
       const message = productionErrorMessage(result.error, "The payment request could not be saved.");
-      if (/daily fund/i.test(message)) {
-        setDailyFundError(message);
-      }
       notice(message);
       return;
     }
@@ -21822,10 +21827,10 @@ function ProductionOperator({
     notice(
       cashAdvanceRequestEditor.revision_request_id
         ? cashAdvanceAutoApprove
-          ? "Payment request resubmitted and automatically approved."
+          ? "Payment request resubmitted and automatically approved. Finance cashout is still required."
           : "Payment request resubmitted to the General Manager."
         : cashAdvanceAutoApprove
-          ? "Box Maker payment was automatically approved and recorded."
+          ? "Box Maker payment was automatically approved. Finance can now complete the cashout."
           : "Payment request sent to the General Manager.",
     );
     await refreshProductionDetails();
@@ -22073,7 +22078,6 @@ function ProductionOperator({
     0,
     cashAdvanceRequestRemaining - cashAdvanceRequestAmount,
   );
-  const currentDailyFundAvailable = n(productionDetails?.daily_fund_available);
   const cashAdvanceAssignmentOptions = (productionDetails?.assignments ?? [])
     .filter(
       (assignment) =>
@@ -22093,7 +22097,13 @@ function ProductionOperator({
       : [];
   const filteredCashAdvanceHistoryRequests = cashAdvanceHistoryStatus === "all"
     ? cashAdvanceHistoryRequests
-    : cashAdvanceHistoryRequests.filter((request) => request.status === cashAdvanceHistoryStatus);
+    : cashAdvanceHistoryStatus === "paid"
+      ? cashAdvanceHistoryRequests.filter((request) => request.cashout_status === "paid")
+      : cashAdvanceHistoryStatus === "awaiting_cashout"
+        ? cashAdvanceHistoryRequests.filter(
+            (request) => request.status === "approved" && request.cashout_status !== "paid",
+          )
+        : cashAdvanceHistoryRequests.filter((request) => request.status === cashAdvanceHistoryStatus);
   const latestCashAdvanceRequest = cashAdvanceHistoryRequests[0];
   const latestCashAdvanceRevision =
     latestCashAdvanceRequest?.status === "needs_revision"
@@ -22184,20 +22194,30 @@ function ProductionOperator({
         detail={canEdit
           ? "Projects added to Production. Set the current status and leave an operational remark."
           : "View-only access. Review production projects, remarks, details, and quotation PDFs."}
-        action={canEdit ? (
-          <Button
-            compact
-            disabled={loading || Boolean(savingId) || approvedProjects.length === 0}
-            onClick={() => {
-              setSelectedProjectId("");
-              setProjectDueDate("");
-              setAddProjectOpen(true);
-            }}
-          >
-            <Plus size={14} />
-            Add project
-          </Button>
-        ) : undefined}
+        action={(
+          <div className="flex flex-wrap justify-end gap-2">
+            {onOpenLaborPaymentSummary ? (
+              <Button secondary compact onClick={onOpenLaborPaymentSummary}>
+                <ClipboardList size={14} />
+                Labor Payment Summary
+              </Button>
+            ) : null}
+            {canEdit ? (
+              <Button
+                compact
+                disabled={loading || Boolean(savingId) || approvedProjects.length === 0}
+                onClick={() => {
+                  setSelectedProjectId("");
+                  setProjectDueDate("");
+                  setAddProjectOpen(true);
+                }}
+              >
+                <Plus size={14} />
+                Add project
+              </Button>
+            ) : null}
+          </div>
+        )}
       >
         <section className="mb-5 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 sm:p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -22636,7 +22656,7 @@ function ProductionOperator({
                         Each Box Maker can have its own optional tier percentages, costs, balance, and due date.
                       </p>
                       <p className="mt-2 text-[11px] text-[var(--color-text-secondary)]">
-                        Daily Fund available: <span className="font-semibold tabular-nums text-[var(--color-text-primary)]">{peso.format(n(productionDetails.daily_fund_available))}</span>
+                        Daily Fund available for Finance cashout: <span className="font-semibold tabular-nums text-[var(--color-text-primary)]">{peso.format(n(productionDetails.daily_fund_available))}</span>
                       </p>
                     </div>
                     {detailsCanEdit && (
@@ -22655,7 +22675,7 @@ function ProductionOperator({
                           onClick={() => openCashAdvanceRequest()}
                         >
                           <Wallet size={13} />
-                          {cashAdvanceAutoApprove ? "Record payment" : "Request payment"}
+                          Request payment
                         </Button>
                       </div>
                     )}
@@ -22811,9 +22831,7 @@ function ProductionOperator({
                 <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">
                   {cashAdvanceRequestEditor.revision_request_id
                     ? "Resubmit payment request"
-                    : cashAdvanceAutoApprove
-                      ? "Record Box Maker payment"
-                      : "Request Box Maker payment"}
+                    : "Request Box Maker payment"}
                 </h2>
                 <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
                   {text(detailsProject.project_name, "Untitled project")} · {cashAdvanceRequestAssignment?.box_maker_name ?? "Select a Box Maker"}
@@ -22862,7 +22880,7 @@ function ProductionOperator({
                 className="mt-1"
               />
               <span className="text-[11px] font-normal text-[var(--color-text-secondary)]">
-                Select a Box Maker already assigned to this project. {cashAdvanceAutoApprove ? "A new payment can be recorded after the previous one is approved or revised." : "A new request can be sent after the previous one is approved or revised."}
+                Select a Box Maker already assigned to this project. A new request can be sent after the previous one is approved and cashed out, or revised.
               </span>
             </label>
             {cashAdvanceRequestAssignment ? (
@@ -22883,24 +22901,18 @@ function ProductionOperator({
                   <span className="text-[var(--color-text-secondary)]">Balance after payment</span>
                   <b className="tabular-nums text-[var(--color-success-text)]">{peso.format(cashAdvanceProjectedBalance)}</b>
                 </div>
-                <div className="flex items-center justify-between gap-3 border-t border-[var(--color-border)] pt-2">
-                  <span className="text-[var(--color-text-secondary)]">Daily Fund available</span>
-                  <b className={`tabular-nums ${currentDailyFundAvailable + 0.001 < cashAdvanceRequestAmount ? "text-[var(--color-danger-text)]" : "text-[var(--color-success-text)]"}`}>
-                    {peso.format(currentDailyFundAvailable)}
-                  </b>
-                </div>
               </div>
             ) : (
               <p className="mt-4 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 text-[11px] text-[var(--color-text-secondary)]">
-                Choose a Box Maker to see the labor cost, balance, and available Daily Fund before requesting payment.
+                Choose a Box Maker to see the labor cost and remaining labor balance before requesting payment.
               </p>
             )}
             <p className="mt-3 rounded-[var(--radius-control)] border border-[var(--color-border)] px-3 py-2 text-[11px] leading-4 text-[var(--color-text-secondary)]">
               {cashAdvanceRequestEditor.revision_request_id
-                ? "Update the request using the General Manager's note, then resubmit it for approval. The Daily Fund is deducted only after approval."
+                ? "Update the request using the General Manager's note, then resubmit it for approval. Finance cashout is still required after approval."
                 : cashAdvanceAutoApprove
-                  ? "This payment will be approved and posted immediately. The Daily Fund is deducted now."
-                  : "The amount remains pending until the General Manager approves it. The Daily Fund is deducted only after approval."}
+                  ? "This request will be approved immediately for Finance cashout. The Daily Fund is deducted only when Finance completes the cashout."
+                  : "The amount remains pending until the General Manager approves it. The Daily Fund is deducted only when Finance completes the cashout."}
             </p>
             <div className="mt-4 grid gap-4">
               <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
@@ -22923,7 +22935,7 @@ function ProductionOperator({
                 />
               </label>
               <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
-                {cashAdvanceAutoApprove ? "Payment remark" : "Remark for General Manager"}
+                Remark for General Manager
                 <textarea
                   required
                   maxLength={2000}
@@ -22955,9 +22967,7 @@ function ProductionOperator({
                 {cashAdvanceRequestEditor.revision_request_id ? <RotateCcw size={14} /> : <Send size={14} />}
                 {cashAdvanceRequestEditor.revision_request_id
                   ? "Resubmit for approval"
-                  : cashAdvanceAutoApprove
-                    ? "Approve and record"
-                    : "Send request"}
+                  : "Send request"}
               </Button>
             </div>
           </form>
@@ -23005,7 +23015,8 @@ function ProductionOperator({
                     onChange={(event) => setCashAdvanceHistoryStatus(event.target.value)}
                     className="min-h-8 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[11px] text-[var(--color-text-primary)]"
                   >
-                    <option value="approved">Approved</option>
+                    <option value="paid">Paid</option>
+                    <option value="awaiting_cashout">Awaiting cashout</option>
                     <option value="pending">Pending</option>
                     <option value="needs_revision">Needs revision</option>
                     <option value="rejected">Rejected</option>
@@ -23018,7 +23029,7 @@ function ProductionOperator({
                 <Table labels={["Status", "Requested", "Approved", "Balance after", "Requested by", "Requested Date", "Payment Date", "Request remark", "Decision remark", "Actions"]} minWidth={1480}>
                   {filteredCashAdvanceHistoryRequests.map((request) => (
                     <tr key={request.id}>
-                      <td className="px-4 py-3"><Status value={request.status} /></td>
+                      <td className="px-4 py-3"><Status value={request.cashout_status === "paid" ? "Paid" : request.status} /></td>
                       <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(request.requested_amount))}</td>
                       <td className="px-4 py-3 text-right tabular-nums">{request.approved_amount == null ? "-" : peso.format(n(request.approved_amount))}</td>
                       <td className="px-4 py-3 text-right tabular-nums">{request.balance_after_payment == null ? "-" : peso.format(n(request.balance_after_payment))}</td>
@@ -23839,13 +23850,6 @@ function ProductionOperator({
           </section>
         </div>
       )}
-      <ConfirmationDialog
-        open={Boolean(dailyFundError)}
-        title="Insufficient Daily Fund"
-        description={dailyFundError ?? "The Daily Fund does not have enough available balance for this payment."}
-        onCancel={() => setDailyFundError(null)}
-        onConfirm={() => setDailyFundError(null)}
-      />
       {pdfQuote && pdfStore && (
         <QuotationDocument
           quote={pdfQuote}
@@ -26898,12 +26902,13 @@ export function HuswellWorkspace({
   const hasInternalFinanceAccess =
     role === "accountant" || internalFinanceEnabled;
   const isManagementRole = memberRole(role);
+  const isHpOperator = role === "hp_operator";
   const productionViewOnly = isManagementRole || hasInternalFinanceAccess;
   const canViewProduction =
-    isManagementRole || hasInternalFinanceAccess || productionOperationsEnabled;
+    !isHpOperator && (isManagementRole || hasInternalFinanceAccess || productionOperationsEnabled);
   const canEditProduction =
-    productionOperationsEnabled && (role === "admin" || !productionViewOnly);
-  const cashAdvanceAutoApprove = role === "admin" && productionOperationsEnabled;
+    !isHpOperator && (role === "admin" || (productionOperationsEnabled && !productionViewOnly));
+  const cashAdvanceAutoApprove = role === "admin";
   const financeViewsForRole = useMemo(
     () => isManagementRole
       ? gmFinanceSidebarViews
@@ -26914,13 +26919,15 @@ export function HuswellWorkspace({
   );
   const financeRole = role;
   const revisedFinanceRole = role;
-  const defaultWorkspaceView: View = role === "accountant"
-    ? "Finance Overview"
-    : role === "lead_coordinator"
-      ? "Leads"
-      : role === "admin"
-        ? "Approvals"
-      : "Dashboard";
+  const defaultWorkspaceView: View = role === "hp_operator"
+    ? "Printing"
+    : role === "accountant"
+      ? "Finance Overview"
+      : role === "lead_coordinator"
+        ? "Leads"
+        : role === "admin"
+          ? "Approvals"
+          : "Dashboard";
   const requestedInitialView: View =
     initialView === "Costing Breakdown"
       ? "Price Quotations"
@@ -26938,11 +26945,15 @@ export function HuswellWorkspace({
       : requestedInitialView;
   const financePaymentViewAllowed =
     hasInternalFinanceAccess || ["super_admin", "owner", "admin"].includes(role);
+  const printingViewAllowed =
+    !["super_admin", "owner", "admin", "lead_coordinator"].includes(role);
   const safeInitialView = role === "admin" && normalizedInitialView === "Dashboard"
     ? "Approvals"
     : normalizedInitialView === "Payment Monitoring" && !financePaymentViewAllowed
     ? defaultWorkspaceView
-    : normalizedInitialView === "Production" && !canViewProduction
+    : ["Production", "Labor Payment Summary"].includes(normalizedInitialView) && !canViewProduction
+      ? defaultWorkspaceView
+    : normalizedInitialView === "Printing" && !printingViewAllowed
       ? defaultWorkspaceView
     : financeSidebarViews.includes(normalizedInitialView) && !financeViewsForRole.includes(normalizedInitialView)
       ? defaultWorkspaceView
@@ -27073,7 +27084,11 @@ export function HuswellWorkspace({
       setActive(defaultWorkspaceView);
       return;
     }
-    if (targetView === "Production" && !canViewProduction) {
+    if (["Production", "Labor Payment Summary"].includes(targetView) && !canViewProduction) {
+      setActive(defaultWorkspaceView);
+      return;
+    }
+    if (targetView === "Printing" && !printingViewAllowed) {
       setActive(defaultWorkspaceView);
       return;
     }
@@ -27089,7 +27104,7 @@ export function HuswellWorkspace({
     }
     if (targetView === "Leads") setLeadMode("leads");
     setActive(targetView);
-  }, [canViewProduction, defaultWorkspaceView, financePaymentViewAllowed, financeViewsForRole, role, selectLeadWorkspaceMode, setActive]);
+  }, [canViewProduction, defaultWorkspaceView, financePaymentViewAllowed, financeViewsForRole, printingViewAllowed, role, selectLeadWorkspaceMode, setActive]);
   const switchSidebarWorkspace = useCallback((workspace: SidebarWorkspace) => {
     setSidebarWorkspace(workspace);
     navigate(workspace === "finance" ? "Finance Overview" : "Dashboard");
@@ -27372,6 +27387,7 @@ export function HuswellWorkspace({
         "approval_requests",
         "costing_requests",
       ].forEach((table) => queueTables.add(table));
+      queueTables.add("production_cash_advance_requests");
     }
     if (role === "sales_pricing_officer") {
       ["quotations", "pricing_officer_project_types", "costing_requests"].forEach((table) => queueTables.add(table));
@@ -27484,6 +27500,7 @@ export function HuswellWorkspace({
       "Leads",
       "Supplier's List",
       "Price Quotations",
+      "Printing",
       "Finance Foundation",
       "Announcements",
       "Policy",
@@ -27496,16 +27513,17 @@ export function HuswellWorkspace({
       "Price Quotation Review",
       "Quotation Costing Overview",
       "Commissions",
+      "Printing",
       "Letter Request",
       "Announcements",
       "Policy",
     ],
-    sales: ["Dashboard", "Supplier's List", "Quotations", "Catalog", "Sales", "Directory", "Announcements", "Policy"],
-    warehouse: ["Dashboard", "Supplier's List", "Catalog", "Inventory", "Production", "Announcements", "Policy"],
-    accountant: ["Finance Overview", "Supplier's List", "Finance Transactions", "Finance Monitoring", "Finance Requests", "Finance Commissions", "Finance Transactions History", "Announcements", "Policy"],
+    sales: ["Dashboard", "Supplier's List", "Quotations", "Catalog", "Sales", "Directory", "Printing", "Announcements", "Policy"],
+    warehouse: ["Dashboard", "Supplier's List", "Catalog", "Inventory", "Production", "Printing", "Announcements", "Policy"],
+    accountant: ["Finance Overview", "Supplier's List", "Finance Transactions", "Finance Monitoring", "Finance Requests", "Finance Commissions", "Finance Transactions History", "Printing", "Announcements", "Policy"],
     lead_coordinator: ["Leads", "Supplier's List", "Lead Costing", "Announcements", "Policy"],
-    payroll: ["Dashboard", "Supplier's List", "Payroll & Leave", "Letter Request", "Directory", "Announcements", "Policy"],
-    production: ["Dashboard", "Supplier's List", "Production", "Inventory", "Finance Foundation", "Announcements", "Policy"],
+    payroll: ["Dashboard", "Supplier's List", "Payroll & Leave", "Letter Request", "Directory", "Printing", "Announcements", "Policy"],
+    production: ["Dashboard", "Supplier's List", "Production", "Inventory", "Finance Foundation", "Printing", "Announcements", "Policy"],
     viewer: [
       "Dashboard",
       "Supplier's List",
@@ -27517,11 +27535,14 @@ export function HuswellWorkspace({
       "Expenses",
       "Directory",
       "Targets",
+      "Printing",
       "Announcements",
       "Policy",
     ],
+    hp_operator: ["Printing"],
   };
-  const productionApprovalOnly = productionApprovalEnabled && !isManagementRole;
+  const productionApprovalOnly =
+    !isHpOperator && productionApprovalEnabled && !isManagementRole;
   const allowedRoleViews: View[] = [
     ...(allowedViews[role] ?? allowedViews.viewer),
     ...(isCombinedSalesPricingAccount ? accountingFinanceSidebarViews : []),
@@ -27531,6 +27552,9 @@ export function HuswellWorkspace({
   }
   if (canViewProduction && !allowedRoleViews.includes("Production")) {
     allowedRoleViews.push("Production");
+  }
+  if (canViewProduction && !allowedRoleViews.includes("Labor Payment Summary")) {
+    allowedRoleViews.push("Labor Payment Summary");
   }
   useEffect(() => {
     let active = true;
@@ -27626,6 +27650,7 @@ export function HuswellWorkspace({
       items: [
         { view: "Announcements", icon: MessageSquareText },
         { view: "Policy", icon: ScrollText },
+        { view: "Printing", icon: Printer },
         { view: "Letter Request", icon: FileText },
       ],
     });
@@ -27696,6 +27721,7 @@ export function HuswellWorkspace({
       label: "Company",
       items: [
         { view: "Supplier's List", icon: UsersRound },
+        { view: "Printing", icon: Printer },
         { view: "Announcements", icon: MessageSquareText },
         { view: "Policy", icon: ScrollText },
       ],
@@ -27729,8 +27755,14 @@ export function HuswellWorkspace({
         { view: "Announcements", icon: MessageSquareText },
         { view: "Policy", icon: ScrollText },
         { view: "Commissions", icon: PhilippinePeso },
+        { view: "Printing", icon: Printer },
         { view: "Letter Request", icon: FileText },
       ],
+    },
+  ] : role === "hp_operator" ? [
+    {
+      label: "Printing",
+      items: [{ view: "Printing", icon: Printer }],
     },
   ] : role === "lead_coordinator" ? [
     {
@@ -27781,6 +27813,7 @@ export function HuswellWorkspace({
       label: "Company",
       items: [
         { view: "Supplier's List", icon: UsersRound },
+        { view: "Printing", icon: Printer },
         { view: "Announcements", icon: MessageSquareText },
         { view: "Policy", icon: ScrollText },
         { view: "Letter Request", icon: FileText, badge: sidebarBadge("letter_requests") },
@@ -27792,9 +27825,18 @@ export function HuswellWorkspace({
       ["Operations", "Project operations", "Lead & Costing", "Finance"].includes(group.label),
     );
     if (productionGroup) {
-      productionGroup.items.push({ view: "Production", icon: Boxes });
+      productionGroup.items.push(
+        { view: "Production", icon: Boxes },
+        { view: "Labor Payment Summary", icon: ClipboardList },
+      );
     } else {
-      navBase.push({ label: "Operations", items: [{ view: "Production", icon: Boxes }] });
+      navBase.push({
+        label: "Operations",
+        items: [
+          { view: "Production", icon: Boxes },
+          { view: "Labor Payment Summary", icon: ClipboardList },
+        ],
+      });
     }
   }
   const nav = navBase
@@ -27884,6 +27926,10 @@ export function HuswellWorkspace({
       detail: canEditProduction
         ? "Add approved projects, manage Box Makers and tiers, and update production status."
         : "Review approved projects, Box Makers, tiers, status, remarks, and quotation PDFs.",
+    },
+    "Labor Payment Summary": {
+      title: "Labor Payment Summary",
+      detail: "Review completed Finance cashout transactions for Box Makers by project.",
     },
     Catalog: {
       title: catalog.title,
@@ -27985,6 +28031,12 @@ export function HuswellWorkspace({
         role === "sales_pricing_officer"
           ? "Request permission to work from home or take a leave of absence, then track the decision here."
           : "Review Work From Home and Leave of Absence requests from Sales & Pricing Officers.",
+    },
+    Printing: {
+      title: "Printing",
+      detail: role === "hp_operator"
+        ? "Review the Printing Job Order queue, approve requests, or request revisions."
+        : "Submit and track Printing Job Orders with the shared request form.",
     },
     Directory: {
       title: "Directory",
@@ -28092,6 +28144,13 @@ export function HuswellWorkspace({
         reload={reload}
         notice={setMessage}
       />
+    ) : active === "Printing" ? (
+      <PrintingWorkspace
+        organizationId={organizationId}
+        role={role}
+        profileName={profileName}
+        notice={setMessage}
+      />
     ) : active === "Price Quotation Review" ? (
       <PriceQuotationSubmissions
         store={store}
@@ -28159,6 +28218,7 @@ export function HuswellWorkspace({
           notice={setMessage}
           canEdit={canEditProduction}
           cashAdvanceAutoApprove={cashAdvanceAutoApprove}
+          onOpenLaborPaymentSummary={() => navigate("Labor Payment Summary")}
         />
       ) : (
         <Panel
@@ -28166,6 +28226,20 @@ export function HuswellWorkspace({
           detail="Production is available only to the selected Production operator, management, and Finance."
         >
           <Empty>You do not have access to the Production page.</Empty>
+        </Panel>
+      )
+    ) : active === "Labor Payment Summary" ? (
+      canViewProduction ? (
+        <LaborPaymentSummary
+          organizationId={organizationId}
+          notice={setMessage}
+        />
+      ) : (
+        <Panel
+          title="Labor Payment Summary"
+          detail="Labor Payment Summary is available only to Production viewers and Finance."
+        >
+          <Empty>You do not have access to the Labor Payment Summary.</Empty>
         </Panel>
       )
     ) : active === "Catalog" ? (
@@ -28281,6 +28355,7 @@ export function HuswellWorkspace({
         reload={reload}
         notice={setMessage}
         productionOnly={productionApprovalOnly}
+        canReviewCashAdvances={role === "admin"}
       />
     ) : active === "Payment Monitoring" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="projects" />

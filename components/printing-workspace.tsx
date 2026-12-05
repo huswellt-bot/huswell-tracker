@@ -1,0 +1,2333 @@
+"use client";
+
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  FileText,
+  GripVertical,
+  LoaderCircle,
+  Paperclip,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Save,
+  Send,
+  Settings2,
+  Trash2,
+  Upload,
+  X,
+  XCircle,
+} from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type Dispatch,
+  type FormEvent,
+  type RefObject,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { LoadingState } from "@/components/ui/loading-state";
+import { createClient } from "@/lib/supabase/client";
+
+const ATTACHMENT_BUCKET = "printing-job-attachments";
+const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024;
+const allowedAttachmentTypes = new Set([
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+
+type FieldType = "text" | "number" | "dropdown";
+type RequestStatus =
+  | "draft"
+  | "pending_review"
+  | "revision_requested"
+  | "approved"
+  | "cancelled";
+
+type PrintingColumn = {
+  key: string;
+  label: string;
+  field_type: FieldType;
+  is_required: boolean;
+  is_system: boolean;
+  options: string[];
+  sort_order: number;
+  is_active?: boolean;
+};
+
+type UnitOption = {
+  key: string;
+  label: string;
+  is_system: boolean;
+};
+
+type PrintingSchema = {
+  version: number;
+  columns: PrintingColumn[];
+  unit_options: UnitOption[];
+};
+
+type ProductRow = {
+  id: string;
+  values: Record<string, string>;
+};
+
+type RequestRow = {
+  id: string;
+  job_order_no: string | null;
+  requested_by: string | null;
+  requester_name: string | null;
+  client_name: string | null;
+  company_name: string | null;
+  contact_number: string | null;
+  delivery_address: string | null;
+  product_rows: unknown;
+  form_schema_snapshot: unknown;
+  notes: string | null;
+  status: RequestStatus;
+  submitted_at: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+  cancelled_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type AttachmentRow = {
+  id: string;
+  request_id: string;
+  storage_path: string;
+  file_name: string;
+  mime_type: string;
+  file_size: number;
+  created_at: string;
+};
+
+type EventRow = {
+  id: string;
+  event_type: string;
+  from_status: string | null;
+  to_status: string | null;
+  actor_id: string | null;
+  note: string | null;
+  created_at: string;
+};
+
+type FormDraft = {
+  requestId: string | null;
+  jobOrderNo: string | null;
+  status: RequestStatus;
+  reviewNote: string | null;
+  columns: PrintingColumn[];
+  unitOptions: UnitOption[];
+  clientName: string;
+  companyName: string;
+  contactNumber: string;
+  deliveryAddress: string;
+  notes: string;
+  rows: ProductRow[];
+};
+
+const asRecord = (input: unknown): Record<string, unknown> =>
+  input && typeof input === "object" && !Array.isArray(input)
+    ? (input as Record<string, unknown>)
+    : {};
+
+const value = (input: unknown, fallback = "") =>
+  input === null || input === undefined ? fallback : String(input);
+
+const rowId = () =>
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : Math.random().toString(36).slice(2);
+
+const asStringArray = (input: unknown) =>
+  Array.isArray(input)
+    ? input
+        .map((item) => value(item).trim())
+        .filter(Boolean)
+        .filter((item, index, items) => items.indexOf(item) === index)
+    : [];
+
+const normalizeColumn = (input: unknown, index: number): PrintingColumn | null => {
+  const item = asRecord(input);
+  const key = value(item.key).trim();
+  const label = value(item.label).trim();
+  if (!key || !label) return null;
+  const fieldType = value(item.field_type, "text");
+  const isSystem =
+    item.is_system === true ||
+    ["description", "quantity", "unit", "remarks"].includes(key);
+  return {
+    key,
+    label,
+    field_type:
+      fieldType === "number" || fieldType === "dropdown" ? fieldType : "text",
+    is_required: item.is_required === true,
+    is_system: isSystem,
+    options: asStringArray(item.options),
+    sort_order: Number(item.sort_order) || (index + 1) * 10,
+    is_active: item.is_active !== false,
+  };
+};
+
+const normalizeColumns = (input: unknown, fallback: PrintingColumn[] = []) => {
+  const parsed = Array.isArray(input)
+    ? input
+        .map((item, index) => normalizeColumn(item, index))
+        .filter((item): item is PrintingColumn => Boolean(item))
+    : [];
+  return parsed.length ? parsed : fallback;
+};
+
+const normalizeSchema = (input: unknown): PrintingSchema => {
+  const root = asRecord(Array.isArray(input) ? input[0] : input);
+  const units = Array.isArray(root.unit_options)
+    ? root.unit_options
+        .map((item) => {
+          const option = asRecord(item);
+          const key = value(option.key).trim();
+          const label = value(option.label).trim();
+          return key && label
+            ? { key, label, is_system: option.is_system === true }
+            : null;
+        })
+        .filter((item): item is UnitOption => Boolean(item))
+    : [];
+  return {
+    version: Math.max(1, Number(root.version) || 1),
+    columns: normalizeColumns(root.columns),
+    unit_options: units,
+  };
+};
+
+const columnsFromSnapshot = (input: unknown, fallback: PrintingColumn[]) =>
+  normalizeColumns(input, fallback);
+
+const blankRow = (columns: PrintingColumn[], index: number): ProductRow => ({
+  id: rowId(),
+  values: Object.fromEntries(
+    columns.map((column) => [
+      column.key,
+      column.key === "unit"
+        ? "pc"
+        : column.key === "quantity" && index === 0
+          ? "1"
+          : "",
+    ]),
+  ),
+});
+
+const initialRows = (columns: PrintingColumn[]) =>
+  Array.from({ length: 5 }, (_, index) => blankRow(columns, index));
+
+const normalizeRows = (input: unknown, columns: PrintingColumn[]) => {
+  const parsed = Array.isArray(input)
+    ? input.map((item) => {
+        const raw = asRecord(item);
+        const rawValues = asRecord(raw.values ?? raw);
+        const values: Record<string, string> = {};
+        for (const [key, itemValue] of Object.entries(rawValues)) {
+          values[key] = value(itemValue);
+        }
+        for (const column of columns) {
+          if (!(column.key in values)) {
+            values[column.key] = column.key === "unit" ? "pc" : "";
+          }
+        }
+        return { id: rowId(), values };
+      })
+    : [];
+  return parsed.length ? parsed : initialRows(columns);
+};
+
+const newForm = (schema: PrintingSchema): FormDraft => ({
+  requestId: null,
+  jobOrderNo: null,
+  status: "draft",
+  reviewNote: null,
+  columns: schema.columns,
+  unitOptions: schema.unit_options,
+  clientName: "",
+  companyName: "",
+  contactNumber: "",
+  deliveryAddress: "",
+  notes: "",
+  rows: initialRows(schema.columns),
+});
+
+const formFromRequest = (request: RequestRow, schema: PrintingSchema): FormDraft => {
+  const columns = columnsFromSnapshot(request.form_schema_snapshot, schema.columns);
+  return {
+    requestId: request.id,
+    jobOrderNo: request.job_order_no,
+    status: request.status,
+    reviewNote: request.review_note,
+    columns,
+    unitOptions: schema.unit_options,
+    clientName: value(request.client_name),
+    companyName: value(request.company_name),
+    contactNumber: value(request.contact_number),
+    deliveryAddress: value(request.delivery_address),
+    notes: value(request.notes),
+    rows: normalizeRows(request.product_rows, columns),
+  };
+};
+
+const statusLabel = (status: unknown) =>
+  value(status, "draft")
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+
+const statusVariant = (
+  status: unknown,
+): "default" | "success" | "warning" | "muted" => {
+  if (status === "approved") return "success";
+  if (status === "pending_review" || status === "revision_requested") {
+    return "warning";
+  }
+  if (status === "cancelled") return "muted";
+  return "default";
+};
+
+const formatDateTime = (input: unknown) => {
+  const raw = value(input);
+  if (!raw) return "—";
+  const date = new Date(raw);
+  return Number.isNaN(date.getTime())
+    ? raw
+    : new Intl.DateTimeFormat("en-PH", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(date);
+};
+
+const formatFileSize = (input: unknown) => {
+  const size = Number(input) || 0;
+  if (size < 1024) return String(size) + " B";
+  if (size < 1024 * 1024) return String(Math.round(size / 1024)) + " KB";
+  return (size / (1024 * 1024)).toFixed(1) + " MB";
+};
+
+const attachmentExtension = (file: File) => {
+  if (file.type === "application/pdf") return "pdf";
+  if (file.type === "image/png") return "png";
+  if (file.type === "image/webp") return "webp";
+  return "jpg";
+};
+
+const meaningfulRows = (rows: ProductRow[], columns: PrintingColumn[]) =>
+  rows
+    .map((row) => {
+      const values = Object.fromEntries(
+        Object.entries(row.values).map(([key, item]) => [key, item.trim()]),
+      );
+      const hasNonDefaultValue = Object.entries(values).some(
+        ([key, item]) =>
+          Boolean(item) &&
+          !(
+            (key === "quantity" && item === "1") ||
+            (key === "unit" && item === "pc")
+          ),
+      );
+      const requiredFieldsComplete = columns
+        .filter((column) => column.is_required)
+        .every((column) => Boolean(values[column.key]));
+      return hasNonDefaultValue || requiredFieldsComplete ? { values } : null;
+    })
+    .filter((row): row is { values: Record<string, string> } => Boolean(row));
+
+function StatusBadge({ status }: { status: unknown }) {
+  return <Badge variant={statusVariant(status)}>{statusLabel(status)}</Badge>;
+}
+function FieldLabel({
+  label,
+  required = false,
+  children,
+}: {
+  label: string;
+  required?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <label className="block text-[12px] font-medium text-[var(--color-text-primary)]">
+      {label}
+      {required ? (
+        <span className="ml-1 text-[var(--color-danger-text)]">*</span>
+      ) : null}
+      {children}
+    </label>
+  );
+}
+
+function ModalShell({
+  title,
+  description,
+  close,
+  children,
+  footer,
+  wide = false,
+}: {
+  title: string;
+  description?: string;
+  close: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+  wide?: boolean;
+}) {
+  return (
+    <div className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-[var(--color-overlay)] px-3 py-4 sm:px-5 sm:py-7">
+      <section
+        className={
+          "my-0 flex max-h-[calc(100vh-2rem)] w-full " +
+          (wide ? "max-w-5xl" : "max-w-3xl") +
+          " flex-col overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-xl sm:my-2"
+        }
+        role="dialog"
+        aria-modal="true"
+      >
+        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-[var(--color-border)] px-4 py-4 sm:px-5">
+          <div className="min-w-0">
+            <h2 className="text-[16px] font-semibold text-[var(--color-text-primary)]">
+              {title}
+            </h2>
+            {description ? (
+              <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
+                {description}
+              </p>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            onClick={close}
+            className="grid size-8 shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-accent)]"
+            aria-label={"Close " + title}
+          >
+            <X size={18} />
+          </button>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">{children}</div>
+        {footer ? (
+          <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-4 py-3 sm:px-5">
+            {footer}
+          </footer>
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+export function PrintingWorkspace({
+  organizationId,
+  role,
+  profileName,
+  notice,
+}: {
+  organizationId: string;
+  role: string;
+  profileName?: string | null;
+  notice: (message: string) => void;
+}) {
+  const client = useMemo(() => createClient(), []);
+  const isHpOperator = role === "hp_operator";
+  const [schema, setSchema] = useState<PrintingSchema>({
+    version: 1,
+    columns: [],
+    unit_options: [],
+  });
+  const [requests, setRequests] = useState<RequestRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [formDraft, setFormDraft] = useState<FormDraft | null>(null);
+  const [formAttachments, setFormAttachments] = useState<AttachmentRow[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [schemaEditorOpen, setSchemaEditorOpen] = useState(false);
+  const [schemaDraft, setSchemaDraft] = useState<PrintingColumn[]>([]);
+  const [schemaSaving, setSchemaSaving] = useState(false);
+  const [detailsRequest, setDetailsRequest] = useState<RequestRow | null>(null);
+  const [detailsAttachments, setDetailsAttachments] = useState<AttachmentRow[]>([]);
+  const [detailsEvents, setDetailsEvents] = useState<EventRow[]>([]);
+  const [reviewRequest, setReviewRequest] = useState<RequestRow | null>(null);
+  const [reviewAttachments, setReviewAttachments] = useState<AttachmentRow[]>([]);
+  const [reviewNote, setReviewNote] = useState("");
+  const [reviewSaving, setReviewSaving] = useState(false);
+  const [unitEditorRowId, setUnitEditorRowId] = useState<string | null>(null);
+  const [newUnitLabel, setNewUnitLabel] = useState("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const load = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      const [schemaResult, requestResult] = await Promise.all([
+        client.rpc("get_printing_form_schema", {
+          p_organization_id: organizationId,
+        }),
+        client
+          .from("printing_job_requests")
+          .select("*")
+          .eq("organization_id", organizationId)
+          .order("updated_at", { ascending: false }),
+      ]);
+      if (schemaResult.error) {
+        notice(schemaResult.error.message);
+      } else {
+        setSchema(normalizeSchema(schemaResult.data));
+      }
+      if (requestResult.error) {
+        notice(requestResult.error.message);
+      } else {
+        setRequests((requestResult.data ?? []) as unknown as RequestRow[]);
+      }
+      if (!silent) setLoading(false);
+    },
+    [client, notice, organizationId],
+  );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void load();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [load]);
+
+  useEffect(() => {
+    const channel = client
+      .channel("printing-workspace-" + organizationId)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "printing_job_requests",
+          filter: "organization_id=eq." + organizationId,
+        },
+        () => void load(true),
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "printing_form_columns",
+          filter: "organization_id=eq." + organizationId,
+        },
+        () => void load(true),
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "printing_unit_options",
+          filter: "organization_id=eq." + organizationId,
+        },
+        () => void load(true),
+      )
+      .subscribe();
+    return () => {
+      void client.removeChannel(channel);
+    };
+  }, [client, load, organizationId]);
+
+  const loadRequestMeta = useCallback(
+    async (requestId: string) => {
+      const [attachmentsResult, eventsResult] = await Promise.all([
+        client
+          .from("printing_job_request_attachments")
+          .select("*")
+          .eq("request_id", requestId)
+          .order("created_at", { ascending: true }),
+        client
+          .from("printing_job_request_events")
+          .select("*")
+          .eq("request_id", requestId)
+          .order("created_at", { ascending: true }),
+      ]);
+      if (attachmentsResult.error) notice(attachmentsResult.error.message);
+      if (eventsResult.error) notice(eventsResult.error.message);
+      return {
+        attachments: (attachmentsResult.data ?? []) as unknown as AttachmentRow[],
+        events: (eventsResult.data ?? []) as unknown as EventRow[],
+      };
+    },
+    [client, notice],
+  );
+
+  const openDetails = async (request: RequestRow) => {
+    setDetailsRequest(request);
+    const meta = await loadRequestMeta(request.id);
+    setDetailsAttachments(meta.attachments);
+    setDetailsEvents(meta.events);
+  };
+
+  const openReview = async (request: RequestRow) => {
+    setReviewRequest(request);
+    setReviewNote("");
+    const meta = await loadRequestMeta(request.id);
+    setReviewAttachments(meta.attachments);
+  };
+
+  const openNewForm = () => {
+    if (!schema.columns.length) {
+      notice("The Product Specifications table is not ready yet.");
+      return;
+    }
+    setPendingFiles([]);
+    setFormAttachments([]);
+    setFormDraft(newForm(schema));
+  };
+
+  const openEditForm = async (request: RequestRow) => {
+    if (!["draft", "revision_requested"].includes(request.status)) return;
+    setPendingFiles([]);
+    setFormDraft(formFromRequest(request, schema));
+    const meta = await loadRequestMeta(request.id);
+    setFormAttachments(meta.attachments);
+  };
+
+  const closeForm = useCallback(() => {
+    if (saving) return;
+    setFormDraft(null);
+    setFormAttachments([]);
+    setPendingFiles([]);
+    setUnitEditorRowId(null);
+  }, [saving]);
+
+  useEffect(() => {
+    if (!formDraft && !schemaEditorOpen && !detailsRequest && !reviewRequest) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || saving || schemaSaving || reviewSaving) return;
+      if (reviewRequest) {
+        setReviewRequest(null);
+        setReviewAttachments([]);
+        setReviewNote("");
+      } else if (detailsRequest) {
+        setDetailsRequest(null);
+      } else if (schemaEditorOpen) {
+        setSchemaEditorOpen(false);
+      } else {
+        closeForm();
+      }
+    };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [
+    detailsRequest,
+    formDraft,
+    reviewRequest,
+    saving,
+    schemaEditorOpen,
+    schemaSaving,
+    reviewSaving,
+    closeForm,
+  ]);
+
+  const chooseFiles = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    const validFiles: File[] = [];
+    for (const file of files) {
+      if (!allowedAttachmentTypes.has(file.type)) {
+        notice("Attach only PDF, JPG, JPEG, PNG, or WebP files.");
+        continue;
+      }
+      if (file.size < 1 || file.size > MAX_ATTACHMENT_SIZE) {
+        notice("Each attachment must be 10 MB or smaller.");
+        continue;
+      }
+      validFiles.push(file);
+    }
+    if (validFiles.length) {
+      setPendingFiles((current) => [...current, ...validFiles]);
+    }
+  };
+
+  const removeExistingAttachment = async (attachment: AttachmentRow) => {
+    if (saving) return;
+    setSaving(true);
+    const { error } = await client.rpc("delete_printing_job_attachment", {
+      p_attachment_id: attachment.id,
+    });
+    setSaving(false);
+    if (error) {
+      notice(error.message);
+      return;
+    }
+    setFormAttachments((current) =>
+      current.filter((item) => item.id !== attachment.id),
+    );
+    notice("Attachment removed.");
+  };
+
+  const saveForm = async () => {
+    if (!formDraft) throw new Error("The form is no longer open.");
+    const { data, error } = await client.rpc("save_printing_job_request", {
+      p_organization_id: organizationId,
+      p_request_id: formDraft.requestId,
+      p_client_name: formDraft.clientName.trim() || null,
+      p_company_name: formDraft.companyName.trim() || null,
+      p_contact_number: formDraft.contactNumber.trim() || null,
+      p_delivery_address: formDraft.deliveryAddress.trim() || null,
+      p_product_rows: meaningfulRows(formDraft.rows, formDraft.columns),
+      p_notes: formDraft.notes.trim() || null,
+    });
+    if (error) throw new Error(error.message);
+    const payload = asRecord(data);
+    const requestId = value(payload.id);
+    if (!requestId) throw new Error("The Job Order could not be saved.");
+
+    for (const file of pendingFiles) {
+      const storagePath =
+        organizationId + "/" + requestId + "/" + rowId() + "." + attachmentExtension(file);
+      const uploadResult = await client.storage
+        .from(ATTACHMENT_BUCKET)
+        .upload(storagePath, file, {
+          contentType: file.type,
+          upsert: false,
+        });
+      if (uploadResult.error) throw new Error(uploadResult.error.message);
+      const registerResult = await client.rpc(
+        "register_printing_job_attachment",
+        {
+          p_organization_id: organizationId,
+          p_request_id: requestId,
+          p_storage_path: storagePath,
+          p_file_name: file.name,
+          p_mime_type: file.type,
+          p_file_size: file.size,
+        },
+      );
+      if (registerResult.error) {
+        await client.storage.from(ATTACHMENT_BUCKET).remove([storagePath]);
+        throw new Error(registerResult.error.message);
+      }
+      setPendingFiles((current) => current.filter((item) => item !== file));
+    }
+    setPendingFiles([]);
+    const meta = await loadRequestMeta(requestId);
+    setFormAttachments(meta.attachments);
+    setFormDraft((current) =>
+      current
+        ? {
+            ...current,
+            requestId,
+            jobOrderNo: value(payload.job_order_no) || current.jobOrderNo,
+            status: value(payload.status, current.status) as RequestStatus,
+          }
+        : current,
+    );
+    return requestId;
+  };
+
+  const validateForm = () => {
+    if (!formDraft) return "The form is no longer open.";
+    if (!formDraft.clientName.trim()) return "Enter the Client Name.";
+    if (!formDraft.companyName.trim()) return "Enter the Company Name.";
+    if (!formDraft.contactNumber.trim()) return "Enter the Contact Number.";
+    if (!formDraft.deliveryAddress.trim()) return "Enter the Delivery Address.";
+    const rows = meaningfulRows(formDraft.rows, formDraft.columns);
+    if (!rows.length) return "Complete at least one Product Specifications row.";
+    for (const row of rows) {
+      for (const column of formDraft.columns) {
+        const item = value(row.values[column.key]).trim();
+        if (column.is_required && !item) {
+          return "Complete the " + column.label + " field in every product row.";
+        }
+        if (
+          item &&
+          column.field_type === "number" &&
+          !/^[0-9]+([.][0-9]+)?$/.test(item)
+        ) {
+          return column.label + " must be a positive number.";
+        }
+        if (
+          item &&
+          column.field_type === "dropdown" &&
+          column.key !== "unit" &&
+          !column.options.includes(item)
+        ) {
+          return "Choose a valid " + column.label + " option.";
+        }
+        if (
+          item &&
+          column.field_type === "dropdown" &&
+          column.key === "unit" &&
+          !formDraft.unitOptions.some((option) => option.key === item)
+        ) {
+          return "Choose a valid Unit option.";
+        }
+      }
+      if (row.values.quantity && Number(row.values.quantity) <= 0) {
+        return "Quantity must be greater than zero.";
+      }
+    }
+    return null;
+  };
+
+  const submitForm = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const validationError = validateForm();
+    if (validationError) {
+      notice(validationError);
+      return;
+    }
+    setSaving(true);
+    try {
+      const requestId = await saveForm();
+      const { data, error } = await client.rpc("submit_printing_job_request", {
+        p_request_id: requestId,
+      });
+      if (error) throw new Error(error.message);
+      const jobOrderNo = value(asRecord(data).job_order_no, "Job Order");
+      notice(jobOrderNo + " submitted to the HP Operator.");
+      closeForm();
+      await load();
+    } catch (error) {
+      notice(
+        error instanceof Error
+          ? error.message
+          : "The Job Order could not be submitted.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveDraft = async () => {
+    if (!formDraft) return;
+    setSaving(true);
+    try {
+      await saveForm();
+      notice("Draft saved.");
+      await load();
+    } catch (error) {
+      notice(
+        error instanceof Error ? error.message : "The draft could not be saved.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const cancelDraft = async (request: RequestRow) => {
+    if (request.status !== "draft") return;
+    setSaving(true);
+    const { error } = await client.rpc("cancel_printing_job_draft", {
+      p_request_id: request.id,
+    });
+    setSaving(false);
+    if (error) {
+      notice(error.message);
+      return;
+    }
+    notice("Draft cancelled.");
+    await load();
+  };
+
+  const review = async (decision: "approved" | "revision_requested") => {
+    if (!reviewRequest) return;
+    if (decision === "revision_requested" && !reviewNote.trim()) {
+      notice("Add a revision note before sending the request back.");
+      return;
+    }
+    setReviewSaving(true);
+    const { error } = await client.rpc("review_printing_job_request", {
+      p_request_id: reviewRequest.id,
+      p_decision: decision,
+      p_note: reviewNote.trim() || null,
+    });
+    setReviewSaving(false);
+    if (error) {
+      notice(error.message);
+      return;
+    }
+    setReviewRequest(null);
+    setReviewAttachments([]);
+    setReviewNote("");
+    notice(
+      decision === "approved"
+        ? "Job Order approved."
+        : "Revision request sent to the requestor.",
+    );
+    await load();
+  };
+
+  const openAttachment = async (attachment: AttachmentRow) => {
+    const { data, error } = await client.storage
+      .from(ATTACHMENT_BUCKET)
+      .createSignedUrl(attachment.storage_path, 5 * 60);
+    if (error || !data?.signedUrl) {
+      notice(error?.message ?? "The attachment could not be opened.");
+      return;
+    }
+    window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const openPdf = (request: RequestRow) => {
+    if (request.status !== "approved") return;
+    window.open(
+      "/api/printing-job-order-pdf?requestId=" + encodeURIComponent(request.id),
+      "_blank",
+      "noopener,noreferrer",
+    );
+  };
+
+  const openSchemaEditor = () => {
+    setSchemaDraft(schema.columns.map((column) => ({ ...column })));
+    setSchemaEditorOpen(true);
+  };
+
+  const updateSchemaColumn = (
+    index: number,
+    update: Partial<PrintingColumn>,
+  ) => {
+    setSchemaDraft((current) =>
+      current.map((column, columnIndex) =>
+        columnIndex === index ? { ...column, ...update } : column,
+      ),
+    );
+  };
+
+  const addSchemaColumn = () => {
+    setSchemaDraft((current) => [
+      ...current,
+      {
+        key: "custom_" + rowId().replaceAll("-", "").slice(0, 20),
+        label: "New column",
+        field_type: "text",
+        is_required: false,
+        is_system: false,
+        options: [],
+        sort_order: (current.length + 1) * 10,
+        is_active: true,
+      },
+    ]);
+  };
+
+  const removeSchemaColumn = (index: number) => {
+    setSchemaDraft((current) =>
+      current.filter((_, itemIndex) => itemIndex !== index),
+    );
+  };
+
+  const moveSchemaColumn = (index: number, direction: -1 | 1) => {
+    setSchemaDraft((current) => {
+      const nextIndex = index + direction;
+      if (nextIndex < 0 || nextIndex >= current.length) return current;
+      const next = [...current];
+      [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
+      return next;
+    });
+  };
+
+  const saveSchema = async () => {
+    if (!schemaDraft.length) {
+      notice("Keep at least one Product Specifications column.");
+      return;
+    }
+    setSchemaSaving(true);
+    const { data, error } = await client.rpc("update_printing_form_schema", {
+      p_organization_id: organizationId,
+      p_expected_version: schema.version,
+      p_columns: schemaDraft.map((column, index) => ({
+        key: column.key.trim().toLowerCase(),
+        label: column.label.trim(),
+        field_type: column.field_type,
+        is_required: column.is_required,
+        options:
+          column.field_type === "dropdown"
+            ? column.options.filter(Boolean)
+            : [],
+        sort_order: (index + 1) * 10,
+      })),
+    });
+    setSchemaSaving(false);
+    if (error) {
+      notice(error.message);
+      return;
+    }
+    setSchema(normalizeSchema(data));
+    setSchemaEditorOpen(false);
+    notice("Product Specifications table saved for future Job Orders.");
+  };
+
+  const addUnit = async (row: ProductRow) => {
+    const label = newUnitLabel.trim();
+    if (!formDraft || !label) {
+      notice("Enter a Unit name.");
+      return;
+    }
+    setSaving(true);
+    const { data, error } = await client.rpc("create_printing_unit_option", {
+      p_organization_id: organizationId,
+      p_label: label,
+    });
+    setSaving(false);
+    if (error) {
+      notice(error.message);
+      return;
+    }
+    const optionRecord = asRecord(data);
+    const option: UnitOption = {
+      key: value(optionRecord.key),
+      label: value(optionRecord.label, label),
+      is_system: optionRecord.is_system === true,
+    };
+    setSchema((current) => ({
+      ...current,
+      unit_options: [
+        ...current.unit_options.filter((item) => item.key !== option.key),
+        option,
+      ],
+    }));
+    setFormDraft((current) =>
+      current
+        ? {
+            ...current,
+            unitOptions: [
+              ...current.unitOptions.filter((item) => item.key !== option.key),
+              option,
+            ],
+            rows: current.rows.map((item) =>
+              item.id === row.id
+                ? { ...item, values: { ...item.values, unit: option.key } }
+                : item,
+            ),
+          }
+        : current,
+    );
+    setNewUnitLabel("");
+    setUnitEditorRowId(null);
+    notice('Unit "' + option.label + '" is now available to all Printing users.');
+  };
+
+  const sortedRequests = useMemo(
+    () =>
+      [...requests].sort((left, right) => {
+        if (isHpOperator) {
+          const leftPending = left.status === "pending_review" ? 0 : 1;
+          const rightPending = right.status === "pending_review" ? 0 : 1;
+          if (leftPending !== rightPending) return leftPending - rightPending;
+        }
+        return value(right.updated_at).localeCompare(value(left.updated_at));
+      }),
+    [isHpOperator, requests],
+  );
+
+  const pendingCount = requests.filter(
+    (request) => request.status === "pending_review",
+  ).length;
+
+  const requestorCanEdit =
+    !isHpOperator &&
+    Boolean(formDraft) &&
+    ["draft", "revision_requested"].includes(formDraft?.status ?? "");
+
+  const updateRowValue = (
+    rowIdValue: string,
+    key: string,
+    nextValue: string,
+  ) => {
+    setFormDraft((current) =>
+      current
+        ? {
+            ...current,
+            rows: current.rows.map((row) =>
+              row.id === rowIdValue
+                ? { ...row, values: { ...row.values, [key]: nextValue } }
+                : row,
+            ),
+          }
+        : current,
+    );
+  };
+
+  const addRow = () => {
+    setFormDraft((current) =>
+      current
+        ? {
+            ...current,
+            rows: [...current.rows, blankRow(current.columns, current.rows.length)],
+          }
+        : current,
+    );
+  };
+
+  const removeRow = (id: string) => {
+    setFormDraft((current) =>
+      current && current.rows.length > 1
+        ? { ...current, rows: current.rows.filter((row) => row.id !== id) }
+        : current,
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      {formDraft ? (
+        <JobOrderForm
+          draft={formDraft}
+          requestorCanEdit={requestorCanEdit}
+          saving={saving}
+          formAttachments={formAttachments}
+          pendingFiles={pendingFiles}
+          unitEditorRowId={unitEditorRowId}
+          newUnitLabel={newUnitLabel}
+          fileInputRef={fileInputRef}
+          onClose={closeForm}
+          onSubmit={submitForm}
+          onSaveDraft={() => void saveDraft()}
+          onSetDraft={setFormDraft}
+          onUpdateRow={updateRowValue}
+          onAddRow={addRow}
+          onRemoveRow={removeRow}
+          onChooseFiles={chooseFiles}
+          onSetPendingFiles={setPendingFiles}
+          onOpenAttachment={(attachment) => void openAttachment(attachment)}
+          onRemoveAttachment={(attachment) => void removeExistingAttachment(attachment)}
+          onSetUnitEditorRowId={setUnitEditorRowId}
+          onSetNewUnitLabel={setNewUnitLabel}
+          onAddUnit={(row) => void addUnit(row)}
+        />
+      ) : null}
+
+      {schemaEditorOpen ? (
+        <SchemaEditor
+          columns={schemaDraft}
+          saving={schemaSaving}
+          onClose={() => setSchemaEditorOpen(false)}
+          onSave={() => void saveSchema()}
+          onAdd={addSchemaColumn}
+          onUpdate={updateSchemaColumn}
+          onRemove={removeSchemaColumn}
+          onMove={moveSchemaColumn}
+        />
+      ) : null}
+
+      {detailsRequest ? (
+        <RequestDetails
+          request={detailsRequest}
+          profileName={profileName}
+          columns={schema.columns}
+          attachments={detailsAttachments}
+          events={detailsEvents}
+          onClose={() => setDetailsRequest(null)}
+          onOpenAttachment={(attachment) => void openAttachment(attachment)}
+          onOpenPdf={openPdf}
+        />
+      ) : null}
+
+      {reviewRequest ? (
+        <ReviewDialog
+          request={reviewRequest}
+          columns={schema.columns}
+          attachments={
+            reviewAttachments
+          }
+          note={reviewNote}
+          saving={reviewSaving}
+          onNoteChange={setReviewNote}
+          onClose={() => {
+            setReviewRequest(null);
+            setReviewAttachments([]);
+            setReviewNote("");
+          }}
+          onReview={(decision) => void review(decision)}
+          onOpenAttachment={(attachment) => void openAttachment(attachment)}
+        />
+      ) : null}
+
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">
+                {isHpOperator
+                  ? "Printing Job Order queue"
+                  : "My Printing Job Orders"}
+              </h2>
+              <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
+                {isHpOperator
+                  ? "Review submitted Job Orders, approve them, or send them back with a revision note."
+                  : "Create Job Orders using the shared Product Specifications table and track review status here."}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {!isHpOperator ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={openSchemaEditor}
+                    disabled={loading || schemaSaving}
+                  >
+                    <Settings2 />
+                    Edit table
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={openNewForm}
+                    disabled={loading || !schema.columns.length}
+                  >
+                    <Plus />
+                    New Job Order
+                  </Button>
+                </>
+              ) : null}
+              <span className="text-[12px] text-[var(--color-text-tertiary)]">
+                {isHpOperator && pendingCount
+                  ? String(pendingCount) + " pending review"
+                  : String(requests.length) +
+                    " request" +
+                    (requests.length === 1 ? "" : "s")}
+              </span>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="border-t border-[var(--color-border)] p-0">
+          {loading ? (
+            <LoadingState variant="section" label="Loading Printing..." />
+          ) : sortedRequests.length ? (
+            <div className="table-shell overflow-x-auto">
+              <table className="app-table w-full min-w-[960px] text-left text-[12px]">
+                <thead>
+                  <tr className="border-b border-[var(--color-border)] text-[11px] uppercase tracking-[0.04em] text-[var(--color-text-tertiary)]">
+                    <th className="px-4 py-3">Job Order</th>
+                    {isHpOperator ? <th className="px-4 py-3">Requester</th> : null}
+                    <th className="px-4 py-3">Client / Company</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Updated</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortedRequests.map((request) => {
+                    const editable =
+                      !isHpOperator &&
+                      ["draft", "revision_requested"].includes(request.status);
+                    return (
+                      <tr
+                        key={request.id}
+                        className="group border-b border-[var(--color-border)] last:border-0 align-top"
+                      >
+                        <td className="px-4 py-3">
+                          <div className="font-medium text-[var(--color-text-primary)]">
+                            {request.job_order_no ?? "Draft"}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-[var(--color-text-tertiary)]">
+                            {formatDateTime(request.submitted_at ?? request.created_at)}
+                          </div>
+                        </td>
+                        {isHpOperator ? (
+                          <td className="px-4 py-3 font-medium text-[var(--color-text-primary)]">
+                            {request.requester_name ?? "—"}
+                          </td>
+                        ) : null}
+                        <td className="px-4 py-3">
+                          <div className="font-medium text-[var(--color-text-primary)]">
+                            {request.client_name ?? "—"}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">
+                            {request.company_name ?? "—"}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusBadge status={request.status} />
+                          {request.review_note ? (
+                            <p className="mt-1 max-w-[220px] text-[11px] text-[var(--color-warning-text)]">
+                              {request.review_note}
+                            </p>
+                          ) : null}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-[var(--color-text-secondary)]">
+                          {formatDateTime(request.updated_at)}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex justify-end gap-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => void openDetails(request)}
+                            >
+                              <Eye />
+                              View
+                            </Button>
+                            {editable ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                onClick={() => void openEditForm(request)}
+                                aria-label="Edit Job Order"
+                                title="Edit Job Order"
+                              >
+                                <Pencil />
+                              </Button>
+                            ) : null}
+                            {editable && request.status === "draft" ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                onClick={() => void cancelDraft(request)}
+                                disabled={saving}
+                                aria-label="Cancel draft"
+                                title="Cancel draft"
+                              >
+                                <XCircle />
+                              </Button>
+                            ) : null}
+                            {isHpOperator && request.status === "pending_review" ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => void openReview(request)}
+                              >
+                                <FileText />
+                                Review
+                              </Button>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="px-4 py-10 text-center text-[12px] text-[var(--color-text-secondary)]">
+              {isHpOperator
+                ? "No Job Orders are waiting in the queue."
+                : "You have not created a Printing Job Order yet."}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function JobOrderForm({
+  draft,
+  requestorCanEdit,
+  saving,
+  formAttachments,
+  pendingFiles,
+  unitEditorRowId,
+  newUnitLabel,
+  fileInputRef,
+  onClose,
+  onSubmit,
+  onSaveDraft,
+  onSetDraft,
+  onUpdateRow,
+  onAddRow,
+  onRemoveRow,
+  onChooseFiles,
+  onSetPendingFiles,
+  onOpenAttachment,
+  onRemoveAttachment,
+  onSetUnitEditorRowId,
+  onSetNewUnitLabel,
+  onAddUnit,
+}: {
+  draft: FormDraft;
+  requestorCanEdit: boolean;
+  saving: boolean;
+  formAttachments: AttachmentRow[];
+  pendingFiles: File[];
+  unitEditorRowId: string | null;
+  newUnitLabel: string;
+  fileInputRef: RefObject<HTMLInputElement | null>;
+  onClose: () => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onSaveDraft: () => void;
+  onSetDraft: Dispatch<SetStateAction<FormDraft | null>>;
+  onUpdateRow: (rowId: string, key: string, value: string) => void;
+  onAddRow: () => void;
+  onRemoveRow: (rowId: string) => void;
+  onChooseFiles: (event: ChangeEvent<HTMLInputElement>) => void;
+  onSetPendingFiles: Dispatch<SetStateAction<File[]>>;
+  onOpenAttachment: (attachment: AttachmentRow) => void;
+  onRemoveAttachment: (attachment: AttachmentRow) => void;
+  onSetUnitEditorRowId: (rowId: string | null) => void;
+  onSetNewUnitLabel: (label: string) => void;
+  onAddUnit: (row: ProductRow) => void;
+}) {
+  const updateField = (key: keyof FormDraft, valueToSet: string) => {
+    onSetDraft((current) =>
+      current ? { ...current, [key]: valueToSet } : current,
+    );
+  };
+
+  return (
+    <ModalShell
+      title={
+        draft.requestId
+          ? draft.status === "revision_requested"
+            ? "Revise Job Order"
+            : "Edit Job Order"
+          : "New Printing Job Order"
+      }
+      description="Complete the request details, Product Specifications, notes, and any supporting attachments."
+      close={onClose}
+      wide
+      footer={
+        <>
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
+            Close
+          </Button>
+          <Button type="button" variant="outline" onClick={onSaveDraft} disabled={saving}>
+            {saving ? <LoaderCircle className="animate-spin" /> : <Save />}
+            Save draft
+          </Button>
+          <Button type="submit" form="printing-job-order-form" disabled={saving || !requestorCanEdit}>
+            {saving ? <LoaderCircle className="animate-spin" /> : <Send />}
+            {draft.status === "revision_requested"
+              ? "Resubmit for review"
+              : "Submit to HP Operator"}
+          </Button>
+        </>
+      }
+    >
+      <form
+        id="printing-job-order-form"
+        onSubmit={onSubmit}
+        className="space-y-6"
+      >
+        <section>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--color-text-tertiary)]">
+                Job Order No.
+              </p>
+              <p className="mt-1 text-[18px] font-semibold text-[var(--color-text-primary)]">
+                {draft.jobOrderNo ?? "Assigned when saved"}
+              </p>
+            </div>
+            {draft.requestId ? (
+              <StatusBadge status={draft.status} />
+            ) : (
+              <Badge variant="muted">Draft</Badge>
+            )}
+          </div>
+          {draft.status === "revision_requested" && draft.reviewNote ? (
+            <div className="mt-4 rounded-[var(--radius-control)] border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-3 py-2.5 text-[12px] text-[var(--color-warning-text)]">
+              <strong>Revision requested:</strong> {draft.reviewNote}
+            </div>
+          ) : null}
+        </section>
+
+        <section className="border-t border-[var(--color-border)] pt-5">
+          <div className="mb-3">
+            <h3 className="text-[13px] font-semibold text-[var(--color-text-primary)]">
+              Client Information
+            </h3>
+            <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
+              All client fields are required before submission.
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FieldLabel label="Client Name" required>
+              <input
+                className="input mt-1"
+                value={draft.clientName}
+                onChange={(event) => updateField("clientName", event.target.value)}
+                disabled={saving || !requestorCanEdit}
+              />
+            </FieldLabel>
+            <FieldLabel label="Company Name" required>
+              <input
+                className="input mt-1"
+                value={draft.companyName}
+                onChange={(event) => updateField("companyName", event.target.value)}
+                disabled={saving || !requestorCanEdit}
+              />
+            </FieldLabel>
+            <FieldLabel label="Contact Number" required>
+              <input
+                className="input mt-1"
+                value={draft.contactNumber}
+                onChange={(event) =>
+                  updateField("contactNumber", event.target.value)
+                }
+                disabled={saving || !requestorCanEdit}
+              />
+            </FieldLabel>
+            <FieldLabel label="Delivery Address" required>
+              <input
+                className="input mt-1"
+                value={draft.deliveryAddress}
+                onChange={(event) =>
+                  updateField("deliveryAddress", event.target.value)
+                }
+                disabled={saving || !requestorCanEdit}
+              />
+            </FieldLabel>
+          </div>
+        </section>
+
+        <section className="border-t border-[var(--color-border)] pt-5">
+          <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="text-[13px] font-semibold text-[var(--color-text-primary)]">
+                Product Specifications
+              </h3>
+              <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
+                Five rows are ready. Add more rows when the Job Order needs them.
+              </p>
+            </div>
+            {requestorCanEdit ? (
+              <Button type="button" variant="outline" size="sm" onClick={onAddRow} disabled={saving}>
+                <Plus />
+                Add row
+              </Button>
+            ) : null}
+          </div>
+          <div className="table-shell overflow-x-auto rounded-[var(--radius-control)] border border-[var(--color-border)]">
+            <table className="app-table w-full min-w-[760px] text-left text-[12px]">
+              <thead>
+                <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[11px] uppercase tracking-[0.04em] text-[var(--color-text-tertiary)]">
+                  {draft.columns.map((column) => (
+                    <th
+                      key={column.key}
+                      className="group relative min-w-[150px] px-3 py-2.5 font-medium"
+                    >
+                      <span>{column.label}</span>
+                      {column.is_required ? (
+                        <span className="ml-1 text-[var(--color-danger-text)]">*</span>
+                      ) : null}
+                      {requestorCanEdit ? (
+                        <span className="pointer-events-none absolute right-1 top-1/2 flex -translate-y-1/2 gap-0.5 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
+                          <span
+                            className="rounded bg-[var(--color-surface)] p-1 text-[var(--color-text-tertiary)]"
+                            title="Edit this column in Edit table"
+                          >
+                            <GripVertical size={13} />
+                          </span>
+                        </span>
+                      ) : null}
+                    </th>
+                  ))}
+                  {requestorCanEdit ? (
+                    <th className="w-10 px-2 py-2.5">
+                      <span className="sr-only">Row actions</span>
+                    </th>
+                  ) : null}
+                </tr>
+              </thead>
+              <tbody>
+                {draft.rows.map((row) => (
+                  <tr
+                    key={row.id}
+                    className="group border-b border-[var(--color-border)] last:border-0"
+                  >
+                    {draft.columns.map((column) => {
+                      const currentValue = row.values[column.key] ?? "";
+                      if (column.key === "unit") {
+                        return (
+                          <td key={column.key} className="px-2 py-2 align-top">
+                            <div className="flex items-start gap-1">
+                              <select
+                                className="input min-w-0 flex-1"
+                                value={currentValue || "pc"}
+                                onChange={(event) => {
+                                  if (event.target.value === "__add_new_unit__") {
+                                    onSetUnitEditorRowId(row.id);
+                                  } else {
+                                    onUpdateRow(
+                                      row.id,
+                                      column.key,
+                                      event.target.value,
+                                    );
+                                  }
+                                }}
+                                disabled={saving || !requestorCanEdit}
+                              >
+                                {draft.unitOptions.map((option) => (
+                                  <option key={option.key} value={option.key}>
+                                    {option.label}
+                                  </option>
+                                ))}
+                                {currentValue &&
+                                !draft.unitOptions.some(
+                                  (option) => option.key === currentValue,
+                                ) ? (
+                                  <option value={currentValue}>{currentValue}</option>
+                                ) : null}
+                                <option value="__add_new_unit__">
+                                  Add new unit…
+                                </option>
+                              </select>
+                              {requestorCanEdit ? (
+                                <button
+                                  type="button"
+                                  className="mt-1 grid size-7 shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--color-text-tertiary)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+                                  onClick={() => onSetUnitEditorRowId(row.id)}
+                                  aria-label="Add a shared Unit option"
+                                  title="Add a shared Unit option"
+                                >
+                                  <Plus size={14} />
+                                </button>
+                              ) : null}
+                            </div>
+                            {unitEditorRowId === row.id ? (
+                              <div className="mt-2 flex gap-1">
+                                <input
+                                  className="input min-w-0 flex-1"
+                                  value={newUnitLabel}
+                                  onChange={(event) =>
+                                    onSetNewUnitLabel(event.target.value)
+                                  }
+                                  placeholder="New unit"
+                                  autoFocus
+                                />
+                                <Button
+                                  type="button"
+                                  size="icon-xs"
+                                  onClick={() => onAddUnit(row)}
+                                  disabled={saving}
+                                  aria-label="Save shared Unit"
+                                >
+                                  <Check />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  onClick={() => onSetUnitEditorRowId(null)}
+                                  aria-label="Cancel new Unit"
+                                >
+                                  <X />
+                                </Button>
+                              </div>
+                            ) : null}
+                          </td>
+                        );
+                      }
+                      if (column.field_type === "dropdown") {
+                        return (
+                          <td key={column.key} className="px-2 py-2 align-top">
+                            <select
+                              className="input"
+                              value={currentValue}
+                              onChange={(event) =>
+                                onUpdateRow(
+                                  row.id,
+                                  column.key,
+                                  event.target.value,
+                                )
+                              }
+                              disabled={saving || !requestorCanEdit}
+                            >
+                              <option value="">Choose…</option>
+                              {column.options.map((option) => (
+                                <option key={option} value={option}>
+                                  {option}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                        );
+                      }
+                      return (
+                        <td key={column.key} className="px-2 py-2 align-top">
+                          <input
+                            className="input"
+                            type={column.field_type === "number" ? "number" : "text"}
+                            min={column.field_type === "number" ? "0.01" : undefined}
+                            step={column.field_type === "number" ? "0.01" : undefined}
+                            value={currentValue}
+                            onChange={(event) =>
+                              onUpdateRow(
+                                row.id,
+                                column.key,
+                                event.target.value,
+                              )
+                            }
+                            disabled={saving || !requestorCanEdit}
+                          />
+                        </td>
+                      );
+                    })}
+                    {requestorCanEdit ? (
+                      <td className="px-1 py-2 align-top">
+                        <button
+                          type="button"
+                          onClick={() => onRemoveRow(row.id)}
+                          disabled={saving || draft.rows.length <= 1}
+                          className="grid size-7 place-items-center rounded-[var(--radius-control)] text-[var(--color-text-tertiary)] opacity-0 transition-opacity hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger-text)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] disabled:opacity-0"
+                          aria-label="Remove product row"
+                          title="Remove row"
+                        >
+                          <X size={14} />
+                        </button>
+                      </td>
+                    ) : null}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section className="border-t border-[var(--color-border)] pt-5">
+          <FieldLabel label="Notes / Remarks">
+            <textarea
+              className="input mt-1 min-h-24 resize-y"
+              value={draft.notes}
+              onChange={(event) => updateField("notes", event.target.value)}
+              disabled={saving || !requestorCanEdit}
+              placeholder="Add printing instructions or other remarks."
+            />
+          </FieldLabel>
+        </section>
+
+        <section className="border-t border-[var(--color-border)] pt-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="text-[13px] font-semibold text-[var(--color-text-primary)]">
+                Attachments
+              </h3>
+              <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
+                Add as many PDF or image files as needed. Each file can be up to 10 MB.
+              </p>
+            </div>
+            {requestorCanEdit ? (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept="application/pdf,image/jpeg,image/png,image/webp"
+                  className="sr-only"
+                  onChange={onChooseFiles}
+                  disabled={saving}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={saving}
+                >
+                  <Upload />
+                  Add attachments
+                </Button>
+              </>
+            ) : null}
+          </div>
+          {formAttachments.length || pendingFiles.length ? (
+            <div className="mt-3 divide-y divide-[var(--color-border)] rounded-[var(--radius-control)] border border-[var(--color-border)]">
+              {formAttachments.map((attachment) => (
+                <div
+                  key={attachment.id}
+                  className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-[12px]"
+                >
+                  <Paperclip size={14} className="text-[var(--color-text-tertiary)]" />
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 truncate text-left text-[var(--color-accent-text)] hover:underline"
+                    onClick={() => onOpenAttachment(attachment)}
+                  >
+                    {attachment.file_name}
+                  </button>
+                  <span className="text-[11px] text-[var(--color-text-tertiary)]">
+                    {formatFileSize(attachment.file_size)}
+                  </span>
+                  {requestorCanEdit ? (
+                    <button
+                      type="button"
+                      className="grid size-7 place-items-center rounded-[var(--radius-control)] text-[var(--color-text-tertiary)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger-text)]"
+                      onClick={() => onRemoveAttachment(attachment)}
+                      disabled={saving}
+                      aria-label={"Remove " + attachment.file_name}
+                    >
+                      <X size={14} />
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+              {pendingFiles.map((file, index) => (
+                <div
+                  key={file.name + "-" + String(file.lastModified) + "-" + String(index)}
+                  className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-[12px]"
+                >
+                  <Paperclip size={14} className="text-[var(--color-text-tertiary)]" />
+                  <span className="min-w-0 flex-1 truncate">{file.name}</span>
+                  <span className="text-[11px] text-[var(--color-text-tertiary)]">
+                    {formatFileSize(file.size)} · ready to upload
+                  </span>
+                  <button
+                    type="button"
+                    className="grid size-7 place-items-center rounded-[var(--radius-control)] text-[var(--color-text-tertiary)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-primary)]"
+                    onClick={() =>
+                      onSetPendingFiles((current) =>
+                        current.filter((_, fileIndex) => fileIndex !== index),
+                      )
+                    }
+                    disabled={saving}
+                    aria-label={"Remove " + file.name}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-3 text-[12px] text-[var(--color-text-tertiary)]">
+              No attachments added.
+            </p>
+          )}
+        </section>
+      </form>
+    </ModalShell>
+  );
+}
+
+function SchemaEditor({
+  columns,
+  saving,
+  onClose,
+  onSave,
+  onAdd,
+  onUpdate,
+  onRemove,
+  onMove,
+}: {
+  columns: PrintingColumn[];
+  saving: boolean;
+  onClose: () => void;
+  onSave: () => void;
+  onAdd: () => void;
+  onUpdate: (index: number, update: Partial<PrintingColumn>) => void;
+  onRemove: (index: number) => void;
+  onMove: (index: number, direction: -1 | 1) => void;
+}) {
+  return (
+    <ModalShell
+      title="Edit Product Specifications table"
+      description="Changes apply to future Job Orders. Existing drafts and submitted requests keep their saved table structure."
+      close={onClose}
+      wide
+      footer={
+        <>
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="button" onClick={onSave} disabled={saving}>
+            {saving ? <LoaderCircle className="animate-spin" /> : <Save />}
+            Save table
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[12px] text-[var(--color-text-secondary)]">
+            Rename, reorder, delete, or add columns. Dropdown options are one per line.
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={onAdd} disabled={saving}>
+            <Plus />
+            Add column
+          </Button>
+        </div>
+        <div className="overflow-x-auto rounded-[var(--radius-control)] border border-[var(--color-border)]">
+          <table className="w-full min-w-[840px] text-left text-[12px]">
+            <thead>
+              <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[11px] uppercase tracking-[0.04em] text-[var(--color-text-tertiary)]">
+                <th className="w-12 px-3 py-2.5">
+                  <span className="sr-only">Order</span>
+                </th>
+                <th className="px-3 py-2.5">Column</th>
+                <th className="w-36 px-3 py-2.5">Type</th>
+                <th className="w-28 px-3 py-2.5">Required</th>
+                <th className="px-3 py-2.5">Dropdown options</th>
+                <th className="w-20 px-3 py-2.5">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {columns.map((column, index) => (
+                <tr
+                  key={column.key + "-" + String(index)}
+                  className="group border-b border-[var(--color-border)] last:border-0"
+                >
+                  <td className="px-2 py-2 align-top text-[var(--color-text-tertiary)]">
+                    <GripVertical size={16} />
+                  </td>
+                  <td className="px-2 py-2 align-top">
+                    <input
+                      className="input"
+                      value={column.label}
+                      onChange={(event) =>
+                        onUpdate(index, { label: event.target.value })
+                      }
+                      disabled={saving}
+                      aria-label={"Column " + String(index + 1) + " name"}
+                    />
+                    <p className="mt-1 px-1 text-[10px] text-[var(--color-text-tertiary)]">
+                      key: {column.key}
+                    </p>
+                  </td>
+                  <td className="px-2 py-2 align-top">
+                    <select
+                      className="input"
+                      value={column.field_type}
+                      onChange={(event) =>
+                        onUpdate(index, {
+                          field_type: event.target.value as FieldType,
+                        })
+                      }
+                      disabled={
+                        saving || column.is_system
+                      }
+                    >
+                      <option value="text">Text</option>
+                      <option value="number">Number</option>
+                      <option value="dropdown">Dropdown</option>
+                    </select>
+                  </td>
+                  <td className="px-2 py-2 align-top">
+                    <label className="flex items-center gap-2 px-1 py-2 text-[12px] text-[var(--color-text-secondary)]">
+                      <input
+                        type="checkbox"
+                        checked={column.is_required}
+                        onChange={(event) =>
+                          onUpdate(index, { is_required: event.target.checked })
+                        }
+                        disabled={saving || column.is_system}
+                      />
+                      Required
+                    </label>
+                  </td>
+                  <td className="px-2 py-2 align-top">
+                    {column.field_type === "dropdown" ? (
+                      <textarea
+                        className="input min-h-16 resize-y"
+                        value={column.options.join("\n")}
+                        onChange={(event) =>
+                          onUpdate(index, {
+                            options: event.target.value
+                              .split(/\r?\n/)
+                              .map((item) => item.trim())
+                              .filter(Boolean),
+                          })
+                        }
+                        disabled={saving}
+                        placeholder="One option per line"
+                      />
+                    ) : (
+                      <span className="block px-1 py-2 text-[11px] text-[var(--color-text-tertiary)]">
+                        Not used for this type.
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-1 py-2 align-top">
+                    <div className="flex justify-end gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                      <button
+                        type="button"
+                        className="grid size-7 place-items-center rounded-[var(--radius-control)] text-[var(--color-text-tertiary)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-primary)] focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] disabled:opacity-40"
+                        onClick={() => onMove(index, -1)}
+                        disabled={saving || index === 0}
+                        aria-label="Move column up"
+                      >
+                        <ChevronUp size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="grid size-7 place-items-center rounded-[var(--radius-control)] text-[var(--color-text-tertiary)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-primary)] focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] disabled:opacity-40"
+                        onClick={() => onMove(index, 1)}
+                        disabled={saving || index === columns.length - 1}
+                        aria-label="Move column down"
+                      >
+                        <ChevronDown size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="grid size-7 place-items-center rounded-[var(--radius-control)] text-[var(--color-text-tertiary)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger-text)] focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] disabled:opacity-40"
+                        onClick={() => onRemove(index)}
+                        disabled={saving || column.is_system || columns.length <= 1}
+                        aria-label={"Delete " + column.label}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </ModalShell>
+  );
+}
+
+function RequestDetails({
+  request,
+  profileName,
+  columns,
+  attachments,
+  events,
+  onClose,
+  onOpenAttachment,
+  onOpenPdf,
+}: {
+  request: RequestRow;
+  profileName?: string | null;
+  columns: PrintingColumn[];
+  attachments: AttachmentRow[];
+  events: EventRow[];
+  onClose: () => void;
+  onOpenAttachment: (attachment: AttachmentRow) => void;
+  onOpenPdf: (request: RequestRow) => void;
+}) {
+  return (
+    <ModalShell
+      title={(request.job_order_no ?? "Draft Job Order") + " details"}
+      description={
+        "Submitted by " + (request.requester_name ?? profileName ?? "requestor") + "."
+      }
+      close={onClose}
+      wide
+      footer={
+        <div className="flex justify-end gap-2">
+          {request.status === "approved" ? (
+            <Button type="button" variant="outline" onClick={() => onOpenPdf(request)}>
+              <FileText />
+              Open PDF
+            </Button>
+          ) : null}
+          <Button type="button" variant="outline" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-5">
+        <div className="grid gap-3 sm:grid-cols-4">
+          <div>
+            <span className="meta-label">Requester</span>
+            <p className="mt-1 text-[13px] text-[var(--color-text-primary)]">
+              {request.requester_name ?? "—"}
+            </p>
+          </div>
+          <div>
+            <span className="meta-label">Client</span>
+            <p className="mt-1 text-[13px] text-[var(--color-text-primary)]">
+              {request.client_name ?? "—"}
+            </p>
+          </div>
+          <div>
+            <span className="meta-label">Company</span>
+            <p className="mt-1 text-[13px] text-[var(--color-text-primary)]">
+              {request.company_name ?? "—"}
+            </p>
+          </div>
+          <div>
+            <span className="meta-label">Status</span>
+            <div className="mt-1">
+              <StatusBadge status={request.status} />
+            </div>
+          </div>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <span className="meta-label">Contact Number</span>
+            <p className="mt-1 text-[13px] text-[var(--color-text-secondary)]">
+              {request.contact_number ?? "—"}
+            </p>
+          </div>
+          <div>
+            <span className="meta-label">Delivery Address</span>
+            <p className="mt-1 text-[13px] text-[var(--color-text-secondary)]">
+              {request.delivery_address ?? "—"}
+            </p>
+          </div>
+        </div>
+        {request.review_note ? (
+          <div className="rounded-[var(--radius-control)] border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-3 py-2.5 text-[12px] text-[var(--color-warning-text)]">
+            <strong>Review note:</strong> {request.review_note}
+          </div>
+        ) : null}
+        <div className="border-t border-[var(--color-border)] pt-4">
+          <h3 className="text-[13px] font-semibold text-[var(--color-text-primary)]">
+            Product Specifications
+          </h3>
+          <ReadOnlyProducts request={request} fallbackColumns={columns} />
+        </div>
+        <div className="border-t border-[var(--color-border)] pt-4">
+          <h3 className="text-[13px] font-semibold text-[var(--color-text-primary)]">
+            Notes / Remarks
+          </h3>
+          <p className="mt-2 whitespace-pre-wrap text-[13px] leading-6 text-[var(--color-text-secondary)]">
+            {request.notes ?? "No notes added."}
+          </p>
+        </div>
+        <div className="border-t border-[var(--color-border)] pt-4">
+          <h3 className="text-[13px] font-semibold text-[var(--color-text-primary)]">
+            Attachments
+          </h3>
+          <AttachmentList
+            attachments={attachments}
+            onOpen={onOpenAttachment}
+          />
+        </div>
+        <div className="border-t border-[var(--color-border)] pt-4">
+          <h3 className="text-[13px] font-semibold text-[var(--color-text-primary)]">
+            History
+          </h3>
+          {events.length ? (
+            <ol className="mt-2 space-y-2">
+              {events.map((event) => (
+                <li
+                  key={event.id}
+                  className="flex flex-wrap items-baseline justify-between gap-2 text-[12px]"
+                >
+                  <span className="text-[var(--color-text-primary)]">
+                    {statusLabel(event.event_type)}
+                  </span>
+                  <span className="text-[11px] text-[var(--color-text-tertiary)]">
+                    {formatDateTime(event.created_at)}
+                  </span>
+                  {event.note ? (
+                    <p className="basis-full text-[var(--color-text-secondary)]">
+                      {event.note}
+                    </p>
+                  ) : null}
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="mt-2 text-[12px] text-[var(--color-text-secondary)]">
+              No history is available.
+            </p>
+          )}
+        </div>
+      </div>
+    </ModalShell>
+  );
+}
+
+function ReviewDialog({
+  request,
+  columns,
+  attachments,
+  note,
+  saving,
+  onNoteChange,
+  onClose,
+  onReview,
+  onOpenAttachment,
+}: {
+  request: RequestRow;
+  columns: PrintingColumn[];
+  attachments: AttachmentRow[];
+  note: string;
+  saving: boolean;
+  onNoteChange: (note: string) => void;
+  onClose: () => void;
+  onReview: (decision: "approved" | "revision_requested") => void;
+  onOpenAttachment: (attachment: AttachmentRow) => void;
+}) {
+  return (
+    <ModalShell
+      title={request.job_order_no ?? "Review Job Order"}
+      description={
+        "Review the request from " + (request.requester_name ?? "the requestor") + "."
+      }
+      close={onClose}
+      wide
+      footer={
+        <>
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => onReview("revision_requested")}
+            disabled={saving}
+          >
+            {saving ? <LoaderCircle className="animate-spin" /> : <RotateCcw />}
+            Request revision
+          </Button>
+          <Button
+            type="button"
+            onClick={() => onReview("approved")}
+            disabled={saving}
+          >
+            {saving ? <LoaderCircle className="animate-spin" /> : <Check />}
+            Approve
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        <ReadOnlyProducts request={request} fallbackColumns={columns} />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <span className="meta-label">Client</span>
+            <p className="mt-1 text-[13px] text-[var(--color-text-primary)]">
+              {request.client_name ?? "—"}
+            </p>
+          </div>
+          <div>
+            <span className="meta-label">Company</span>
+            <p className="mt-1 text-[13px] text-[var(--color-text-primary)]">
+              {request.company_name ?? "—"}
+            </p>
+          </div>
+          <div>
+            <span className="meta-label">Contact Number</span>
+            <p className="mt-1 text-[13px] text-[var(--color-text-secondary)]">
+              {request.contact_number ?? "—"}
+            </p>
+          </div>
+          <div>
+            <span className="meta-label">Delivery Address</span>
+            <p className="mt-1 text-[13px] text-[var(--color-text-secondary)]">
+              {request.delivery_address ?? "—"}
+            </p>
+          </div>
+        </div>
+        <div>
+          <span className="meta-label">Notes / Remarks</span>
+          <p className="mt-1 whitespace-pre-wrap text-[13px] leading-6 text-[var(--color-text-secondary)]">
+            {request.notes ?? "No notes added."}
+          </p>
+        </div>
+        <div>
+          <span className="meta-label">Attachments</span>
+          <AttachmentList
+            attachments={attachments}
+            onOpen={onOpenAttachment}
+          />
+        </div>
+        <FieldLabel label="Review note">
+          <textarea
+            className="input mt-1 min-h-24 resize-y"
+            value={note}
+            onChange={(event) => onNoteChange(event.target.value)}
+            placeholder="Explain what needs to change when requesting a revision."
+            disabled={saving}
+          />
+        </FieldLabel>
+      </div>
+    </ModalShell>
+  );
+}
+
+function AttachmentList({
+  attachments,
+  onOpen,
+}: {
+  attachments: AttachmentRow[];
+  onOpen: (attachment: AttachmentRow) => void;
+}) {
+  if (!attachments.length) {
+    return (
+      <p className="mt-2 text-[12px] text-[var(--color-text-secondary)]">
+        No attachments added.
+      </p>
+    );
+  }
+  return (
+    <div className="mt-2 divide-y divide-[var(--color-border)] rounded-[var(--radius-control)] border border-[var(--color-border)]">
+      {attachments.map((attachment) => (
+        <div
+          key={attachment.id}
+          className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-[12px]"
+        >
+          <Paperclip size={14} className="text-[var(--color-text-tertiary)]" />
+          <button
+            type="button"
+            className="min-w-0 flex-1 truncate text-left text-[var(--color-accent-text)] hover:underline"
+            onClick={() => onOpen(attachment)}
+          >
+            {attachment.file_name}
+          </button>
+          <span className="text-[11px] text-[var(--color-text-tertiary)]">
+            {formatFileSize(attachment.file_size)}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ReadOnlyProducts({
+  request,
+  fallbackColumns,
+}: {
+  request: RequestRow;
+  fallbackColumns: PrintingColumn[];
+}) {
+  const columns = columnsFromSnapshot(
+    request.form_schema_snapshot,
+    fallbackColumns,
+  );
+  const rows = normalizeRows(request.product_rows, columns).filter((row) =>
+    Object.values(row.values).some((item) => item.trim()),
+  );
+  return rows.length ? (
+    <div className="mt-3 overflow-x-auto rounded-[var(--radius-control)] border border-[var(--color-border)]">
+      <table className="w-full min-w-[680px] text-left text-[12px]">
+        <thead>
+          <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[11px] uppercase tracking-[0.04em] text-[var(--color-text-tertiary)]">
+            {columns.map((column) => (
+              <th key={column.key} className="px-3 py-2.5">
+                {column.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr
+              key={row.id}
+              className="border-b border-[var(--color-border)] last:border-0"
+            >
+              {columns.map((column) => (
+                <td
+                  key={column.key}
+                  className="px-3 py-2.5 text-[var(--color-text-secondary)]"
+                >
+                  {row.values[column.key] || "—"}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  ) : (
+    <p className="mt-2 text-[12px] text-[var(--color-text-secondary)]">
+      No product rows added.
+    </p>
+  );
+}

@@ -47,6 +47,7 @@ const managedUserRoles = [
   "sales_pricing_officer",
   "accountant",
   "lead_coordinator",
+  "hp_operator",
   "sales",
   "production",
   "warehouse",
@@ -444,10 +445,12 @@ export async function POST(request: Request) {
     typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
   const password = typeof body?.password === "string" ? body.password : "";
   const role = isManagedUserRole(body?.role) ? body.role : null;
-  const productionApprovalEnabled = body?.production_approval_enabled === true;
-  const productionOperationsEnabled = body?.production_operations_enabled === true;
+  const productionApprovalEnabled =
+    role === "sales_pricing_officer" && body?.production_approval_enabled === true;
+  const productionOperationsEnabled =
+    role !== "hp_operator" && body?.production_operations_enabled === true;
   const supplierListManagementEnabled =
-    body?.supplier_list_management_enabled === true;
+    role !== "hp_operator" && body?.supplier_list_management_enabled === true;
   const internalFinanceEnabled =
     canReceiveInternalFinanceCapability(role) &&
     body?.internal_finance_enabled === true;
@@ -742,9 +745,11 @@ export async function PATCH(request: Request) {
       ? body.internal_finance_enabled
       : existingCapability?.capability === "revised_finance");
   const supplierListManagementEnabled =
-    typeof body?.supplier_list_management_enabled === "boolean"
-      ? body.supplier_list_management_enabled
-      : existingSupplierCapability?.capability === "supplier_list_manager";
+    role !== "hp_operator" && (
+      typeof body?.supplier_list_management_enabled === "boolean"
+        ? body.supplier_list_management_enabled
+        : existingSupplierCapability?.capability === "supplier_list_manager"
+    );
   let productionApprovalEnabled = productionApprovalRequested === true;
   if (
     role === "sales_pricing_officer" &&
@@ -764,8 +769,10 @@ export async function PATCH(request: Request) {
       return json({ error: permissionReadError.message }, 500);
     productionApprovalEnabled = existingPermission?.is_active === true;
   }
-  let productionOperationsEnabled = productionOperationsRequested === true;
-  if (productionOperationsRequested === null) {
+  let productionOperationsEnabled = role === "hp_operator"
+    ? false
+    : productionOperationsRequested === true;
+  if (role !== "hp_operator" && productionOperationsRequested === null) {
     const { data: existingPermission, error: permissionReadError } =
       await managed.admin
         .from("production_operations_permissions")

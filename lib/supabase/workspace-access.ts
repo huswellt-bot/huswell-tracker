@@ -12,6 +12,7 @@ export const workspaceRoles = [
   "warehouse",
   "accountant",
   "lead_coordinator",
+  "hp_operator",
   "payroll",
   "viewer",
 ] as const;
@@ -68,7 +69,8 @@ export async function requireWorkspaceAccess() {
   const isManagementRole = ["super_admin", "owner", "admin"].includes(
     String(membership.role),
   );
-  const { data: productionApprovalPermission } = isManagementRole
+  const isHpOperator = membership.role === "hp_operator";
+  const { data: productionApprovalPermission } = isManagementRole || isHpOperator
     ? { data: null }
     : await supabase
         .from("production_approval_permissions")
@@ -81,13 +83,15 @@ export async function requireWorkspaceAccess() {
   // Production Operations is a separate additive capability. A missing table
   // during rollout fails closed so the legacy workspace remains usable until
   // the migration is applied.
-  const { data: productionOperationsPermission } = await supabase
-    .from("production_operations_permissions")
-    .select("is_active")
-    .eq("organization_id", membership.organization_id)
-    .eq("user_id", user.id)
-    .eq("is_active", true)
-    .maybeSingle();
+  const { data: productionOperationsPermission } = isHpOperator
+    ? { data: null }
+    : await supabase
+        .from("production_operations_permissions")
+        .select("is_active")
+        .eq("organization_id", membership.organization_id)
+        .eq("user_id", user.id)
+        .eq("is_active", true)
+        .maybeSingle();
 
   return {
     organizationId: membership.organization_id,
@@ -97,7 +101,8 @@ export async function requireWorkspaceAccess() {
     role: membership.role,
     internalFinanceEnabled,
     productionApprovalEnabled:
-      isManagementRole || Boolean(productionApprovalPermission?.is_active),
-    productionOperationsEnabled: Boolean(productionOperationsPermission?.is_active),
+      !isHpOperator && (isManagementRole || Boolean(productionApprovalPermission?.is_active)),
+    productionOperationsEnabled:
+      !isHpOperator && Boolean(productionOperationsPermission?.is_active),
   };
 }

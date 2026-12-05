@@ -123,15 +123,18 @@ create policy "suppliers: organization members read"
 on public.suppliers for select to authenticated
 using (private.is_org_member(organization_id));
 
+drop policy if exists "suppliers: managers insert" on public.suppliers;
 create policy "suppliers: managers insert"
 on public.suppliers for insert to authenticated
 with check (private.supplier_list_can_manage(organization_id));
 
+drop policy if exists "suppliers: managers update" on public.suppliers;
 create policy "suppliers: managers update"
 on public.suppliers for update to authenticated
 using (private.supplier_list_can_manage(organization_id))
 with check (private.supplier_list_can_manage(organization_id));
 
+drop policy if exists "suppliers: managers delete" on public.suppliers;
 create policy "suppliers: managers delete"
 on public.suppliers for delete to authenticated
 using (private.supplier_list_can_manage(organization_id));

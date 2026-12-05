@@ -54,6 +54,24 @@ const productionReturnToActiveMigration = readFileSync(
   ),
   "utf8",
 );
+const productionBoxMakerCashoutMigration = readFileSync(
+  join(
+    root,
+    "supabase",
+    "migrations",
+    "20261204090000_production_box_maker_cashout_and_labor_summary.sql",
+  ),
+  "utf8",
+);
+const printingJobOrderMigration = readFileSync(
+  join(
+    root,
+    "supabase",
+    "migrations",
+    "20261203090000_printing_job_request_workflow.sql",
+  ),
+  "utf8",
+);
 const productionMonitoringReliabilityMigration = readFileSync(
   join(
     root,
@@ -81,7 +99,7 @@ test("Production visibility remains limited to approved users", () => {
   assert.match(accessMigration, /organization_member_capabilities/);
   assert.match(accessMigration, /production_operations_permissions/);
   assert.match(accessMigration, /revoke all on function private\.can_view_production\(uuid\) from public, anon/);
-  assert.match(workspace, /const canViewProduction =\s*\n\s*isManagementRole \|\| hasInternalFinanceAccess \|\| productionOperationsEnabled/);
+  assert.match(workspace, /const canViewProduction =\s*\n\s*!isHpOperator && \(isManagementRole \|\| hasInternalFinanceAccess \|\| productionOperationsEnabled\)/);
 });
 
 test("Production tiers and statuses enforce the reviewed lifecycle rules", () => {
@@ -193,31 +211,67 @@ test("Production Monitoring stays current, flags overdue work, and preserves his
   assert.match(workspace, /Please log in again to continue\./);
 });
 
-test("General Manager Production capability remains delegated and excludes other management roles", () => {
+test("General Manager Production work stays distinct from management view access", () => {
   assert.match(
     gmProductionMigration,
     /member\.role::text <> all \(array\['super_admin', 'owner', 'accountant'\]\)/,
   );
   assert.match(
     workspace,
-    /const canEditProduction =\s+productionOperationsEnabled && \(role === "admin" \|\| !productionViewOnly\);/,
+    /const productionViewOnly = isManagementRole \|\| hasInternalFinanceAccess;/,
   );
-  assert.match(workspace, /cashAdvanceAutoApprove = role === "admin" && productionOperationsEnabled/);
+  assert.match(workspace, /const canEditProduction =\s+!isHpOperator && \(role === "admin" \|\| \(productionOperationsEnabled && !productionViewOnly\)\);/);
+  assert.match(workspace, /cashAdvanceAutoApprove = role === "admin";/);
+  const productionOperationsHelper = productionBoxMakerCashoutMigration.match(
+    /create or replace function private\.has_production_operations\([\s\S]*?revoke all on function private\.has_production_operations\(uuid\)/,
+  )?.[0] ?? "";
+  assert.ok(productionOperationsHelper, "the Production Operations helper should be present");
+  assert.match(
+    productionBoxMakerCashoutMigration,
+    /create or replace function private\.has_general_manager_role\([\s\S]*?member\.role::text = 'admin'/,
+  );
+  assert.match(productionOperationsHelper, /private\.has_general_manager_role\(p_organization_id\)/);
+  assert.doesNotMatch(productionOperationsHelper, /private\.has_text_role/);
 });
 
-test("General Manager cash advances post atomically without changing the normal review path", () => {
+test("General Manager cash advances approve without posting until Finance cashout", () => {
   assert.match(
-    gmProductionMigration,
-    /v_auto_approve boolean := private\.has_text_role\(p_organization_id, array\['admin'\]\);/,
+    productionBoxMakerCashoutMigration,
+    /v_auto_approve boolean := private\.has_general_manager_role\(p_organization_id\);/,
   );
-  assert.match(gmProductionMigration, /if v_auto_approve then/);
-  assert.match(gmProductionMigration, /status = 'approved'/);
-  assert.match(gmProductionMigration, /daily_fund_transaction_id = v_transaction_id/);
-  assert.match(gmProductionMigration, /post_finance_revised_transaction_pool_v2/);
-  assert.match(gmProductionMigration, /Automatically approved for General Manager Production Operations/);
+  assert.match(productionBoxMakerCashoutMigration, /organization_id, production_job_id, assignment_id, project_fund_id,\s*requested_amount, approved_amount, status, request_note/);
+  assert.match(productionBoxMakerCashoutMigration, /p_organization_id, v_job\.id, v_assignment\.id, null,\s*v_amount,\s*case when v_auto_approve then v_amount else null end,\s*case when v_auto_approve then 'approved' else 'pending' end/);
+  assert.match(productionBoxMakerCashoutMigration, /cashout_status = case when v_request\.project_fund_id is null then 'awaiting_cashout' else 'paid' end/);
+  assert.match(productionBoxMakerCashoutMigration, /create or replace function public\.cashout_production_box_maker_payments\(/);
+  assert.match(productionBoxMakerCashoutMigration, /daily_fund_transaction_id = v_transaction_id/);
+  assert.match(productionBoxMakerCashoutMigration, /Finance cashout for approved Box Maker payment/);
   assert.match(accessMigration, /You cannot approve your own payment request/);
-  assert.match(workspace, /Approve and record/);
-  assert.match(workspace, /Box Maker payment was automatically approved and recorded/);
+  assert.match(workspace, /Finance cashout/);
+  assert.match(workspace, /Daily Fund is deducted only when Finance completes the cashout/);
+});
+
+test("Printing form system columns and realtime updates remain protected", () => {
+  assert.match(printingJobOrderMigration, /'is_system', column_def\.is_system/);
+  assert.match(
+    printingJobOrderMigration,
+    /Built-in Product Specifications columns cannot change type/,
+  );
+  assert.match(
+    printingJobOrderMigration,
+    /Built-in Product Specifications columns cannot change required status/,
+  );
+  assert.match(
+    printingJobOrderMigration,
+    /Built-in Product Specifications columns cannot be removed/,
+  );
+  assert.match(
+    printingJobOrderMigration,
+    /alter publication supabase_realtime add table public\.printing_job_requests/,
+  );
+  assert.match(
+    productionBoxMakerCashoutMigration,
+    /alter publication supabase_realtime add table public\.production_cash_advance_requests/,
+  );
 });
 
 test("quotation costing reads use one guarded helper per costing table", () => {

@@ -36,6 +36,13 @@
 - Ensure accessibility and mobile responsiveness.
 - Preserve existing designs unless redesign is requested.
 
+## GUI Design Standard
+- Always use a minimal, clean, and consistent GUI design approach.
+- Treat the existing CRM interface as the visual source of truth and reuse its tokens, typography, spacing, borders, and interaction patterns.
+- Keep related actions together and use contextual controls that appear on hover, keyboard focus, or touch interaction where appropriate.
+- Avoid scattered buttons, duplicate actions, unnecessary panels, decorative elements, and visual noise.
+- Preserve clear responsive behavior and accessible focus, error, disabled, and loading states.
+
 ## UI Simplicity and Consistency
 - Treat the current website UI as the source of truth for all updates.
 - Keep new interfaces clean, simple, and focused; do not overcomplicate workflows.
