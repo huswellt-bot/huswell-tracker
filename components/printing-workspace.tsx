@@ -433,16 +433,19 @@ function ModalShell({
 export function PrintingWorkspace({
   organizationId,
   role,
+  printingOperatorEnabled = false,
   profileName,
   notice,
 }: {
   organizationId: string;
   role: string;
+  printingOperatorEnabled?: boolean;
   profileName?: string | null;
   notice: (message: string) => void;
 }) {
   const client = useMemo(() => createClient(), []);
   const isHpOperator = role === "hp_operator";
+  const canReviewPrinting = isHpOperator || printingOperatorEnabled;
   const [schema, setSchema] = useState<PrintingSchema>({
     version: 1,
     columns: [],
@@ -581,6 +584,10 @@ export function PrintingWorkspace({
   };
 
   const openNewForm = () => {
+    if (canReviewPrinting) {
+      notice("Printing reviewers cannot create Job Orders.");
+      return;
+    }
     if (!schema.columns.length) {
       notice("The Product Specifications table is not ready yet.");
       return;
@@ -891,6 +898,10 @@ export function PrintingWorkspace({
   };
 
   const openSchemaEditor = () => {
+    if (canReviewPrinting) {
+      notice("Printing reviewers cannot edit the shared request table.");
+      return;
+    }
     setSchemaDraft(schema.columns.map((column) => ({ ...column })));
     setSchemaEditorOpen(true);
   };
@@ -1022,14 +1033,14 @@ export function PrintingWorkspace({
   const sortedRequests = useMemo(
     () =>
       [...requests].sort((left, right) => {
-        if (isHpOperator) {
+        if (canReviewPrinting) {
           const leftPending = left.status === "pending_review" ? 0 : 1;
           const rightPending = right.status === "pending_review" ? 0 : 1;
           if (leftPending !== rightPending) return leftPending - rightPending;
         }
         return value(right.updated_at).localeCompare(value(left.updated_at));
       }),
-    [isHpOperator, requests],
+    [canReviewPrinting, requests],
   );
 
   const pendingCount = requests.filter(
@@ -1037,7 +1048,7 @@ export function PrintingWorkspace({
   ).length;
 
   const requestorCanEdit =
-    !isHpOperator &&
+    !canReviewPrinting &&
     Boolean(formDraft) &&
     ["draft", "revision_requested"].includes(formDraft?.status ?? "");
 
@@ -1159,18 +1170,18 @@ export function PrintingWorkspace({
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">
-                {isHpOperator
+                {canReviewPrinting
                   ? "Printing Job Order queue"
                   : "My Printing Job Orders"}
               </h2>
               <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
-                {isHpOperator
+                {canReviewPrinting
                   ? "Review submitted Job Orders, approve them, or send them back with a revision note."
                   : "Create Job Orders using the shared Product Specifications table and track review status here."}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {!isHpOperator ? (
+              {!canReviewPrinting ? (
                 <>
                   <Button
                     type="button"
@@ -1194,7 +1205,7 @@ export function PrintingWorkspace({
                 </>
               ) : null}
               <span className="text-[12px] text-[var(--color-text-tertiary)]">
-                {isHpOperator && pendingCount
+                {canReviewPrinting && pendingCount
                   ? String(pendingCount) + " pending review"
                   : String(requests.length) +
                     " request" +
@@ -1212,7 +1223,7 @@ export function PrintingWorkspace({
                 <thead>
                   <tr className="border-b border-[var(--color-border)] text-[11px] uppercase tracking-[0.04em] text-[var(--color-text-tertiary)]">
                     <th className="px-4 py-3">Job Order</th>
-                    {isHpOperator ? <th className="px-4 py-3">Requester</th> : null}
+                    {canReviewPrinting ? <th className="px-4 py-3">Requester</th> : null}
                     <th className="px-4 py-3">Client / Company</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3">Updated</th>
@@ -1222,7 +1233,7 @@ export function PrintingWorkspace({
                 <tbody>
                   {sortedRequests.map((request) => {
                     const editable =
-                      !isHpOperator &&
+                      !canReviewPrinting &&
                       ["draft", "revision_requested"].includes(request.status);
                     return (
                       <tr
@@ -1237,7 +1248,7 @@ export function PrintingWorkspace({
                             {formatDateTime(request.submitted_at ?? request.created_at)}
                           </div>
                         </td>
-                        {isHpOperator ? (
+                        {canReviewPrinting ? (
                           <td className="px-4 py-3 font-medium text-[var(--color-text-primary)]">
                             {request.requester_name ?? "—"}
                           </td>
@@ -1297,7 +1308,7 @@ export function PrintingWorkspace({
                                 <XCircle />
                               </Button>
                             ) : null}
-                            {isHpOperator && request.status === "pending_review" ? (
+                            {canReviewPrinting && request.status === "pending_review" ? (
                               <Button
                                 type="button"
                                 variant="ghost"
@@ -1318,7 +1329,7 @@ export function PrintingWorkspace({
             </div>
           ) : (
             <div className="px-4 py-10 text-center text-[12px] text-[var(--color-text-secondary)]">
-              {isHpOperator
+              {canReviewPrinting
                 ? "No Job Orders are waiting in the queue."
                 : "You have not created a Printing Job Order yet."}
             </div>

@@ -12,6 +12,7 @@ type CreateUserRequest = {
   internal_finance_enabled?: unknown;
   production_approval_enabled?: unknown;
   production_operations_enabled?: unknown;
+  printing_operator_enabled?: unknown;
   supplier_list_management_enabled?: unknown;
 };
 type UserOperationRequest = {
@@ -24,6 +25,7 @@ type UserOperationRequest = {
   internal_finance_enabled?: unknown;
   production_approval_enabled?: unknown;
   production_operations_enabled?: unknown;
+  printing_operator_enabled?: unknown;
   supplier_list_management_enabled?: unknown;
 };
 
@@ -196,6 +198,34 @@ async function setSupplierListManagementPermission(
   return { error: result.error ? { message: result.error.message } : null };
 }
 
+async function setPrintingOperatorPermission(
+  admin: NonNullable<ReturnType<typeof adminClient>>,
+  organizationId: string,
+  userId: string,
+  actorUserId: string,
+  enabled: boolean,
+): Promise<{ error: { message: string } | null }> {
+  const result = enabled
+    ? await admin.from("organization_member_capabilities").upsert(
+        {
+          organization_id: organizationId,
+          user_id: userId,
+          capability: "printing_operator",
+          granted_by: actorUserId,
+        },
+        { onConflict: "organization_id,user_id,capability" },
+      )
+    : await admin
+        .from("organization_member_capabilities")
+        .delete()
+        .eq("organization_id", organizationId)
+        .eq("user_id", userId)
+        .eq("capability", "printing_operator");
+  if (result.error && !enabled && isMissingMemberCapabilityTable(result.error))
+    return { error: null };
+  return { error: result.error ? { message: result.error.message } : null };
+}
+
 type PermissionTableName =
   | "production_approval_permissions"
   | "production_operations_permissions";
@@ -292,6 +322,7 @@ export async function GET() {
     { data: projectTypeAssignments, error: assignmentError },
     { data: productionApprovals, error: productionApprovalError },
     { data: productionOperations, error: productionOperationsError },
+    { data: printingOperatorCapabilities, error: printingOperatorCapabilityError },
     { data: financeCapabilities, error: financeCapabilityError },
     { data: supplierListCapabilities, error: supplierListCapabilityError },
   ] = await Promise.all([
@@ -325,6 +356,14 @@ export async function GET() {
           .from("organization_member_capabilities")
           .select("user_id, capability")
           .eq("organization_id", organizationId)
+          .eq("capability", "printing_operator")
+          .in("user_id", userIds)
+      : Promise.resolve({ data: [], error: null }),
+    userIds.length
+      ? admin
+          .from("organization_member_capabilities")
+          .select("user_id, capability")
+          .eq("organization_id", organizationId)
           .eq("capability", "revised_finance")
           .in("user_id", userIds)
       : Promise.resolve({ data: [], error: null }),
@@ -344,6 +383,8 @@ export async function GET() {
       !isMissingProductionApprovalTable(productionApprovalError)) ||
     (productionOperationsError &&
       !isMissingProductionOperationsTable(productionOperationsError)) ||
+    (printingOperatorCapabilityError &&
+      !isMissingMemberCapabilityTable(printingOperatorCapabilityError)) ||
     (financeCapabilityError &&
       !isMissingMemberCapabilityTable(financeCapabilityError)) ||
     (supplierListCapabilityError &&
@@ -356,6 +397,7 @@ export async function GET() {
           assignmentError?.message ??
           productionApprovalError?.message ??
           productionOperationsError?.message ??
+          printingOperatorCapabilityError?.message ??
           financeCapabilityError?.message ??
           supplierListCapabilityError?.message ??
           "Unable to load user details.",
@@ -385,6 +427,9 @@ export async function GET() {
       .filter((permission) => permission.is_active)
       .map((permission) => permission.user_id),
   );
+  const printingOperatorUserIds = new Set(
+    (printingOperatorCapabilities ?? []).map((capability) => capability.user_id),
+  );
   const revisedFinanceUserIds = new Set(
     (financeCapabilities ?? []).map((capability) => capability.user_id),
   );
@@ -409,6 +454,8 @@ export async function GET() {
           project_types: projectTypesByUserId.get(member.user_id) ?? [],
           production_approval_enabled: productionApprovalUserIds.has(member.user_id),
           production_operations_enabled: productionOperationsUserIds.has(member.user_id),
+          printing_operator_enabled:
+            member.role === "admin" && printingOperatorUserIds.has(member.user_id),
           supplier_list_management_enabled: supplierListManagerUserIds.has(member.user_id),
           signature_url: profileByUserId.get(member.user_id)?.signature_url ?? null,
           created_at: member.created_at,
@@ -449,6 +496,8 @@ export async function POST(request: Request) {
     role === "sales_pricing_officer" && body?.production_approval_enabled === true;
   const productionOperationsEnabled =
     role !== "hp_operator" && body?.production_operations_enabled === true;
+  const printingOperatorEnabled =
+    role === "admin" && body?.printing_operator_enabled === true;
   const supplierListManagementEnabled =
     role !== "hp_operator" && body?.supplier_list_management_enabled === true;
   const internalFinanceEnabled =
@@ -500,6 +549,21 @@ export async function POST(request: Request) {
     if (capabilityTableCheck.error && isMissingMemberCapabilityTable(capabilityTableCheck.error))
       return json(
         { error: "Apply the supplier list management migration before enabling this permission." },
+        409,
+      );
+    if (capabilityTableCheck.error)
+      return json({ error: capabilityTableCheck.error.message }, 500);
+  }
+
+  if (printingOperatorEnabled) {
+    const capabilityTableCheck = await admin
+      .from("organization_member_capabilities")
+      .select("organization_id")
+      .eq("organization_id", organizationId)
+      .limit(1);
+    if (capabilityTableCheck.error && isMissingMemberCapabilityTable(capabilityTableCheck.error))
+      return json(
+        { error: "Apply the Printing reviewer migration before enabling this permission." },
         409,
       );
     if (capabilityTableCheck.error)
@@ -607,6 +671,23 @@ export async function POST(request: Request) {
     }
   }
 
+  if (printingOperatorEnabled) {
+    const { error: capabilityError } = await setPrintingOperatorPermission(
+      admin,
+      organizationId,
+      userId,
+      actorUserId,
+      true,
+    );
+    if (capabilityError) {
+      await admin.from("organization_member_capabilities").delete().eq("organization_id", organizationId).eq("user_id", userId);
+      await admin.from("organization_members").delete().eq("organization_id", organizationId).eq("user_id", userId);
+      await admin.from("profiles").delete().eq("id", userId);
+      await admin.auth.admin.deleteUser(userId);
+      return json({ error: capabilityError.message }, 500);
+    }
+  }
+
   return Response.json(
     { message: "User account created.", user_id: userId },
     { status: 201 },
@@ -696,6 +777,10 @@ export async function PATCH(request: Request) {
     typeof body?.production_operations_enabled === "boolean"
       ? body.production_operations_enabled
       : null;
+  const printingOperatorRequested =
+    typeof body?.printing_operator_enabled === "boolean"
+      ? body.printing_operator_enabled
+      : null;
   if (
     !fullName ||
     !/^\S+@\S+\.\S+$/.test(email) ||
@@ -739,6 +824,19 @@ export async function PATCH(request: Request) {
     !isMissingMemberCapabilityTable(supplierCapabilityReadError)
   )
     return json({ error: supplierCapabilityReadError.message }, 500);
+  const { data: existingPrintingOperatorCapability, error: printingOperatorCapabilityReadError } =
+    await managed.admin
+      .from("organization_member_capabilities")
+      .select("capability")
+      .eq("organization_id", organizationId)
+      .eq("user_id", userId)
+      .eq("capability", "printing_operator")
+      .maybeSingle();
+  if (
+    printingOperatorCapabilityReadError &&
+    !isMissingMemberCapabilityTable(printingOperatorCapabilityReadError)
+  )
+    return json({ error: printingOperatorCapabilityReadError.message }, 500);
   const internalFinanceEnabled =
     canReceiveInternalFinanceCapability(role) &&
     (typeof body?.internal_finance_enabled === "boolean"
@@ -749,6 +847,12 @@ export async function PATCH(request: Request) {
       typeof body?.supplier_list_management_enabled === "boolean"
         ? body.supplier_list_management_enabled
         : existingSupplierCapability?.capability === "supplier_list_manager"
+    );
+  const printingOperatorEnabled =
+    role === "admin" && (
+      typeof printingOperatorRequested === "boolean"
+        ? printingOperatorRequested
+        : existingPrintingOperatorCapability?.capability === "printing_operator"
     );
   let productionApprovalEnabled = productionApprovalRequested === true;
   if (
@@ -804,6 +908,20 @@ export async function PATCH(request: Request) {
     );
     if (permissionTableError)
       return json({ error: permissionTableError.message }, permissionTableError.status);
+  }
+  if (printingOperatorEnabled) {
+    const { error: capabilityTableError } = await managed.admin
+      .from("organization_member_capabilities")
+      .select("organization_id")
+      .eq("organization_id", organizationId)
+      .limit(1);
+    if (capabilityTableError && isMissingMemberCapabilityTable(capabilityTableError))
+      return json(
+        { error: "Apply the Printing reviewer migration before enabling this permission." },
+        409,
+      );
+    if (capabilityTableError)
+      return json({ error: capabilityTableError.message }, 500);
   }
 
   const { error: authError } = await managed.admin.auth.admin.updateUserById(
@@ -906,6 +1024,16 @@ export async function PATCH(request: Request) {
   );
   if (supplierCapabilityMutation.error)
     return json({ error: supplierCapabilityMutation.error.message }, 500);
+
+  const printingOperatorMutation = await setPrintingOperatorPermission(
+    managed.admin,
+    organizationId,
+    userId,
+    actorUserId,
+    printingOperatorEnabled,
+  );
+  if (printingOperatorMutation.error)
+    return json({ error: printingOperatorMutation.error.message }, 500);
 
   return Response.json({ message: "User account updated." });
 }

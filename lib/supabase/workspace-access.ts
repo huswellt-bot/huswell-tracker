@@ -93,6 +93,19 @@ export async function requireWorkspaceAccess() {
         .eq("is_active", true)
         .maybeSingle();
 
+  // The GM keeps the admin role and receives an additive Printing reviewer
+  // capability. The primary HP Operator role remains supported separately.
+  const { data: printingOperatorPermission } =
+    membership.role === "admin"
+      ? await supabase
+          .from("organization_member_capabilities")
+          .select("capability")
+          .eq("organization_id", membership.organization_id)
+          .eq("user_id", user.id)
+          .eq("capability", "printing_operator")
+          .maybeSingle()
+      : { data: null };
+
   return {
     organizationId: membership.organization_id,
     organizationName: organization?.name ?? "Huswell Trading",
@@ -104,5 +117,7 @@ export async function requireWorkspaceAccess() {
       !isHpOperator && (isManagementRole || Boolean(productionApprovalPermission?.is_active)),
     productionOperationsEnabled:
       !isHpOperator && Boolean(productionOperationsPermission?.is_active),
+    printingOperatorEnabled:
+      membership.role === "admin" && Boolean(printingOperatorPermission),
   };
 }

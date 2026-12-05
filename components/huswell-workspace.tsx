@@ -26887,6 +26887,7 @@ export function HuswellWorkspace({
   internalFinanceEnabled = false,
   productionApprovalEnabled = false,
   productionOperationsEnabled = false,
+  printingOperatorEnabled = false,
   initialView,
 }: {
   organizationName: string;
@@ -26897,12 +26898,14 @@ export function HuswellWorkspace({
   internalFinanceEnabled?: boolean;
   productionApprovalEnabled?: boolean;
   productionOperationsEnabled?: boolean;
+  printingOperatorEnabled?: boolean;
   initialView?: View;
 }) {
   const hasInternalFinanceAccess =
     role === "accountant" || internalFinanceEnabled;
   const isManagementRole = memberRole(role);
   const isHpOperator = role === "hp_operator";
+  const canReviewPrinting = isHpOperator || printingOperatorEnabled;
   const productionViewOnly = isManagementRole || hasInternalFinanceAccess;
   const canViewProduction =
     !isHpOperator && (isManagementRole || hasInternalFinanceAccess || productionOperationsEnabled);
@@ -26946,7 +26949,8 @@ export function HuswellWorkspace({
   const financePaymentViewAllowed =
     hasInternalFinanceAccess || ["super_admin", "owner", "admin"].includes(role);
   const printingViewAllowed =
-    !["super_admin", "owner", "admin", "lead_coordinator"].includes(role);
+    !["super_admin", "owner", "admin", "lead_coordinator"].includes(role) ||
+    printingOperatorEnabled;
   const safeInitialView = role === "admin" && normalizedInitialView === "Dashboard"
     ? "Approvals"
     : normalizedInitialView === "Payment Monitoring" && !financePaymentViewAllowed
@@ -27556,6 +27560,9 @@ export function HuswellWorkspace({
   if (canViewProduction && !allowedRoleViews.includes("Labor Payment Summary")) {
     allowedRoleViews.push("Labor Payment Summary");
   }
+  if (printingOperatorEnabled && !allowedRoleViews.includes("Printing")) {
+    allowedRoleViews.push("Printing");
+  }
   useEffect(() => {
     let active = true;
     void client.auth.getUser()
@@ -27839,6 +27846,19 @@ export function HuswellWorkspace({
       });
     }
   }
+  if (printingOperatorEnabled && !navBase.some((group) => group.items.some((item) => item.view === "Printing"))) {
+    const businessGroup = navBase.find((group) =>
+      ["Business", "Company"].includes(group.label),
+    );
+    if (businessGroup) {
+      businessGroup.items.push({ view: "Printing", icon: Printer });
+    } else {
+      navBase.push({
+        label: "Printing",
+        items: [{ view: "Printing", icon: Printer }],
+      });
+    }
+  }
   const nav = navBase
     .map((group) => ({
       ...group,
@@ -28034,7 +28054,7 @@ export function HuswellWorkspace({
     },
     Printing: {
       title: "Printing",
-      detail: role === "hp_operator"
+      detail: canReviewPrinting
         ? "Review the Printing Job Order queue, approve requests, or request revisions."
         : "Submit and track Printing Job Orders with the shared request form.",
     },
@@ -28148,6 +28168,7 @@ export function HuswellWorkspace({
       <PrintingWorkspace
         organizationId={organizationId}
         role={role}
+        printingOperatorEnabled={printingOperatorEnabled}
         profileName={profileName}
         notice={setMessage}
       />

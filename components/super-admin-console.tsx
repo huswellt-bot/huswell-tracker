@@ -38,6 +38,7 @@ type ManagedUser = {
   project_types: string[];
   production_approval_enabled: boolean;
   production_operations_enabled: boolean;
+  printing_operator_enabled: boolean;
   supplier_list_management_enabled: boolean;
   banned: boolean;
   signature_url: string | null;
@@ -52,6 +53,7 @@ type UserFormValues = {
   project_types: string[];
   production_approval_enabled: boolean;
   production_operations_enabled: boolean;
+  printing_operator_enabled: boolean;
   supplier_list_management_enabled: boolean;
 };
 
@@ -102,6 +104,7 @@ export function SuperAdminConsole({
     project_types: [],
     production_approval_enabled: false,
     production_operations_enabled: false,
+    printing_operator_enabled: false,
     supplier_list_management_enabled: false,
   });
   const [editValues, setEditValues] = useState<UserFormValues>({
@@ -113,6 +116,7 @@ export function SuperAdminConsole({
     project_types: [],
     production_approval_enabled: false,
     production_operations_enabled: false,
+    printing_operator_enabled: false,
     supplier_list_management_enabled: false,
   });
   const [signatureFile, setSignatureFile] = useState<File | null>(null);
@@ -238,6 +242,7 @@ export function SuperAdminConsole({
       project_types: [],
       production_approval_enabled: false,
       production_operations_enabled: false,
+      printing_operator_enabled: false,
       supplier_list_management_enabled: false,
     });
     setSignatureFile(null);
@@ -262,6 +267,7 @@ export function SuperAdminConsole({
       project_types: user.project_types ?? [],
       production_approval_enabled: user.production_approval_enabled,
       production_operations_enabled: user.production_operations_enabled,
+      printing_operator_enabled: user.printing_operator_enabled,
       supplier_list_management_enabled: user.supplier_list_management_enabled,
     });
     setEditSignatureFile(null);
@@ -433,6 +439,7 @@ export function SuperAdminConsole({
                   <th className="px-4 py-2">Assigned Project Types</th>
                   <th className="px-4 py-2">Production Approval</th>
                   <th className="px-4 py-2">Production Operations</th>
+                  <th className="px-4 py-2">Printing Review</th>
                   <th className="px-4 py-2">Supplier List</th>
                   <th className="px-4 py-2">Account Status</th>
                   <th className="px-4 py-2 text-center">Actions</th>
@@ -442,7 +449,7 @@ export function SuperAdminConsole({
                 {loading ? (
                   <tr>
                     <td
-                      colSpan={9}
+                      colSpan={10}
                       className="px-5 py-10 text-center text-[#7d8797]"
                     >
                       <LoadingState variant="section" label="Loading users..." />
@@ -479,6 +486,16 @@ export function SuperAdminConsole({
                       </td>
                       <td className="px-5 py-4">
                         {user.production_operations_enabled ? (
+                          <span className="inline-flex items-center gap-1.5 text-[#218b55]">
+                            <span className="size-1.5 rounded-full bg-[#218b55]" />
+                            Enabled
+                          </span>
+                        ) : (
+                          <span className="text-[#8b92a1]">-</span>
+                        )}
+                      </td>
+                      <td className="px-5 py-4">
+                        {user.printing_operator_enabled ? (
                           <span className="inline-flex items-center gap-1.5 text-[#218b55]">
                             <span className="size-1.5 rounded-full bg-[#218b55]" />
                             Enabled
@@ -572,7 +589,7 @@ export function SuperAdminConsole({
                 ) : (
                   <tr>
                     <td
-                      colSpan={9}
+                      colSpan={10}
                       className="px-5 py-10 text-center text-[#7d8797]"
                     >
                       No Users Found.
@@ -661,6 +678,10 @@ export function SuperAdminConsole({
                         role === "hp_operator"
                           ? false
                           : editValues.production_operations_enabled,
+                      printing_operator_enabled:
+                        role === "admin"
+                          ? editValues.printing_operator_enabled
+                          : false,
                       supplier_list_management_enabled:
                         role === "hp_operator"
                           ? false
@@ -792,6 +813,27 @@ export function SuperAdminConsole({
                   </span>
                 </span>
               </label>
+              {editValues.role === "admin" && (
+                <label className="flex items-start gap-2 rounded-lg border border-[#dfe5ed] bg-white p-3 text-[13px] font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={editValues.printing_operator_enabled}
+                    onChange={(event) =>
+                      setEditValues({
+                        ...editValues,
+                        printing_operator_enabled: event.target.checked,
+                      })
+                    }
+                    className="mt-0.5 size-4 accent-[#c43b43]"
+                  />
+                  <span>
+                    <span className="block">Enable Printing review</span>
+                    <span className="mt-0.5 block text-[12px] font-normal text-[#7d8797]">
+                      Lets this General Manager review, approve, and request revisions for Printing Job Orders when the HP Operator is absent. It does not allow creating Job Orders.
+                    </span>
+                  </span>
+                </label>
+              )}
               {["project_manager", "sales_pricing_officer", "admin"].includes(editValues.role) && (
                 <label className="block text-[14px] font-semibold">
                   Signature image
@@ -949,6 +991,10 @@ export function SuperAdminConsole({
                         role === "hp_operator"
                           ? false
                           : values.production_operations_enabled,
+                      printing_operator_enabled:
+                        role === "admin"
+                          ? values.printing_operator_enabled
+                          : false,
                       supplier_list_management_enabled:
                         role === "hp_operator"
                           ? false
@@ -1037,6 +1083,27 @@ export function SuperAdminConsole({
                   </span>
                 </span>
               </label>
+              {values.role === "admin" && (
+                <label className="flex items-start gap-2 rounded-lg border border-[#dfe5ed] bg-white p-3 text-[13px] font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={values.printing_operator_enabled}
+                    onChange={(event) =>
+                      setValues({
+                        ...values,
+                        printing_operator_enabled: event.target.checked,
+                      })
+                    }
+                    className="mt-0.5 size-4 accent-[#c43b43]"
+                  />
+                  <span>
+                    <span className="block">Enable Printing review</span>
+                    <span className="mt-0.5 block text-[12px] text-[#7d8797] font-normal">
+                      Lets this General Manager review, approve, and request revisions for Printing Job Orders when the HP Operator is absent. It does not allow creating Job Orders.
+                    </span>
+                  </span>
+                </label>
+              )}
               {canReceiveInternalFinanceCapability(values.role) && (
                 <label className="flex items-start gap-2 rounded-lg border border-[#dfe5ed] bg-white p-3 text-[13px] font-semibold">
                   <input

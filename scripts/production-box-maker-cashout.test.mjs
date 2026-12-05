@@ -46,12 +46,18 @@ test("Labor Payment Summary is limited to completed cashouts and supports the re
   assert.match(migration, /'over_ca'/);
   assert.match(productionWorkspace, /"Labor Payment Summary"/);
   assert.match(productionWorkspace, /<LaborPaymentSummary[\s\S]*organizationId=\{organizationId\}/);
-  assert.match(summary, /Completed Box Maker payments grouped by project/);
+  assert.match(summary, /const matrixDate/);
+  assert.match(summary, /TOTAL CA \/ PAID/);
+  assert.doesNotMatch(summary, /Completed Box Maker payments grouped by project/);
   assert.match(summary, /Download PDF/);
   assert.match(summary, /maker\.over_ca/);
   assert.match(summary, /OVER CA/);
-  assert.match(summary, /PAYMENT ENTRIES/);
-  assert.match(summary, /totalLabel: \{ width: "32%"/);
+  assert.match(summary, /const createMatrixRows/);
+  assert.match(summary, /PAYMENT SUMMARY/);
+  assert.match(summary, /<Text style=\{pdfStyles\.rowLabel\}>PAYMENTS<\/Text>/);
+  assert.match(summary, /const makerWidth/);
+  assert.doesNotMatch(summary, /PAYMENT ENTRIES/);
+  assert.doesNotMatch(summary, /totalLabel: \{ width: "32%"/);
   assert.doesNotMatch(summary, /[ÂÃâ]/);
 });
 
