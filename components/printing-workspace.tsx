@@ -37,6 +37,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { LoadingState } from "@/components/ui/loading-state";
+import {
+  SearchableLeadSelect,
+  type SearchableLeadOption,
+} from "@/components/ui/searchable-lead-select";
 import { createClient } from "@/lib/supabase/client";
 
 const ATTACHMENT_BUCKET = "printing-job-attachments";
@@ -89,6 +93,7 @@ type RequestRow = {
   job_order_no: string | null;
   requested_by: string | null;
   requester_name: string | null;
+  customer_id: string | null;
   client_name: string | null;
   company_name: string | null;
   contact_number: string | null;
@@ -104,6 +109,15 @@ type RequestRow = {
   cancelled_at: string | null;
   created_at: string;
   updated_at: string;
+};
+
+type CustomerRow = {
+  id: string;
+  company_name: string;
+  contact_name: string | null;
+  phone: string | null;
+  billing_address: string | null;
+  is_active: boolean;
 };
 
 type AttachmentRow = {
@@ -131,6 +145,7 @@ type FormDraft = {
   jobOrderNo: string | null;
   status: RequestStatus;
   reviewNote: string | null;
+  customerId: string | null;
   columns: PrintingColumn[];
   unitOptions: UnitOption[];
   clientName: string;
@@ -161,6 +176,13 @@ const asStringArray = (input: unknown) =>
         .filter(Boolean)
         .filter((item, index, items) => items.indexOf(item) === index)
     : [];
+
+const customerLabel = (customer: CustomerRow) => {
+  const company = customer.company_name.trim();
+  const contact = customer.contact_name?.trim() ?? "";
+  if (company && contact) return company + " — " + contact;
+  return company || contact || "Unnamed client";
+};
 
 const normalizeColumn = (input: unknown, index: number): PrintingColumn | null => {
   const item = asRecord(input);
@@ -259,6 +281,7 @@ const newForm = (schema: PrintingSchema): FormDraft => ({
   jobOrderNo: null,
   status: "draft",
   reviewNote: null,
+  customerId: null,
   columns: schema.columns,
   unitOptions: schema.unit_options,
   clientName: "",
@@ -276,6 +299,7 @@ const formFromRequest = (request: RequestRow, schema: PrintingSchema): FormDraft
     jobOrderNo: request.job_order_no,
     status: request.status,
     reviewNote: request.review_note,
+    customerId: value(request.customer_id) || null,
     columns,
     unitOptions: schema.unit_options,
     clientName: value(request.client_name),
@@ -452,6 +476,7 @@ export function PrintingWorkspace({
     unit_options: [],
   });
   const [requests, setRequests] = useState<RequestRow[]>([]);
+  const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [formDraft, setFormDraft] = useState<FormDraft | null>(null);
   const [formAttachments, setFormAttachments] = useState<AttachmentRow[]>([]);
@@ -474,7 +499,7 @@ export function PrintingWorkspace({
   const load = useCallback(
     async (silent = false) => {
       if (!silent) setLoading(true);
-      const [schemaResult, requestResult] = await Promise.all([
+      const [schemaResult, requestResult, customerResult] = await Promise.all([
         client.rpc("get_printing_form_schema", {
           p_organization_id: organizationId,
         }),
@@ -483,6 +508,9 @@ export function PrintingWorkspace({
           .select("*")
           .eq("organization_id", organizationId)
           .order("updated_at", { ascending: false }),
+        client.rpc("get_printing_job_order_customers", {
+          p_organization_id: organizationId,
+        }),
       ]);
       if (schemaResult.error) {
         notice(schemaResult.error.message);
@@ -493,6 +521,12 @@ export function PrintingWorkspace({
         notice(requestResult.error.message);
       } else {
         setRequests((requestResult.data ?? []) as unknown as RequestRow[]);
+      }
+      if (customerResult.error) {
+        notice(customerResult.error.message);
+        setCustomers([]);
+      } else {
+        setCustomers((customerResult.data ?? []) as unknown as CustomerRow[]);
       }
       if (!silent) setLoading(false);
     },
@@ -544,6 +578,48 @@ export function PrintingWorkspace({
       void client.removeChannel(channel);
     };
   }, [client, load, organizationId]);
+
+  const customerOptions = useMemo<SearchableLeadOption[]>(
+    () =>
+      customers.map((customer) => ({
+        value: customer.id,
+        label: customerLabel(customer),
+        searchText: [
+          customer.company_name,
+          customer.contact_name,
+          customer.phone,
+          customer.billing_address,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      })),
+    [customers],
+  );
+
+  const selectCustomer = (customerId: string) => {
+    const customer = customers.find((item) => item.id === customerId);
+    setFormDraft((current) => {
+      if (!current) return current;
+      if (!customer) {
+        return {
+          ...current,
+          customerId: null,
+          clientName: "",
+          companyName: "",
+          contactNumber: "",
+          deliveryAddress: "",
+        };
+      }
+      return {
+        ...current,
+        customerId: customer.id,
+        clientName: customer.contact_name?.trim() ?? "",
+        companyName: customer.company_name.trim(),
+        contactNumber: customer.phone?.trim() ?? "",
+        deliveryAddress: customer.billing_address?.trim() ?? "",
+      };
+    });
+  };
 
   const loadRequestMeta = useCallback(
     async (requestId: string) => {
@@ -689,6 +765,7 @@ export function PrintingWorkspace({
     const { data, error } = await client.rpc("save_printing_job_request", {
       p_organization_id: organizationId,
       p_request_id: formDraft.requestId,
+      p_customer_id: formDraft.customerId,
       p_client_name: formDraft.clientName.trim() || null,
       p_company_name: formDraft.companyName.trim() || null,
       p_contact_number: formDraft.contactNumber.trim() || null,
@@ -746,10 +823,16 @@ export function PrintingWorkspace({
 
   const validateForm = () => {
     if (!formDraft) return "The form is no longer open.";
-    if (!formDraft.clientName.trim()) return "Enter the Client Name.";
-    if (!formDraft.companyName.trim()) return "Enter the Company Name.";
-    if (!formDraft.contactNumber.trim()) return "Enter the Contact Number.";
-    if (!formDraft.deliveryAddress.trim()) return "Enter the Delivery Address.";
+    if (!formDraft.customerId) return "Select a Client / Company from the CRM.";
+    if (!formDraft.clientName.trim()) {
+      return "The selected CRM client is missing a Client Name. Update the CRM Directory record first.";
+    }
+    if (!formDraft.companyName.trim()) {
+      return "The selected CRM client is missing a Company Name. Update the CRM Directory record first.";
+    }
+    if (!formDraft.contactNumber.trim()) {
+      return "The selected CRM client is missing a Contact Number. Update the CRM Directory record first.";
+    }
     const rows = meaningfulRows(formDraft.rows, formDraft.columns);
     if (!rows.length) return "Complete at least one Product Specifications row.";
     for (const row of rows) {
@@ -1096,6 +1179,7 @@ export function PrintingWorkspace({
         <JobOrderForm
           draft={formDraft}
           requestorCanEdit={requestorCanEdit}
+          customerOptions={customerOptions}
           saving={saving}
           formAttachments={formAttachments}
           pendingFiles={pendingFiles}
@@ -1103,6 +1187,7 @@ export function PrintingWorkspace({
           newUnitLabel={newUnitLabel}
           fileInputRef={fileInputRef}
           onClose={closeForm}
+          onCustomerChange={selectCustomer}
           onSubmit={submitForm}
           onSaveDraft={() => void saveDraft()}
           onSetDraft={setFormDraft}
@@ -1343,6 +1428,7 @@ export function PrintingWorkspace({
 function JobOrderForm({
   draft,
   requestorCanEdit,
+  customerOptions,
   saving,
   formAttachments,
   pendingFiles,
@@ -1350,6 +1436,7 @@ function JobOrderForm({
   newUnitLabel,
   fileInputRef,
   onClose,
+  onCustomerChange,
   onSubmit,
   onSaveDraft,
   onSetDraft,
@@ -1366,6 +1453,7 @@ function JobOrderForm({
 }: {
   draft: FormDraft;
   requestorCanEdit: boolean;
+  customerOptions: SearchableLeadOption[];
   saving: boolean;
   formAttachments: AttachmentRow[];
   pendingFiles: File[];
@@ -1373,6 +1461,7 @@ function JobOrderForm({
   newUnitLabel: string;
   fileInputRef: RefObject<HTMLInputElement | null>;
   onClose: () => void;
+  onCustomerChange: (customerId: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onSaveDraft: () => void;
   onSetDraft: Dispatch<SetStateAction<FormDraft | null>>;
@@ -1457,15 +1546,34 @@ function JobOrderForm({
               Client Information
             </h3>
             <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
-              All client fields are required before submission.
+              Select a client from the CRM to fill these details automatically. Delivery address is optional.
             </p>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <FieldLabel label="Client / Company" required>
+                <SearchableLeadSelect
+                  options={customerOptions}
+                  value={draft.customerId ?? ""}
+                  onChange={onCustomerChange}
+                  placeholder="Select a client or company"
+                  searchPlaceholder="Search clients and companies"
+                  noResultsLabel="No active CRM clients found."
+                  clearLabel="Clear selected client"
+                  disabled={saving || !requestorCanEdit}
+                  required
+                  clearable
+                  ariaLabel="Client / Company"
+                  className="mt-1"
+                />
+              </FieldLabel>
+            </div>
             <FieldLabel label="Client Name" required>
               <input
                 className="input mt-1"
                 value={draft.clientName}
-                onChange={(event) => updateField("clientName", event.target.value)}
+                readOnly
+                aria-readonly="true"
                 disabled={saving || !requestorCanEdit}
               />
             </FieldLabel>
@@ -1473,7 +1581,8 @@ function JobOrderForm({
               <input
                 className="input mt-1"
                 value={draft.companyName}
-                onChange={(event) => updateField("companyName", event.target.value)}
+                readOnly
+                aria-readonly="true"
                 disabled={saving || !requestorCanEdit}
               />
             </FieldLabel>
@@ -1481,19 +1590,17 @@ function JobOrderForm({
               <input
                 className="input mt-1"
                 value={draft.contactNumber}
-                onChange={(event) =>
-                  updateField("contactNumber", event.target.value)
-                }
+                readOnly
+                aria-readonly="true"
                 disabled={saving || !requestorCanEdit}
               />
             </FieldLabel>
-            <FieldLabel label="Delivery Address" required>
+            <FieldLabel label="Delivery Address">
               <input
                 className="input mt-1"
                 value={draft.deliveryAddress}
-                onChange={(event) =>
-                  updateField("deliveryAddress", event.target.value)
-                }
+                readOnly
+                aria-readonly="true"
                 disabled={saving || !requestorCanEdit}
               />
             </FieldLabel>
