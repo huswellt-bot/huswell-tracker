@@ -93,7 +93,7 @@ type RequestRow = {
   job_order_no: string | null;
   requested_by: string | null;
   requester_name: string | null;
-  customer_id: string | null;
+  lead_id: string | null;
   client_name: string | null;
   company_name: string | null;
   contact_number: string | null;
@@ -111,13 +111,16 @@ type RequestRow = {
   updated_at: string;
 };
 
-type CustomerRow = {
+type LeadRow = {
   id: string;
-  company_name: string;
+  lead_no: string;
+  client_name: string | null;
   contact_name: string | null;
   phone: string | null;
-  billing_address: string | null;
-  is_active: boolean;
+  email: string | null;
+  project_name: string | null;
+  address: string | null;
+  status: string;
 };
 
 type AttachmentRow = {
@@ -145,7 +148,7 @@ type FormDraft = {
   jobOrderNo: string | null;
   status: RequestStatus;
   reviewNote: string | null;
-  customerId: string | null;
+  leadId: string | null;
   columns: PrintingColumn[];
   unitOptions: UnitOption[];
   clientName: string;
@@ -177,11 +180,16 @@ const asStringArray = (input: unknown) =>
         .filter((item, index, items) => items.indexOf(item) === index)
     : [];
 
-const customerLabel = (customer: CustomerRow) => {
-  const company = customer.company_name.trim();
-  const contact = customer.contact_name?.trim() ?? "";
-  if (company && contact) return company + " — " + contact;
-  return company || contact || "Unnamed client";
+const leadLabel = (lead: LeadRow) => {
+  const company = lead.client_name?.trim() ?? "";
+  const contact = lead.contact_name?.trim() ?? "";
+  const identity =
+    company && contact
+      ? company + " — " + contact
+      : company || contact || "Unnamed lead";
+  return lead.project_name?.trim()
+    ? identity + " · " + lead.project_name.trim()
+    : identity;
 };
 
 const normalizeColumn = (input: unknown, index: number): PrintingColumn | null => {
@@ -281,7 +289,7 @@ const newForm = (schema: PrintingSchema): FormDraft => ({
   jobOrderNo: null,
   status: "draft",
   reviewNote: null,
-  customerId: null,
+  leadId: null,
   columns: schema.columns,
   unitOptions: schema.unit_options,
   clientName: "",
@@ -299,7 +307,7 @@ const formFromRequest = (request: RequestRow, schema: PrintingSchema): FormDraft
     jobOrderNo: request.job_order_no,
     status: request.status,
     reviewNote: request.review_note,
-    customerId: value(request.customer_id) || null,
+    leadId: value(request.lead_id) || null,
     columns,
     unitOptions: schema.unit_options,
     clientName: value(request.client_name),
@@ -476,7 +484,7 @@ export function PrintingWorkspace({
     unit_options: [],
   });
   const [requests, setRequests] = useState<RequestRow[]>([]);
-  const [customers, setCustomers] = useState<CustomerRow[]>([]);
+  const [leads, setLeads] = useState<LeadRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [formDraft, setFormDraft] = useState<FormDraft | null>(null);
   const [formAttachments, setFormAttachments] = useState<AttachmentRow[]>([]);
@@ -499,7 +507,7 @@ export function PrintingWorkspace({
   const load = useCallback(
     async (silent = false) => {
       if (!silent) setLoading(true);
-      const [schemaResult, requestResult, customerResult] = await Promise.all([
+      const [schemaResult, requestResult, leadResult] = await Promise.all([
         client.rpc("get_printing_form_schema", {
           p_organization_id: organizationId,
         }),
@@ -508,9 +516,13 @@ export function PrintingWorkspace({
           .select("*")
           .eq("organization_id", organizationId)
           .order("updated_at", { ascending: false }),
-        client.rpc("get_printing_job_order_customers", {
-          p_organization_id: organizationId,
-        }),
+        client
+          .from("leads")
+          .select(
+            "id,lead_no,client_name,contact_name,phone,email,project_name,address,status",
+          )
+          .eq("organization_id", organizationId)
+          .order("created_at", { ascending: false }),
       ]);
       if (schemaResult.error) {
         notice(schemaResult.error.message);
@@ -522,11 +534,11 @@ export function PrintingWorkspace({
       } else {
         setRequests((requestResult.data ?? []) as unknown as RequestRow[]);
       }
-      if (customerResult.error) {
-        notice(customerResult.error.message);
-        setCustomers([]);
+      if (leadResult.error) {
+        notice(leadResult.error.message);
+        setLeads([]);
       } else {
-        setCustomers((customerResult.data ?? []) as unknown as CustomerRow[]);
+        setLeads((leadResult.data ?? []) as unknown as LeadRow[]);
       }
       if (!silent) setLoading(false);
     },
@@ -579,31 +591,34 @@ export function PrintingWorkspace({
     };
   }, [client, load, organizationId]);
 
-  const customerOptions = useMemo<SearchableLeadOption[]>(
+  const leadOptions = useMemo<SearchableLeadOption[]>(
     () =>
-      customers.map((customer) => ({
-        value: customer.id,
-        label: customerLabel(customer),
+      leads.map((lead) => ({
+        value: lead.id,
+        label: leadLabel(lead),
         searchText: [
-          customer.company_name,
-          customer.contact_name,
-          customer.phone,
-          customer.billing_address,
+          lead.lead_no,
+          lead.client_name,
+          lead.contact_name,
+          lead.phone,
+          lead.email,
+          lead.project_name,
+          lead.address,
         ]
           .filter(Boolean)
           .join(" "),
       })),
-    [customers],
+    [leads],
   );
 
-  const selectCustomer = (customerId: string) => {
-    const customer = customers.find((item) => item.id === customerId);
+  const selectLead = (leadId: string) => {
+    const lead = leads.find((item) => item.id === leadId);
     setFormDraft((current) => {
       if (!current) return current;
-      if (!customer) {
+      if (!lead) {
         return {
           ...current,
-          customerId: null,
+          leadId: null,
           clientName: "",
           companyName: "",
           contactNumber: "",
@@ -612,11 +627,11 @@ export function PrintingWorkspace({
       }
       return {
         ...current,
-        customerId: customer.id,
-        clientName: customer.contact_name?.trim() ?? "",
-        companyName: customer.company_name.trim(),
-        contactNumber: customer.phone?.trim() ?? "",
-        deliveryAddress: customer.billing_address?.trim() ?? "",
+        leadId: lead.id,
+        clientName: lead.contact_name?.trim() ?? "",
+        companyName: lead.client_name?.trim() ?? "",
+        contactNumber: lead.phone?.trim() ?? "",
+        deliveryAddress: lead.address?.trim() ?? "",
       };
     });
   };
@@ -762,17 +777,20 @@ export function PrintingWorkspace({
 
   const saveForm = async () => {
     if (!formDraft) throw new Error("The form is no longer open.");
-    const { data, error } = await client.rpc("save_printing_job_request", {
-      p_organization_id: organizationId,
-      p_request_id: formDraft.requestId,
-      p_customer_id: formDraft.customerId,
-      p_client_name: formDraft.clientName.trim() || null,
-      p_company_name: formDraft.companyName.trim() || null,
-      p_contact_number: formDraft.contactNumber.trim() || null,
-      p_delivery_address: formDraft.deliveryAddress.trim() || null,
-      p_product_rows: meaningfulRows(formDraft.rows, formDraft.columns),
-      p_notes: formDraft.notes.trim() || null,
-    });
+    const { data, error } = await client.rpc(
+      "save_printing_job_request_with_lead",
+      {
+        p_organization_id: organizationId,
+        p_request_id: formDraft.requestId,
+        p_lead_id: formDraft.leadId,
+        p_client_name: formDraft.clientName.trim() || null,
+        p_company_name: formDraft.companyName.trim() || null,
+        p_contact_number: formDraft.contactNumber.trim() || null,
+        p_delivery_address: formDraft.deliveryAddress.trim() || null,
+        p_product_rows: meaningfulRows(formDraft.rows, formDraft.columns),
+        p_notes: formDraft.notes.trim() || null,
+      },
+    );
     if (error) throw new Error(error.message);
     const payload = asRecord(data);
     const requestId = value(payload.id);
@@ -823,15 +841,15 @@ export function PrintingWorkspace({
 
   const validateForm = () => {
     if (!formDraft) return "The form is no longer open.";
-    if (!formDraft.customerId) return "Select a Client / Company from the CRM.";
+    if (!formDraft.leadId) return "Select a Client / Company from Leads.";
     if (!formDraft.clientName.trim()) {
-      return "The selected CRM client is missing a Client Name. Update the CRM Directory record first.";
+      return "The selected Lead is missing a Client Name. Update the Lead record first.";
     }
     if (!formDraft.companyName.trim()) {
-      return "The selected CRM client is missing a Company Name. Update the CRM Directory record first.";
+      return "The selected Lead is missing a Company Name. Update the Lead record first.";
     }
     if (!formDraft.contactNumber.trim()) {
-      return "The selected CRM client is missing a Contact Number. Update the CRM Directory record first.";
+      return "The selected Lead is missing a Contact Number. Update the Lead record first.";
     }
     const rows = meaningfulRows(formDraft.rows, formDraft.columns);
     if (!rows.length) return "Complete at least one Product Specifications row.";
@@ -1179,7 +1197,7 @@ export function PrintingWorkspace({
         <JobOrderForm
           draft={formDraft}
           requestorCanEdit={requestorCanEdit}
-          customerOptions={customerOptions}
+          leadOptions={leadOptions}
           saving={saving}
           formAttachments={formAttachments}
           pendingFiles={pendingFiles}
@@ -1187,7 +1205,7 @@ export function PrintingWorkspace({
           newUnitLabel={newUnitLabel}
           fileInputRef={fileInputRef}
           onClose={closeForm}
-          onCustomerChange={selectCustomer}
+          onLeadChange={selectLead}
           onSubmit={submitForm}
           onSaveDraft={() => void saveDraft()}
           onSetDraft={setFormDraft}
@@ -1428,7 +1446,7 @@ export function PrintingWorkspace({
 function JobOrderForm({
   draft,
   requestorCanEdit,
-  customerOptions,
+  leadOptions,
   saving,
   formAttachments,
   pendingFiles,
@@ -1436,7 +1454,7 @@ function JobOrderForm({
   newUnitLabel,
   fileInputRef,
   onClose,
-  onCustomerChange,
+  onLeadChange,
   onSubmit,
   onSaveDraft,
   onSetDraft,
@@ -1453,7 +1471,7 @@ function JobOrderForm({
 }: {
   draft: FormDraft;
   requestorCanEdit: boolean;
-  customerOptions: SearchableLeadOption[];
+  leadOptions: SearchableLeadOption[];
   saving: boolean;
   formAttachments: AttachmentRow[];
   pendingFiles: File[];
@@ -1461,7 +1479,7 @@ function JobOrderForm({
   newUnitLabel: string;
   fileInputRef: RefObject<HTMLInputElement | null>;
   onClose: () => void;
-  onCustomerChange: (customerId: string) => void;
+  onLeadChange: (leadId: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onSaveDraft: () => void;
   onSetDraft: Dispatch<SetStateAction<FormDraft | null>>;
@@ -1546,24 +1564,24 @@ function JobOrderForm({
               Client Information
             </h3>
             <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
-              Select a client from the CRM to fill these details automatically. Delivery address is optional.
+              Select a Lead to fill these details automatically. Delivery address is optional.
             </p>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <FieldLabel label="Client / Company" required>
+              <FieldLabel label="Client / Company from Leads" required>
                 <SearchableLeadSelect
-                  options={customerOptions}
-                  value={draft.customerId ?? ""}
-                  onChange={onCustomerChange}
-                  placeholder="Select a client or company"
-                  searchPlaceholder="Search clients and companies"
-                  noResultsLabel="No active CRM clients found."
-                  clearLabel="Clear selected client"
+                  options={leadOptions}
+                  value={draft.leadId ?? ""}
+                  onChange={onLeadChange}
+                  placeholder="Select a lead"
+                  searchPlaceholder="Search company, contact, project, or lead number"
+                  noResultsLabel="No leads found."
+                  clearLabel="Clear selected lead"
                   disabled={saving || !requestorCanEdit}
                   required
                   clearable
-                  ariaLabel="Client / Company"
+                  ariaLabel="Client / Company from Leads"
                   className="mt-1"
                 />
               </FieldLabel>
