@@ -90,6 +90,15 @@ const productionCompletionMigration = readFileSync(
   ),
   "utf8",
 );
+const productionFinanceHardeningMigration = readFileSync(
+  join(
+    root,
+    "supabase",
+    "migrations",
+    "20261210144840_production_finance_monitoring_hardening.sql",
+  ),
+  "utf8",
+);
 const productionPaymentFormsMigration = readFileSync(
   join(
     root,
@@ -122,6 +131,7 @@ const costingMigration = readFileSync(
   "utf8",
 );
 const workspace = readFileSync(join(root, "components", "huswell-workspace.tsx"), "utf8");
+const financeWorkspace = readFileSync(join(root, "components", "finance-revised-workspace.tsx"), "utf8");
 
 test("Production project options include the quotation approval date", () => {
   assert.match(productionProjectApprovalDateMigration, /approved_at timestamptz/);
@@ -145,7 +155,7 @@ test("Production tiers and statuses enforce the reviewed lifecycle rules", () =>
   assert.match(accessMigration, /Completed and Delivered projects are final and cannot be removed/);
 });
 
-test("Production uses one Projects list and keeps historical stages out of the workflow", () => {
+test("Production separates active and completed projects while keeping historical stages out of the workflow", () => {
   assert.match(productionFinalStageMigration, /private\.assert_production_project_editable/);
   assert.match(productionFinalStageMigration, /Final Production stages are read-only/);
   assert.match(
@@ -165,13 +175,19 @@ test("Production uses one Projects list and keeps historical stages out of the w
   assert.match(workspace, /<Button\s+secondary\s+compact\s+small[\s\S]*>\s*Manage\s*<\/Button>/);
   assert.match(workspace, /const detailsCanEdit = canManageProductionDetails\(\);/);
   assert.match(workspace, /\{detailsCanEdit && boxMakerEditor && \(/);
-  assert.match(workspace, /const visibleProductionProjects = activeProjects\.filter/);
+  assert.match(workspace, /const visibleActiveProductionProjects = activeProjects\.filter/);
+  assert.match(workspace, /const visibleCompletedProductionProjects = activeProjects\.filter/);
+  assert.match(workspace, /productionProjectTab === "completed"/);
+  assert.doesNotMatch(workspace, /Manage Box Makers/);
+  assert.match(workspace, /label=\{`Edit Box Maker \$\{boxMaker\.name\}`\}/);
   assert.match(workspace, /Mark Project Complete/);
+  assert.equal((workspace.match(/Mark Project Complete/g) ?? []).length, 1);
   assert.match(productionCompletionMigration, /create or replace function public\.complete_production_operator_project\(/);
   assert.match(productionCompletionMigration, /Every assigned box quantity must be complete first/);
   assert.match(productionCompletionMigration, /production_completed_at/);
   assert.match(productionCompletionMigration, /Production Completed/);
-  assert.doesNotMatch(productionCompletionMigration, /production_archived_at is null/);
+  assert.match(productionFinanceHardeningMigration, /production_archived_at is null/);
+  assert.match(productionFinanceHardeningMigration, /Every active Box Maker assignment must have at least one box/);
   assert.doesNotMatch(workspace, /<Button[^>]*>\s*Deliver\s*<\/Button>/);
 });
 
@@ -280,17 +296,27 @@ test("Production Monitoring stays current, flags overdue work, and preserves his
     productionMonitoringReliabilityMigration,
     /coalesce\(status::text, ''\) in \('delivered', 'cancelled', 'archived'\)/,
   );
-  assert.match(
-    workspace,
-    /production-monitoring:\$\{orgId\}/,
-  );
-  assert.match(
-    workspace,
-    /table: "production_jobs"[\s\S]*filter: `organization_id=eq\.\$\{orgId\}`/,
-  );
   assert.match(workspace, /isProductionProjectOverdue/);
   assert.match(workspace, /Overdue/);
   assert.match(workspace, /Please log in again to continue\./);
+  assert.doesNotMatch(workspace, /\.channel\(`production-monitoring:/);
+  assert.match(workspace, /window\.setInterval\(refreshWhenVisible, 30_000\)/);
+});
+
+test("Finance monitoring uses bounded activity queries, polling, and pagination", () => {
+  assert.match(financeWorkspace, /type FinanceDataPeriod = "month" \| "all"/);
+  assert.match(financeWorkspace, /\.gte\("transaction_date", dataWindow\.start\)/);
+  assert.match(financeWorkspace, /\.gte\("requested_at", dataWindow\.startAt\)/);
+  assert.match(financeWorkspace, /\.gte\("fund_date", dataWindow\.start\)/);
+  assert.doesNotMatch(financeWorkspace, /\.channel\(`finance-box-maker-cashout:/);
+  assert.match(financeWorkspace, /window\.setInterval\(refreshWhenVisible, 60_000\)/);
+  assert.match(financeWorkspace, /TablePagination/);
+});
+
+test("Production return notes and the labor summary RPC remain authenticated-only", () => {
+  assert.match(workspace, /Finance returned this form:/);
+  assert.match(productionFinanceHardeningMigration, /revoke all on function public\.list_labor_payment_summary_projects\(uuid\) from public, anon/);
+  assert.match(productionFinanceHardeningMigration, /grant execute on function public\.list_labor_payment_summary_projects\(uuid\) to authenticated/);
 });
 
 test("General Manager Production work stays distinct from management view access", () => {

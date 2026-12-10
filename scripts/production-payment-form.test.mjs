@@ -40,8 +40,8 @@ test("Finance cashout operates on complete submitted forms", () => {
 
 test("Finance payment-form updates stay RPC-only and refresh without table subscriptions", () => {
   assert.match(financeWorkspace, /client\.rpc\("list_production_payment_forms"/);
-  assert.match(financeWorkspace, /const refreshProductionQueues = useCallback/);
-  assert.match(financeWorkspace, /setInterval\(refreshWhenVisible, 30_000\)/);
+  assert.match(financeWorkspace, /const refreshWhenVisible = \(\) =>/);
+  assert.match(financeWorkspace, /setInterval\(refreshWhenVisible, 60_000\)/);
   assert.doesNotMatch(financeWorkspace, /table: "production_payment_forms"/);
 });
 

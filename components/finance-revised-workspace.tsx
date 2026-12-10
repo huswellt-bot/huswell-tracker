@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { pdf } from "@react-pdf/renderer";
-import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FinanceProjectPdf } from "@/components/finance-project-pdf";
 import {
   openStoredProductionPaymentFormPdf,
@@ -32,6 +32,7 @@ import { FileUploadControl } from "@/components/ui/file-upload-control";
 import { LoadingState } from "@/components/ui/loading-state";
 import { NotificationDialog } from "@/components/ui/notification-dialog";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
+import { TABLE_PAGE_SIZE, TablePagination } from "@/components/ui/table-pagination";
 import { formatProjectOptionLabel } from "@/lib/project-option-label";
 import { createClient } from "@/lib/supabase/client";
 
@@ -39,6 +40,7 @@ type Row = Record<string, unknown>;
 type RevisedTab = "dashboard" | "funds" | "daily_fund" | "transactions" | "requests" | "approvals" | "projects" | "commissions" | "history";
 type DialogKind = "capital" | "transfer" | "return_capital" | "daily_request" | "daily_return" | "cash_in" | "cash_out" | null;
 type CategoryDirection = "income" | "expense";
+type FinanceDataPeriod = "month" | "all";
 type CategoryEditor = { direction: CategoryDirection; id: string | null; name: string };
 type CashOutSource = "project" | "non_project" | "box_maker";
 type ApprovalTab = "all" | "cash_in" | "cash_out" | "working_funds" | "daily_fund";
@@ -108,6 +110,20 @@ const localDate = () =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date());
 
 const localMonth = () => localDate().slice(0, 7);
+
+const financeMonthWindow = (month: string) => {
+  const [year, monthNumber] = month.split("-").map(Number);
+  const start = `${month}-01`;
+  const nextStart = new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 10);
+  const end = new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
+  return {
+    start,
+    end,
+    nextStart,
+    startAt: new Date(`${start}T00:00:00+08:00`).toISOString(),
+    nextStartAt: new Date(`${nextStart}T00:00:00+08:00`).toISOString(),
+  };
+};
 
 const isBoxMakerCashoutDay = () =>
   ["Tue", "Fri"].includes(
@@ -723,6 +739,7 @@ export function FinanceRevisedWorkspace({
 
   const [tab, setTab] = useState<RevisedTab>(startingTab);
   const [month, setMonth] = useState(localMonth());
+  const [financeDataPeriod, setFinanceDataPeriod] = useState<FinanceDataPeriod>("month");
   const [snapshot, setSnapshot] = useState<Row | null>(null);
   const [currentFundBalances, setCurrentFundBalances] = useState<Row | null>(null);
   const [dailySnapshot, setDailySnapshot] = useState<Row | null>(null);
@@ -751,6 +768,10 @@ export function FinanceRevisedWorkspace({
   const [selectedDailyHistoryRequest, setSelectedDailyHistoryRequest] = useState<Row | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<Row | null>(null);
   const [requestLines, setRequestLines] = useState<Row[]>([]);
+  const [projectPage, setProjectPage] = useState(1);
+  const [workingRequestPage, setWorkingRequestPage] = useState(1);
+  const [dailyFundRequestPage, setDailyFundRequestPage] = useState(1);
+  const [commissionPage, setCommissionPage] = useState(1);
   const [reviewRequest, setReviewRequest] = useState<Row | null>(null);
   const [reviewDailyFundRequest, setReviewDailyFundRequest] = useState<Row | null>(null);
   const [reviewTransaction, setReviewTransaction] = useState<Row | null>(null);
@@ -792,6 +813,25 @@ export function FinanceRevisedWorkspace({
     actor: "all",
   });
   const [paymentFormSearch, setPaymentFormSearch] = useState("");
+  const [lastLoadedAt, setLastLoadedAt] = useState<string | null>(null);
+  const loadRequestVersion = useRef(0);
+
+  const resetActivityPages = () => {
+    setProjectPage(1);
+    setWorkingRequestPage(1);
+    setDailyFundRequestPage(1);
+    setCommissionPage(1);
+  };
+
+  const changeReportingMonth = (nextMonth: string) => {
+    setMonth(nextMonth);
+    resetActivityPages();
+  };
+
+  const changeFinanceDataPeriod = (nextPeriod: FinanceDataPeriod) => {
+    setFinanceDataPeriod(nextPeriod);
+    resetActivityPages();
+  };
 
   const [cashIn, setCashIn] = useState({
     projectId: "",
@@ -860,20 +900,28 @@ export function FinanceRevisedWorkspace({
   };
 
   const load = useCallback(async () => {
+    const requestVersion = ++loadRequestVersion.current;
     setLoading(true);
     setError(null);
     try {
-      const periodStart = month + "-01";
-      const [year, monthNumber] = month.split("-").map(Number);
-      const periodEnd = new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
+      const monthWindow = financeMonthWindow(month);
+      const periodStart = monthWindow.start;
+      const periodEnd = monthWindow.end;
+      const dataWindow = financeDataPeriod === "month" ? monthWindow : null;
       const pageSize = 500;
       const loadTransactions = async () => {
         const rows: Row[] = [];
         for (let offset = 0; ; offset += pageSize) {
-          const result = await client
+          let query = client
             .from("finance_revised_transaction_feed")
             .select("*")
             .eq("organization_id", organizationId)
+          if (dataWindow) {
+            query = query
+              .gte("transaction_date", dataWindow.start)
+              .lt("transaction_date", dataWindow.nextStart);
+          }
+          const result = await query
             .order("transaction_date", { ascending: false })
             .order("created_at", { ascending: false })
             .range(offset, offset + pageSize - 1);
@@ -886,10 +934,16 @@ export function FinanceRevisedWorkspace({
       const loadWorkingRequests = async () => {
         const rows: Row[] = [];
         for (let offset = 0; ; offset += pageSize) {
-          const result = await client
+          let query = client
             .from("finance_revised_working_fund_request_feed")
             .select("*")
             .eq("organization_id", organizationId)
+          if (dataWindow) {
+            query = query
+              .gte("requested_at", dataWindow.startAt)
+              .lt("requested_at", dataWindow.nextStartAt);
+          }
+          const result = await query
             .order("requested_at", { ascending: false })
             .range(offset, offset + pageSize - 1);
           if (result.error) return { data: rows, error: result.error };
@@ -901,10 +955,16 @@ export function FinanceRevisedWorkspace({
       const loadDailyFundRequests = async () => {
         const rows: Row[] = [];
         for (let offset = 0; ; offset += pageSize) {
-          const result = await client
+          let query = client
             .from("finance_revised_daily_fund_request_feed")
             .select("*")
             .eq("organization_id", organizationId)
+          if (dataWindow) {
+            query = query
+              .gte("fund_date", dataWindow.start)
+              .lt("fund_date", dataWindow.nextStart);
+          }
+          const result = await query
             .order("fund_date", { ascending: false })
             .order("requested_at", { ascending: false })
             .range(offset, offset + pageSize - 1);
@@ -935,6 +995,8 @@ export function FinanceRevisedWorkspace({
           ? client.rpc("list_production_payment_forms", { p_organization_id: organizationId })
           : Promise.resolve({ data: [], error: null }),
       ]);
+
+    if (requestVersion !== loadRequestVersion.current) return;
 
     const errors = [snapshotResult.error, currentFundBalancesResult.error, dailySnapshotResult.error, projectResult.error, transactionResult.error, requestResult.error, dailyRequestResult.error, commissionResult.error, categoryResult.error, boxMakerCashoutResult.error, paymentFormsResult.error]
       .filter(Boolean)
@@ -987,30 +1049,19 @@ export function FinanceRevisedWorkspace({
     setBoxMakerCashoutRequests((boxMakerCashoutResult.data as Row[] | null) ?? []);
     setProductionPaymentForms((paymentFormsResult.data as Row[] | null) ?? []);
     } catch (loadError) {
+      if (requestVersion !== loadRequestVersion.current) return;
       setError(
         loadError instanceof Error
           ? loadError.message
           : "Accounting and Finance data could not be loaded.",
       );
     } finally {
-      setLoading(false);
+      if (requestVersion === loadRequestVersion.current) {
+        setLoading(false);
+        setLastLoadedAt(new Date().toISOString());
+      }
     }
-  }, [canOperate, client, month, organizationId]);
-
-  const refreshProductionQueues = useCallback(async () => {
-    if (!canOperate) return;
-    const [boxMakerCashoutResult, paymentFormsResult] = await Promise.all([
-      client.rpc("list_finance_production_box_maker_cashout_requests", { p_organization_id: organizationId }),
-      client.rpc("list_production_payment_forms", { p_organization_id: organizationId }),
-    ]);
-    const refreshError = boxMakerCashoutResult.error?.message || paymentFormsResult.error?.message;
-    if (refreshError) {
-      setError(refreshError);
-      return;
-    }
-    setBoxMakerCashoutRequests((boxMakerCashoutResult.data as Row[] | null) ?? []);
-    setProductionPaymentForms((paymentFormsResult.data as Row[] | null) ?? []);
-  }, [canOperate, client, organizationId]);
+  }, [canOperate, client, financeDataPeriod, loadRequestVersion, month, organizationId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1020,47 +1071,16 @@ export function FinanceRevisedWorkspace({
   }, [load]);
 
   useEffect(() => {
-    if (!canOperate) return;
-    const channel = client
-      .channel(`finance-box-maker-cashout:${organizationId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "production_cash_advance_requests",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        () => void load(),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "finance_revised_transactions",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        () => void load(),
-      );
-    channel.subscribe();
-    return () => {
-      void client.removeChannel(channel);
-    };
-  }, [canOperate, client, load, organizationId]);
-
-  useEffect(() => {
-    if (!canOperate) return;
     const refreshWhenVisible = () => {
-      if (document.visibilityState === "visible") void refreshProductionQueues();
+      if (document.visibilityState === "visible") void load();
     };
-    const timer = window.setInterval(refreshWhenVisible, 30_000);
+    const timer = window.setInterval(refreshWhenVisible, 60_000);
     document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
-  }, [canOperate, refreshProductionQueues]);
+  }, [load]);
 
   useEffect(() => {
     if (!openAction || !canOperate) return;
@@ -1232,7 +1252,7 @@ export function FinanceRevisedWorkspace({
   const filteredHistoryRows = useMemo(() => {
     const search = historyFilters.search.trim().toLowerCase();
     const today = localDate();
-    const currentMonth = today.slice(0, 7);
+    const currentMonth = month;
     return historyRows.filter((row) => {
       if (search && !row.searchText.includes(search)) return false;
       if (historyFilters.period === "today" && String(row.activityDate).slice(0, 10) !== today) return false;
@@ -1244,7 +1264,7 @@ export function FinanceRevisedWorkspace({
       if (historyFilters.actor !== "all" && row.submittedBy !== historyFilters.actor && row.approvedBy !== historyFilters.actor) return false;
       return true;
     });
-  }, [historyFilters, historyRows]);
+  }, [historyFilters, historyRows, month]);
 
   const historyActorOptions = useMemo(() => [...new Set(historyRows.flatMap((row) => [row.submittedBy, row.approvedBy]).filter(Boolean))].sort(), [historyRows]);
 
@@ -2046,7 +2066,7 @@ export function FinanceRevisedWorkspace({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
           <span>Reporting month</span>
-          <input className="input mt-1" type="month" value={month} onChange={(event) => setMonth(event.target.value)} />
+          <input className="input mt-1" type="month" value={month} onChange={(event) => changeReportingMonth(event.target.value)} />
         </label>
         <button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => void load()} disabled={loading}>
           <RefreshCw size={14} className={loading ? "animate-spin" : undefined} /> Refresh ledger
@@ -2093,7 +2113,7 @@ export function FinanceRevisedWorkspace({
         <div className="flex flex-wrap items-end justify-between gap-3">
           <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
             <span>Reporting month</span>
-            <input className="input mt-1" type="month" value={month} onChange={(event) => setMonth(event.target.value)} />
+            <input className="input mt-1" type="month" value={month} onChange={(event) => changeReportingMonth(event.target.value)} />
           </label>
           <button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => void load()} disabled={loading}>
             <RefreshCw size={14} className={loading ? "animate-spin" : undefined} /> Refresh funds
@@ -2146,8 +2166,8 @@ export function FinanceRevisedWorkspace({
           </div>
         </div>
 
-        <Panel title="Daily Fund requests" detail="Approved requests add to one shared Daily Fund pool. Non-project Cash Out uses the pool balance." action={<div className="flex flex-wrap justify-end gap-2"><button type="button" className="button-secondary inline-flex items-center gap-2 text-[11px]" onClick={() => { setDailyFundReturnRequest({}); setDailyFundReturnAmount(String(numberValue(dailySnapshot, "daily_fund_balance"))); }} disabled={!canOperate || numberValue(dailySnapshot, "daily_fund_balance") <= 0}>Return Daily Fund</button><button type="button" className="button-primary inline-flex items-center gap-2 text-[11px]" onClick={() => setDialog("daily_request")} disabled={!canOperate}><Plus size={14} /> Request Daily Fund</button></div>}>
-          {dailyFundRequests.length ? <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-[11px]"><thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Date</th><th className="px-4 py-3">Purpose</th><th className="px-4 py-3">Requested</th><th className="px-4 py-3">Approved</th><th className="px-4 py-3"></th></tr></thead><tbody>{dailyFundRequests.map((request) => { const status = textValue(request, "status"); return <tr key={textValue(request, "id")} className="border-b border-[var(--color-border)] last:border-0"><td className="px-4 py-3 text-[var(--color-text-secondary)]">{dateLabel(request.fund_date)}</td><td className="max-w-[300px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{textValue(request, "purpose")}</p>{textValue(request, "note") ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{textValue(request, "note")}</p> : null}</td><td className="px-4 py-3">{amount(request.requested_amount)}</td><td className="px-4 py-3 font-semibold">{amount(request.approved_amount)}</td><td className="px-4 py-3"><div className="flex justify-end">{gm && status === "pending" ? <button type="button" className="button-secondary text-[10px]" onClick={() => { setReviewDailyFundRequest(request); setApprovalAmount(textValue(request, "requested_amount")); setDecisionNote(""); }}>Review</button> : null}</div></td></tr>; })}</tbody></table></div> : <EmptyState>No Daily Fund requests yet.</EmptyState>}
+        <Panel title="Daily Fund requests" detail="Approved requests add to one shared Daily Fund pool. Non-project Cash Out uses the pool balance." action={<div className="flex flex-wrap items-end justify-end gap-3"><div>{financeDataPeriodControl}</div><button type="button" className="button-secondary inline-flex items-center gap-2 text-[11px]" onClick={() => { setDailyFundReturnRequest({}); setDailyFundReturnAmount(String(numberValue(dailySnapshot, "daily_fund_balance"))); }} disabled={!canOperate || numberValue(dailySnapshot, "daily_fund_balance") <= 0}>Return Daily Fund</button><button type="button" className="button-primary inline-flex items-center gap-2 text-[11px]" onClick={() => setDialog("daily_request")} disabled={!canOperate}><Plus size={14} /> Request Daily Fund</button></div>}>
+          {dailyFundRequests.length ? <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-[11px]"><thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Date</th><th className="px-4 py-3">Purpose</th><th className="px-4 py-3">Requested</th><th className="px-4 py-3">Approved</th><th className="px-4 py-3"></th></tr></thead><tbody>{visibleDailyFundRequests.map((request) => { const status = textValue(request, "status"); return <tr key={textValue(request, "id")} className="border-b border-[var(--color-border)] last:border-0"><td className="px-4 py-3 text-[var(--color-text-secondary)]">{dateLabel(request.fund_date)}</td><td className="max-w-[300px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{textValue(request, "purpose")}</p>{textValue(request, "note") ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{textValue(request, "note")}</p> : null}</td><td className="px-4 py-3">{amount(request.requested_amount)}</td><td className="px-4 py-3 font-semibold">{amount(request.approved_amount)}</td><td className="px-4 py-3"><div className="flex justify-end">{gm && status === "pending" ? <button type="button" className="button-secondary text-[10px]" onClick={() => { setReviewDailyFundRequest(request); setApprovalAmount(textValue(request, "requested_amount")); setDecisionNote(""); }}>Review</button> : null}</div></td></tr>; })}</tbody></table><TablePagination page={activeDailyFundRequestPage} pageCount={dailyFundRequestPageCount} total={dailyFundRequests.length} onPageChange={setDailyFundRequestPage} label="Daily Fund request pagination" /></div> : <EmptyState>No Daily Fund requests yet.</EmptyState>}
         </Panel>
 
         <Panel title="Daily Fund activity" detail="This activity shows allocations from Working Funds, non-project Cash Out, and returns to Working Funds.">
@@ -2162,6 +2182,7 @@ export function FinanceRevisedWorkspace({
       <Panel
         title="Cash In & Cash Out"
         detail="Only project Cash In, project Cash Out, Daily Fund Cash Out, and commission payout transactions are shown."
+        action={financeDataPeriodControl}
       >
         <ActivityTable
           transactions={transactions.filter((transaction) => ["project_cash_in", "project_cash_out", "operating_cash_out", "commission_payout"].includes(textValue(transaction, "transaction_kind")))}
@@ -2178,14 +2199,14 @@ export function FinanceRevisedWorkspace({
       <Panel
         title="Working Fund requests"
         detail="Request a selected project budget with an itemized breakdown. GM approval releases Working Funds to that project."
-        action={<button type="button" className="button-primary inline-flex items-center gap-2 text-[11px]" onClick={() => setSelectedRequest({ new: true })} disabled={!canOperate}><Plus size={14} /> Request Working Funds</button>}
+        action={<div className="flex flex-wrap items-end justify-end gap-3"><div>{financeDataPeriodControl}</div><button type="button" className="button-primary inline-flex items-center gap-2 text-[11px]" onClick={() => setSelectedRequest({ new: true })} disabled={!canOperate}><Plus size={14} /> Request Working Funds</button></div>}
       >
         {requests.length ? (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[900px] text-left text-[11px]">
               <thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Description</th><th className="px-4 py-3">Breakdown</th><th className="px-4 py-3">Amount</th><th className="px-4 py-3"></th></tr></thead>
               <tbody>
-                {requests.map((request) => {
+                {visibleWorkingRequests.map((request) => {
                   const project = projects.find((item) => textValue(item, "project_fund_id") === textValue(request, "project_fund_id"));
                   const projectName = textValue(request, "project_name", textValue(project, "project_name", "Project"));
                   const completed = Boolean(project?.is_completed);
@@ -2199,6 +2220,7 @@ export function FinanceRevisedWorkspace({
                 })}
               </tbody>
             </table>
+            <TablePagination page={activeWorkingRequestPage} pageCount={workingRequestPageCount} total={requests.length} onPageChange={setWorkingRequestPage} label="Working Fund request pagination" />
           </div>
         ) : <EmptyState>No Working Fund requests yet.</EmptyState>}
       </Panel>
@@ -2207,7 +2229,7 @@ export function FinanceRevisedWorkspace({
         detail="Request budget for non-project expenses. Approved requests transfer money from Working Funds into the Daily Fund."
         action={<button type="button" className="button-primary inline-flex items-center gap-2 text-[11px]" onClick={() => setDialog("daily_request")} disabled={!canOperate}><Plus size={14} /> Request Daily Fund</button>}
       >
-        {dailyFundRequests.length ? <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-[11px]"><thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Fund date</th><th className="px-4 py-3">Purpose</th><th className="px-4 py-3">Requested</th><th className="px-4 py-3">Approved</th></tr></thead><tbody>{dailyFundRequests.map((request) => <tr key={textValue(request, "id")} className="border-b border-[var(--color-border)] last:border-0"><td className="px-4 py-3 text-[var(--color-text-secondary)]">{dateLabel(request.fund_date)}</td><td className="max-w-[300px] px-4 py-3 font-semibold text-[var(--color-text-primary)]">{textValue(request, "purpose")}</td><td className="px-4 py-3">{amount(request.requested_amount)}</td><td className="px-4 py-3 font-semibold">{amount(request.approved_amount)}</td></tr>)}</tbody></table></div> : <EmptyState>No Daily Fund requests yet.</EmptyState>}
+        {dailyFundRequests.length ? <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-[11px]"><thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Fund date</th><th className="px-4 py-3">Purpose</th><th className="px-4 py-3">Requested</th><th className="px-4 py-3">Approved</th></tr></thead><tbody>{visibleDailyFundRequests.map((request) => <tr key={textValue(request, "id")} className="border-b border-[var(--color-border)] last:border-0"><td className="px-4 py-3 text-[var(--color-text-secondary)]">{dateLabel(request.fund_date)}</td><td className="max-w-[300px] px-4 py-3 font-semibold text-[var(--color-text-primary)]">{textValue(request, "purpose")}</td><td className="px-4 py-3">{amount(request.requested_amount)}</td><td className="px-4 py-3 font-semibold">{amount(request.approved_amount)}</td></tr>)}</tbody></table><TablePagination page={activeDailyFundRequestPage} pageCount={dailyFundRequestPageCount} total={dailyFundRequests.length} onPageChange={setDailyFundRequestPage} label="Daily Fund request pagination" /></div> : <EmptyState>No Daily Fund requests yet.</EmptyState>}
       </Panel>
     </div>
   );
@@ -2217,14 +2239,14 @@ export function FinanceRevisedWorkspace({
       <Panel
         title="Commission Payables"
         detail="A commission becomes payable only after approved project Cash In reaches the quotation total. GM approval posts the payout as Cash Out for that same project."
-        action={<button type="button" className="button-secondary inline-flex items-center gap-2 text-[11px]" onClick={() => void load()} disabled={loading}><RefreshCw size={14} className={loading ? "animate-spin" : undefined} /> Refresh payables</button>}
+        action={<div className="flex flex-wrap items-end justify-end gap-3"><div>{financeDataPeriodControl}</div><button type="button" className="button-secondary inline-flex items-center gap-2 text-[11px]" onClick={() => void load()} disabled={loading}><RefreshCw size={14} className={loading ? "animate-spin" : undefined} /> Refresh payables</button></div>}
       >
         {commissionPayables.length ? (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[1280px] text-left text-[11px]">
               <thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Description</th><th className="px-4 py-3">Recipient</th><th className="px-4 py-3">Role</th><th className="px-4 py-3">Quotation</th><th className="px-4 py-3">Client Cash In</th><th className="px-4 py-3">Project balance</th><th className="px-4 py-3">Commission</th><th className="px-4 py-3"></th></tr></thead>
               <tbody>
-                {commissionPayables.map((commission) => {
+                {visibleCommissionPayables.map((commission) => {
                   const ready = Boolean(commission.ready_for_payout);
                   const pending = textValue(commission, "payout_status") === "pending";
                   const insufficient = textValue(commission, "eligibility_note").toLowerCase().includes("project balance");
@@ -2244,6 +2266,7 @@ export function FinanceRevisedWorkspace({
                 })}
               </tbody>
             </table>
+            <TablePagination page={activeCommissionPage} pageCount={commissionPageCount} total={commissionPayables.length} onPageChange={setCommissionPage} label="Commission payable pagination" />
           </div>
         ) : <EmptyState>No unpaid commission allocations are available.</EmptyState>}
       </Panel>
@@ -2252,14 +2275,24 @@ export function FinanceRevisedWorkspace({
 
   const visibleProjects = useMemo(() => {
     const search = projectSearch.trim().toLowerCase();
+    const periodProjectIds = new Set([
+      ...transactions.map((transaction) => textValue(transaction, "project_fund_id")),
+      ...requests.map((request) => textValue(request, "project_fund_id")),
+    ].filter(Boolean));
+    const periodProjects = financeDataPeriod === "month"
+      ? projects.filter((project) =>
+        ["open", "on_hold"].includes(textValue(project, "project_status"))
+        || periodProjectIds.has(textValue(project, "project_fund_id")),
+      )
+      : projects;
     const filteredProjects = search
-      ? projects.filter((project) => [
+      ? periodProjects.filter((project) => [
         textValue(project, "project_name"),
         textValue(project, "client_name"),
         textValue(project, "company_name"),
         textValue(project, "quotation_number"),
       ].some((value) => value.toLowerCase().includes(search)))
-      : projects;
+      : periodProjects;
     const latestApprovedActivity = new Map<string, { transactionDate: number; createdAt: number }>();
 
     transactions.forEach((transaction) => {
@@ -2293,14 +2326,54 @@ export function FinanceRevisedWorkspace({
       if (statusOrder) return statusOrder;
       return textValue(left, "project_name").localeCompare(textValue(right, "project_name"));
     });
-  }, [projectSearch, projects, transactions]);
+  }, [financeDataPeriod, projectSearch, projects, requests, transactions]);
+
+  const projectPageCount = Math.max(1, Math.ceil(visibleProjects.length / TABLE_PAGE_SIZE));
+  const activeProjectPage = Math.min(projectPage, projectPageCount);
+  const visibleProjectRows = visibleProjects.slice(
+    (activeProjectPage - 1) * TABLE_PAGE_SIZE,
+    activeProjectPage * TABLE_PAGE_SIZE,
+  );
+  const workingRequestPageCount = Math.max(1, Math.ceil(requests.length / TABLE_PAGE_SIZE));
+  const activeWorkingRequestPage = Math.min(workingRequestPage, workingRequestPageCount);
+  const visibleWorkingRequests = requests.slice(
+    (activeWorkingRequestPage - 1) * TABLE_PAGE_SIZE,
+    activeWorkingRequestPage * TABLE_PAGE_SIZE,
+  );
+  const dailyFundRequestPageCount = Math.max(1, Math.ceil(dailyFundRequests.length / TABLE_PAGE_SIZE));
+  const activeDailyFundRequestPage = Math.min(dailyFundRequestPage, dailyFundRequestPageCount);
+  const visibleDailyFundRequests = dailyFundRequests.slice(
+    (activeDailyFundRequestPage - 1) * TABLE_PAGE_SIZE,
+    activeDailyFundRequestPage * TABLE_PAGE_SIZE,
+  );
+  const commissionPageCount = Math.max(1, Math.ceil(commissionPayables.length / TABLE_PAGE_SIZE));
+  const activeCommissionPage = Math.min(commissionPage, commissionPageCount);
+  const visibleCommissionPayables = commissionPayables.slice(
+    (activeCommissionPage - 1) * TABLE_PAGE_SIZE,
+    activeCommissionPage * TABLE_PAGE_SIZE,
+  );
+
+  const financeDataPeriodControl = (
+    <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
+      <span>Loaded activity</span>
+      <select
+        className="input mt-1"
+        value={financeDataPeriod}
+        onChange={(event) => changeFinanceDataPeriod(event.target.value as FinanceDataPeriod)}
+      >
+        <option value="month">Reporting month ({month})</option>
+        <option value="all">All time</option>
+      </select>
+    </label>
+  );
 
   const renderProjects = () => (
     <Panel
       title="Project Finance Monitoring"
-      action={<label className="block w-full max-w-sm text-[11px] font-medium text-[var(--color-text-primary)]"><span>Search projects</span><input className="input mt-1 w-full" value={projectSearch} onChange={(event) => setProjectSearch(event.target.value)} placeholder="Search project, client, company, or quotation" /></label>}
+      detail={financeDataPeriod === "month" ? "All-time balances for active projects and projects with activity in the reporting month." : "All-time balances for every project fund."}
+      action={<div className="flex flex-wrap items-end justify-end gap-3"><div>{financeDataPeriodControl}</div><label className="block w-full max-w-sm text-[11px] font-medium text-[var(--color-text-primary)]"><span>Search projects</span><input className="input mt-1 w-full" value={projectSearch} onChange={(event) => { setProjectSearch(event.target.value); setProjectPage(1); }} placeholder="Search project, client, company, or quotation" /></label></div>}
     >
-      {visibleProjects.length ? (
+      {visibleProjectRows.length ? (
         <div className="table-shell overflow-x-auto">
           <table className="app-table w-full min-w-[1240px] text-left text-[11px]">
             <thead>
@@ -2317,7 +2390,7 @@ export function FinanceRevisedWorkspace({
               </tr>
             </thead>
             <tbody>
-              {visibleProjects.map((project) => (
+              {visibleProjectRows.map((project) => (
                 <tr key={textValue(project, "project_fund_id")} className="border-b border-[var(--color-border)] last:border-0">
                   <td>
                     <p className="font-semibold text-[var(--color-text-primary)]">{textValue(project, "project_name", "Project")}</p>
@@ -2335,6 +2408,7 @@ export function FinanceRevisedWorkspace({
               ))}
             </tbody>
           </table>
+          <TablePagination page={activeProjectPage} pageCount={projectPageCount} total={visibleProjects.length} onPageChange={setProjectPage} label="Project Finance Monitoring pagination" />
         </div>
       ) : <EmptyState>{projectSearch.trim() ? "No projects match your search." : "No project funds are available for this organization."}</EmptyState>}
     </Panel>
@@ -2433,7 +2507,10 @@ export function FinanceRevisedWorkspace({
 
   const renderHistory = () => (
     <div className="space-y-5">
-      <Panel title="Transactions History">
+      <Panel
+        title="Transactions History"
+        action={<div className="flex flex-wrap items-end justify-end gap-3"><div>{financeDataPeriodControl}</div>{lastLoadedAt ? <p className="pb-2 text-[10px] text-[var(--color-text-secondary)]">Updated {timeLabel(lastLoadedAt) || "just now"}</p> : null}</div>}
+      >
         <TransactionsHistoryTable
           rows={filteredHistoryRows}
           filters={historyFilters}
@@ -3248,6 +3325,13 @@ function TransactionsHistoryTable({
   onReview: (item: FinanceHistoryRow) => void;
   onRevise?: (transaction: Row) => void;
 }) {
+  const [page, setPage] = useState(1);
+  const pageCount = Math.max(1, Math.ceil(rows.length / TABLE_PAGE_SIZE));
+  const activePage = Math.min(page, pageCount);
+  const visibleRows = rows.slice(
+    (activePage - 1) * TABLE_PAGE_SIZE,
+    activePage * TABLE_PAGE_SIZE,
+  );
   const historyProjectOptions: SearchableOption[] = [
     { value: "all", label: "All projects and funds", searchText: "all projects funds" },
     { value: "non_project", label: "Non-project / fund activity", searchText: "non project fund activity" },
@@ -3276,7 +3360,7 @@ function TransactionsHistoryTable({
             <select className="input mt-1 w-full" value={filters.period} onChange={(event) => onFilterChange({ period: event.target.value as HistoryFilters["period"] })}>
               <option value="all">All dates</option>
               <option value="today">Today</option>
-              <option value="month">This month</option>
+              <option value="month">Reporting month</option>
             </select>
           </label>
           <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
@@ -3316,7 +3400,7 @@ function TransactionsHistoryTable({
       {rows.length ? <div className="table-shell overflow-x-auto">
         <table className="app-table w-full min-w-[1240px] text-left text-[11px]" aria-label="Finance money movement history">
           <thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Date &amp; time</th><th className="px-4 py-3">Description</th><th className="px-4 py-3">From</th><th className="px-4 py-3">To</th><th className="px-4 py-3">Amount</th><th className="px-4 py-3"></th></tr></thead>
-          <tbody>{rows.map((row) => <tr key={row.key} className="border-b border-[var(--color-border)] last:border-0">
+          <tbody>{visibleRows.map((row) => <tr key={row.key} className="border-b border-[var(--color-border)] last:border-0">
             <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]"><p>{dateLabel(row.activityDate)}</p>{timeLabel(row.activityTime) ? <p className="mt-1 text-[10px]">{timeLabel(row.activityTime)}</p> : null}</td>
             <td className="max-w-[280px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{row.activity}</p>{row.projectName ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{row.projectName}</p> : null}<ClientCompanyNames className="mt-1 text-[10px] text-[var(--color-text-secondary)]" clientName={row.clientName} companyName={row.companyName} excludeNames={[row.projectName]} /></td>
             <td className="px-4 py-3 text-[var(--color-text-secondary)]">{row.sourceAccount}</td>
@@ -3325,6 +3409,7 @@ function TransactionsHistoryTable({
             <td className="px-4 py-3 text-right"><div className="flex justify-end gap-1">{canApprove && row.status === "pending" ? <button type="button" className="button-secondary text-[10px]" onClick={() => onReview(row)}>Review</button> : null}{onRevise && row.kind === "transaction" && row.status === "revision_requested" && canRequestTransactionRevision(row.sourceRow) ? <button type="button" className="button-secondary text-[10px]" onClick={() => onRevise(row.sourceRow)}>Correct &amp; resubmit</button> : null}</div></td>
           </tr>)}</tbody>
         </table>
+        <TablePagination page={activePage} pageCount={pageCount} total={rows.length} onPageChange={setPage} label="Finance history pagination" />
       </div> : <EmptyState>No finance transactions match the selected filters.</EmptyState>}
     </>
   );
@@ -3341,13 +3426,21 @@ function ActivityTable({
   onReview: (transaction: Row) => void;
   onRevise?: (transaction: Row) => void;
 }) {
+  const [page, setPage] = useState(1);
+  const pageCount = Math.max(1, Math.ceil(transactions.length / TABLE_PAGE_SIZE));
+  const activePage = Math.min(page, pageCount);
+  const visibleTransactions = transactions.slice(
+    (activePage - 1) * TABLE_PAGE_SIZE,
+    activePage * TABLE_PAGE_SIZE,
+  );
   if (!transactions.length) return <EmptyState>No revised Finance transactions yet.</EmptyState>;
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[980px] text-left text-[11px]">
         <thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Date</th><th className="px-4 py-3">Description</th><th className="px-4 py-3">Amount</th><th className="px-4 py-3"></th></tr></thead>
-        <tbody>{transactions.map((transaction) => <tr key={textValue(transaction, "id")} className="border-b border-[var(--color-border)] last:border-0"><td className="px-4 py-3 text-[var(--color-text-secondary)]">{dateLabel(transaction.transaction_date)}</td><td className="max-w-[320px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{transactionLabel(transaction)}</p>{textValue(transaction, "project_name") ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{textValue(transaction, "project_name")}</p> : null}<ClientCompanyNames className="mt-1 text-[10px] text-[var(--color-text-secondary)]" clientName={transaction.client_name} companyName={transaction.company_name} excludeNames={[textValue(transaction, "project_name")]} /></td><td className="px-4 py-3 font-semibold text-[var(--color-text-primary)]">{amount(transaction.amount)}</td><td className="px-4 py-3 text-right"><div className="flex justify-end gap-1">{canApprove && textValue(transaction, "status") === "pending" ? <button type="button" className="button-secondary text-[10px]" onClick={() => onReview(transaction)}>Review</button> : null}{onRevise && textValue(transaction, "status") === "revision_requested" && canRequestTransactionRevision(transaction) ? <button type="button" className="button-secondary text-[10px]" onClick={() => onRevise(transaction)}>Correct &amp; resubmit</button> : null}</div></td></tr>)}</tbody>
+        <tbody>{visibleTransactions.map((transaction) => <tr key={textValue(transaction, "id")} className="border-b border-[var(--color-border)] last:border-0"><td className="px-4 py-3 text-[var(--color-text-secondary)]">{dateLabel(transaction.transaction_date)}</td><td className="max-w-[320px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{transactionLabel(transaction)}</p>{textValue(transaction, "project_name") ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{textValue(transaction, "project_name")}</p> : null}<ClientCompanyNames className="mt-1 text-[10px] text-[var(--color-text-secondary)]" clientName={transaction.client_name} companyName={transaction.company_name} excludeNames={[textValue(transaction, "project_name")]} /></td><td className="px-4 py-3 font-semibold text-[var(--color-text-primary)]">{amount(transaction.amount)}</td><td className="px-4 py-3 text-right"><div className="flex justify-end gap-1">{canApprove && textValue(transaction, "status") === "pending" ? <button type="button" className="button-secondary text-[10px]" onClick={() => onReview(transaction)}>Review</button> : null}{onRevise && textValue(transaction, "status") === "revision_requested" && canRequestTransactionRevision(transaction) ? <button type="button" className="button-secondary text-[10px]" onClick={() => onRevise(transaction)}>Correct &amp; resubmit</button> : null}</div></td></tr>)}</tbody>
       </table>
+      <TablePagination page={activePage} pageCount={pageCount} total={transactions.length} onPageChange={setPage} label="Finance activity pagination" />
     </div>
   );
 }
@@ -3365,12 +3458,19 @@ function ApprovalTable({
   onWorkingReview: (request: Row) => void;
   onDailyReview: (request: Row) => void;
 }) {
+  const [page, setPage] = useState(1);
+  const pageCount = Math.max(1, Math.ceil(items.length / TABLE_PAGE_SIZE));
+  const activePage = Math.min(page, pageCount);
+  const visibleItems = items.slice(
+    (activePage - 1) * TABLE_PAGE_SIZE,
+    activePage * TABLE_PAGE_SIZE,
+  );
   if (!items.length) return <EmptyState>No pending Finance approvals.</EmptyState>;
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[1080px] text-left text-[11px]">
         <thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Type</th><th className="px-4 py-3">Date</th><th className="px-4 py-3">Description</th><th className="px-4 py-3">Amount</th><th className="px-4 py-3"></th></tr></thead>
-        <tbody>{items.map((item) => <tr key={`${item.kind}-${item.id}`} className="border-b border-[var(--color-border)] last:border-0">
+        <tbody>{visibleItems.map((item) => <tr key={`${item.kind}-${item.id}`} className="border-b border-[var(--color-border)] last:border-0">
           <td className="px-4 py-3 font-semibold text-[var(--color-text-primary)]">{item.kind === "transaction" ? "Transaction" : item.kind === "working_request" ? "Working Funds" : "Daily Fund"}</td>
           <td className="px-4 py-3 text-[var(--color-text-secondary)]">{dateLabel(item.date)}</td>
           <td className="max-w-[360px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{item.activity}</p>{item.project !== "—" ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{item.project}</p> : null}</td>
@@ -3382,6 +3482,7 @@ function ApprovalTable({
           </div></td>
         </tr>)}</tbody>
       </table>
+      <TablePagination page={activePage} pageCount={pageCount} total={items.length} onPageChange={setPage} label="Finance approval pagination" />
     </div>
   );
 }

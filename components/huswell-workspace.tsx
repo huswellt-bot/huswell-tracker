@@ -21147,6 +21147,7 @@ function ProductionBoxMakerPicker({
   canManage = false,
   onChange,
   onAdd,
+  onEdit,
 }: {
   value: string;
   boxMakers: ProductionOperatorBoxMaker[];
@@ -21154,6 +21155,7 @@ function ProductionBoxMakerPicker({
   canManage?: boolean;
   onChange: (value: string) => void;
   onAdd: () => void;
+  onEdit: (boxMaker: ProductionOperatorBoxMaker) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -21232,19 +21234,34 @@ function ProductionBoxMakerPicker({
           </div>
           <div className="mt-1">
             {visibleBoxMakers.map((boxMaker) => (
-              <button
-                key={boxMaker.id}
-                type="button"
-                role="option"
-                aria-selected={value === boxMaker.id}
-                onClick={() => {
-                  onChange(boxMaker.id);
-                  closePicker();
-                }}
-                className={`block w-full border-b border-[var(--color-border)] px-2 py-2 text-left text-[12px] last:border-b-0 hover:bg-[var(--color-surface-subtle)] ${value === boxMaker.id ? "font-semibold text-[var(--color-accent-text)]" : "text-[var(--color-text-primary)]"}`}
-              >
-                {boxMaker.name}
-              </button>
+              <div key={boxMaker.id} className="flex items-center gap-1 border-b border-[var(--color-border)] px-1 last:border-b-0">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={value === boxMaker.id}
+                  onClick={() => {
+                    onChange(boxMaker.id);
+                    closePicker();
+                  }}
+                  className={`min-w-0 flex-1 truncate px-1 py-2 text-left text-[12px] hover:text-[var(--color-accent-text)] ${value === boxMaker.id ? "font-semibold text-[var(--color-accent-text)]" : "text-[var(--color-text-primary)]"}`}
+                >
+                  {boxMaker.name}
+                </button>
+                {canManage && (
+                  <ActionIcon
+                    label={`Edit Box Maker ${boxMaker.name}`}
+                    confirm={false}
+                    disabled={disabled}
+                    className="shrink-0"
+                    onClick={() => {
+                      closePicker();
+                      onEdit(boxMaker);
+                    }}
+                  >
+                    <Pencil size={13} />
+                  </ActionIcon>
+                )}
+              </div>
             ))}
             {!visibleBoxMakers.length && (
               <p className="px-2 py-3 text-[11px] text-[var(--color-text-secondary)]">
@@ -21274,6 +21291,7 @@ function ProductionOperator({
   const [projects, setProjects] = useState<ProductionOperatorProject[]>([]);
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [productionProjectTab, setProductionProjectTab] = useState<"active" | "completed">("active");
   const [productionPage, setProductionPage] = useState(1);
   const [calendarMonth, setCalendarMonth] = useState(currentMonth());
   const [calendarDateFilter, setCalendarDateFilter] = useState<string | null>(null);
@@ -21294,8 +21312,6 @@ function ProductionOperator({
     id: string | null;
     name: string;
   } | null>(null);
-  const [boxMakerManagementOpen, setBoxMakerManagementOpen] = useState(false);
-  const [boxMakerManagementSearch, setBoxMakerManagementSearch] = useState("");
   const [boxMakerAssignment, setBoxMakerAssignment] =
     useState<ProductionOperatorAssignment | null>(null);
   const [boxDrafts, setBoxDrafts] = useState<ProductionBoxDraft[]>([]);
@@ -21330,14 +21346,17 @@ function ProductionOperator({
     record: ProductionDeliveryRecord;
     url: string;
   } | null>(null);
+  const loadRequestVersion = useRef(0);
 
   const load = useCallback(async () => {
+    const requestVersion = ++loadRequestVersion.current;
     setLoading(true);
     const client = createClient();
     const projectsResult = await client.rpc("list_production_operator_projects", {
       p_organization_id: orgId,
     });
     if (projectsResult.error) {
+      if (requestVersion !== loadRequestVersion.current) return null;
       setLoading(false);
       notice(
         productionErrorMessage(
@@ -21345,10 +21364,13 @@ function ProductionOperator({
           "Production data could not load.",
         ),
       );
-      return;
+      return null;
     }
-    setProjects((projectsResult.data ?? []) as ProductionOperatorProject[]);
+    if (requestVersion !== loadRequestVersion.current) return null;
+    const nextProjects = (projectsResult.data ?? []) as ProductionOperatorProject[];
+    setProjects(nextProjects);
     setLoading(false);
+    return nextProjects;
   }, [notice, orgId]);
 
   useEffect(() => {
@@ -21356,89 +21378,16 @@ function ProductionOperator({
   }, [load]);
 
   useEffect(() => {
-    const client = createClient();
-    let refreshTimer: number | null = null;
-    const scheduleRefresh = () => {
-      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
-      refreshTimer = window.setTimeout(() => {
-        refreshTimer = null;
-        void load();
-      }, 250);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") void load();
     };
-    const channel = client
-      .channel(`production-monitoring:${orgId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "production_jobs",
-          filter: `organization_id=eq.${orgId}`,
-        },
-        scheduleRefresh,
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "production_job_activity",
-          filter: `organization_id=eq.${orgId}`,
-        },
-        scheduleRefresh,
-      )
-      .on("postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "production_box_maker_boxes",
-          filter: `organization_id=eq.${orgId}`,
-        },
-        scheduleRefresh,
-      )
-      .on("postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "production_cash_advance_requests",
-          filter: `organization_id=eq.${orgId}`,
-        },
-        scheduleRefresh,
-      );
-    channel.on("postgres_changes",
-      {
-        event: "*",
-        schema: "public",
-        table: "production_payment_forms",
-        filter: `organization_id=eq.${orgId}`,
-      },
-      scheduleRefresh,
-    );
-    channel.on("postgres_changes",
-      {
-        event: "*",
-        schema: "public",
-        table: "production_delivery_batches",
-        filter: `organization_id=eq.${orgId}`,
-      },
-      scheduleRefresh,
-    );
-    channel.on("postgres_changes",
-      {
-        event: "*",
-        schema: "public",
-        table: "production_delivery_items",
-        filter: `organization_id=eq.${orgId}`,
-      },
-      scheduleRefresh,
-    );
-    channel.subscribe();
-
+    const timer = window.setInterval(refreshWhenVisible, 30_000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
-      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
-      void client.removeChannel(channel);
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
-  }, [load, orgId]);
+  }, [load]);
 
   const fetchProductionDetails = async (project: ProductionOperatorProject) => {
     if (!project.production_job_id) return false;
@@ -21507,8 +21456,6 @@ function ProductionOperator({
     setDetailsProject(project);
     setProductionDetails(null);
     setBoxMakerEditor(null);
-    setBoxMakerManagementOpen(false);
-    setBoxMakerManagementSearch("");
     setBoxMakerAssignment(null);
     setBoxDrafts([]);
     setBoxProgressEditor(null);
@@ -21531,8 +21478,6 @@ function ProductionOperator({
     setDetailsProject(null);
     setProductionDetails(null);
     setBoxMakerEditor(null);
-    setBoxMakerManagementOpen(false);
-    setBoxMakerManagementSearch("");
     setBoxMakerAssignment(null);
     setBoxDrafts([]);
     setBoxProgressEditor(null);
@@ -21724,17 +21669,23 @@ function ProductionOperator({
 
   const saveBoxMaker = async () => {
     if (!requireManageableProductionDetails()) return;
-    if (!boxMakerEditor?.name.trim()) return;
+    const editor = boxMakerEditor;
+    if (!editor) return;
+    const nextName = editor.name.trim();
+    if (!nextName) {
+      notice("Enter a Box Maker name.");
+      return;
+    }
     setDetailsSaving(true);
-    const result = boxMakerEditor.id
+    const result = editor.id
       ? await createClient().rpc("update_production_box_maker", {
           p_organization_id: orgId,
-          p_box_maker_id: boxMakerEditor.id,
-          p_name: boxMakerEditor.name,
+          p_box_maker_id: editor.id,
+          p_name: nextName,
         })
       : await createClient().rpc("create_production_box_maker", {
           p_organization_id: orgId,
-          p_name: boxMakerEditor.name,
+          p_name: nextName,
         });
     setDetailsSaving(false);
     if (result.error) {
@@ -21742,7 +21693,7 @@ function ProductionOperator({
       return;
     }
     setBoxMakerEditor(null);
-    notice(boxMakerEditor.id ? "Box Maker updated." : "Box Maker added.");
+    notice(editor.id ? "Box Maker updated." : "Box Maker added.");
     await refreshProductionDetails();
   };
 
@@ -21758,6 +21709,7 @@ function ProductionOperator({
       notice(productionErrorMessage(error, "The Box Maker could not be archived."));
       return;
     }
+    if (boxMakerEditor?.id === boxMaker.id) setBoxMakerEditor(null);
     notice(`${boxMaker.name} was archived from the Box Maker list.`);
     await refreshProductionDetails();
   };
@@ -22203,6 +22155,9 @@ function ProductionOperator({
     setAddProjectOpen(false);
     setSelectedProjectId("");
     setProjectDueDate("");
+    setProductionProjectTab("active");
+    setCalendarDateFilter(null);
+    setProductionPage(1);
     await load();
   };
 
@@ -22219,14 +22174,34 @@ function ProductionOperator({
       return;
     }
     notice("Production marked complete. Delivery can still be recorded in partial batches.");
-    await load();
+    setProductionProjectTab("completed");
+    setCalendarDateFilter(null);
+    setProductionPage(1);
+    const refreshedProjects = await load();
+    const refreshedProject = refreshedProjects?.find(
+      (item) => item.production_job_id === project.production_job_id,
+    );
+    const completedProject = refreshedProject ?? {
+      ...project,
+      production_completed_at: new Date().toISOString(),
+      status_key: "completed",
+      status_label: "Production Completed",
+    };
+    setDetailsProject(completedProject);
+    await fetchProductionDetails(completedProject);
   };
 
   const productionDetailsTableLabels = ["Box Maker", "Status", "Actions"];
-  const visibleProductionProjects = activeProjects.filter(
-    (project) => project.status_key !== "cancelled",
+  const visibleActiveProductionProjects = activeProjects.filter(
+    (project) => project.status_key !== "cancelled" && !project.production_completed_at,
   );
-  const productionCalendarProjects = visibleProductionProjects.filter((project) => Boolean(text(project.due_date, "").trim()));
+  const visibleCompletedProductionProjects = activeProjects.filter(
+    (project) => project.status_key !== "cancelled" && Boolean(project.production_completed_at),
+  );
+  const visibleProductionProjects = productionProjectTab === "completed"
+    ? visibleCompletedProductionProjects
+    : visibleActiveProductionProjects;
+  const productionCalendarProjects = visibleActiveProductionProjects.filter((project) => Boolean(text(project.due_date, "").trim()));
   const productionCalendarProjectType = (project: ProductionOperatorProject) =>
     text(project.project_type, "").trim() || "Other / Unspecified";
   const productionCalendarDotColor = (projectType: string) =>
@@ -22258,8 +22233,8 @@ function ProductionOperator({
       }),
     ).values(),
   );
-  const productionTableProjects = calendarDateFilter
-    ? visibleProductionProjects.filter((project) => text(project.due_date, "").slice(0, 10) === calendarDateFilter)
+  const productionTableProjects = productionProjectTab === "active" && calendarDateFilter
+    ? visibleActiveProductionProjects.filter((project) => text(project.due_date, "").slice(0, 10) === calendarDateFilter)
     : visibleProductionProjects;
   const productionPageCount = Math.max(1, Math.ceil(productionTableProjects.length / TABLE_PAGE_SIZE));
   const activeProductionPage = Math.min(productionPage, productionPageCount);
@@ -22281,10 +22256,9 @@ function ProductionOperator({
       .filter(Boolean)
       .some((value) => String(value).toLowerCase().includes(normalizedPaymentFormSearch));
   });
-  const normalizedBoxMakerManagementSearch = boxMakerManagementSearch.trim().toLowerCase();
-  const visibleManagedBoxMakers = (productionDetails?.box_makers ?? []).filter((boxMaker) =>
-    !normalizedBoxMakerManagementSearch || boxMaker.name.toLowerCase().includes(normalizedBoxMakerManagementSearch),
-  );
+  const editingBoxMaker = boxMakerEditor?.id
+    ? productionDetails?.box_makers.find((boxMaker) => boxMaker.id === boxMakerEditor.id) ?? null
+    : null;
   const productionDelivery = productionDetails?.delivery ?? emptyProductionDeliveryDetails();
   const productionDeliveryBoxes = productionDelivery.boxes;
   const productionDeliveryHistory = productionDelivery.deliveries;
@@ -22321,6 +22295,41 @@ function ProductionOperator({
           </div>
         )}
       >
+        <nav role="tablist" aria-label="Production project status" className="app-tabs mb-4">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={productionProjectTab === "active"}
+            className="app-tab"
+            onClick={() => {
+              setProductionProjectTab("active");
+              setCalendarDateFilter(null);
+              setProductionPage(1);
+            }}
+          >
+            Active
+            <span className="ml-1 text-[11px] text-[var(--color-text-tertiary)]">
+              {visibleActiveProductionProjects.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={productionProjectTab === "completed"}
+            className="app-tab"
+            onClick={() => {
+              setProductionProjectTab("completed");
+              setCalendarDateFilter(null);
+              setProductionPage(1);
+            }}
+          >
+            Completed
+            <span className="ml-1 text-[11px] text-[var(--color-text-tertiary)]">
+              {visibleCompletedProductionProjects.length}
+            </span>
+          </button>
+        </nav>
+        {productionProjectTab === "active" && (
         <section className="mb-5 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 sm:p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
@@ -22453,6 +22462,7 @@ function ProductionOperator({
             })}
           </div>
         </section>
+        )}
         {loading ? (
           <Empty>Loading Production projects...</Empty>
         ) : visibleProductionRows.length ? (
@@ -22538,22 +22548,6 @@ function ProductionOperator({
                         >
                           Manage
                         </Button>
-                        {canEdit && (
-                          !project.production_completed_at ? (
-                            <Button
-                              tone="green"
-                              compact
-                              small
-                              confirm
-                              confirmationText="Mark this project complete? All assigned box quantities must already be complete. Delivery can still be recorded afterward."
-                              loading={savingId === project.production_job_id}
-                              disabled={!project.production_job_id || Boolean(savingId)}
-                              onClick={() => void completeProductionProject(project)}
-                            >
-                              Mark Project Complete
-                            </Button>
-                          ) : null
-                        )}
                       </div>
                     </td>
                   </tr>
@@ -22570,7 +22564,9 @@ function ProductionOperator({
           </>
         ) : (
           <Empty>
-            {calendarDateFilter
+            {productionProjectTab === "completed"
+              ? "No completed projects yet."
+              : calendarDateFilter
               ? "No projects are due on " + day(calendarDateFilter) + "."
               : "No projects are in Production. Use Add project to select an approved quotation."}
           </Empty>
@@ -22597,14 +22593,31 @@ function ProductionOperator({
                   {text(detailsProject.quotation_no, "-")} - {text(detailsProject.project_name, "Untitled project")}
                 </p>
               </div>
-              <button
-                type="button"
-                aria-label="Close Production details"
-                className="text-[var(--color-text-secondary)]"
-                onClick={closeProductionDetails}
-              >
-                <X size={17} />
-              </button>
+              <div className="flex shrink-0 items-center gap-2">
+                {detailsCanEdit && (
+                  <Button
+                    tone="green"
+                    compact
+                    small
+                    confirm
+                    confirmationText="Mark this project complete? All assigned box quantities must already be complete. Delivery can still be recorded afterward."
+                    loading={savingId === detailsProject.production_job_id}
+                    disabled={Boolean(savingId) || detailsSaving}
+                    onClick={() => void completeProductionProject(detailsProject)}
+                  >
+                    <CheckCircle2 size={13} />
+                    Mark Project Complete
+                  </Button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Close Production details"
+                  className="text-[var(--color-text-secondary)]"
+                  onClick={closeProductionDetails}
+                >
+                  <X size={17} />
+                </button>
+              </div>
             </header>
 
             <nav role="tablist" aria-label="Production project sections" className="app-tabs px-4">
@@ -22667,18 +22680,6 @@ function ProductionOperator({
                     </div>
                     {detailsCanEdit && (
                       <div className="flex flex-wrap justify-end gap-2">
-                        <Button
-                          secondary
-                          compact
-                          disabled={detailsSaving}
-                          onClick={() => {
-                            setBoxMakerManagementSearch("");
-                            setBoxMakerManagementOpen(true);
-                          }}
-                        >
-                          <Settings size={13} />
-                          Manage Box Makers
-                        </Button>
                         <Button
                           compact
                           disabled={detailsSaving}
@@ -22871,7 +22872,14 @@ function ProductionOperator({
                           <td className="px-4 py-3 text-center tabular-nums">{form.box_maker_count}</td>
                           <td className="px-4 py-3 text-center tabular-nums">{form.item_count}</td>
                           <td className="px-4 py-3 text-right font-semibold tabular-nums">{peso.format(n(form.total_requested))}</td>
-                          <td className="px-4 py-3"><Status value={form.status === "awaiting_finance" ? "Awaiting Finance" : form.status === "awaiting_pdf" ? "PDF not completed" : form.status} /></td>
+                          <td className="px-4 py-3">
+                            <Status value={form.status === "awaiting_finance" ? "Awaiting Finance" : form.status === "awaiting_pdf" ? "PDF not completed" : form.status} />
+                            {form.status === "returned" && form.return_note ? (
+                              <p className="mt-1 max-w-[260px] whitespace-pre-wrap text-[10px] leading-4 text-[var(--color-warning-text)]">
+                                Finance returned this form: {form.return_note} Submit a new request after correcting it.
+                              </p>
+                            ) : null}
+                          </td>
                           <td className="px-4 py-3">
                             <div className="flex min-w-max justify-center gap-1.5">
                               <Button
@@ -23496,119 +23504,8 @@ function ProductionOperator({
         </div>
       )}
 
-      {detailsCanEdit && boxMakerManagementOpen && productionDetails && (
-        <div className="fixed inset-0 z-[70] grid place-items-center overflow-y-auto bg-[#151922]/30 p-4">
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="production-box-maker-management-title"
-            className="flex max-h-[calc(100vh-2rem)] w-full max-w-2xl flex-col overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-xl"
-          >
-            <header className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] p-4">
-              <div className="min-w-0">
-                <h2 id="production-box-maker-management-title" className="text-[15px] font-semibold text-[var(--color-text-primary)]">
-                  Manage Box Makers
-                </h2>
-                <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
-                  Add, rename, or archive the Box Makers available for Production assignments.
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close Box Maker management"
-                className="text-[var(--color-text-secondary)]"
-                onClick={() => {
-                  setBoxMakerManagementOpen(false);
-                  setBoxMakerManagementSearch("");
-                }}
-              >
-                <X size={17} />
-              </button>
-            </header>
-            <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--color-border)] p-4">
-              <label className="min-w-[220px] flex-1 text-[11px] font-medium text-[var(--color-text-primary)]">
-                Search Box Makers
-                <input
-                  autoFocus
-                  type="search"
-                  value={boxMakerManagementSearch}
-                  onChange={(event) => setBoxMakerManagementSearch(event.target.value)}
-                  placeholder="Search by name"
-                  className="input mt-1 w-full"
-                />
-              </label>
-              <Button
-                compact
-                onClick={() => {
-                  setBoxMakerManagementOpen(false);
-                  setBoxMakerManagementSearch("");
-                  setBoxMakerEditor({ id: null, name: "" });
-                }}
-              >
-                <Plus size={13} />
-                Add Box Maker
-              </Button>
-            </div>
-            <div className="min-h-0 overflow-y-auto p-4">
-              {visibleManagedBoxMakers.length ? (
-                <Table labels={["Box Maker", "Status", "Actions"]} minWidth={560}>
-                  {visibleManagedBoxMakers.map((boxMaker) => (
-                    <tr key={boxMaker.id}>
-                      <td className="px-4 py-3 font-medium">{boxMaker.name}</td>
-                      <td className="px-4 py-3">
-                        <Status value={boxMaker.is_active ? "Active" : "Archived"} />
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex min-w-max justify-center gap-2">
-                          <Button
-                            secondary
-                            compact
-                            small
-                            disabled={detailsSaving}
-                            onClick={() => {
-                              setBoxMakerManagementOpen(false);
-                              setBoxMakerManagementSearch("");
-                              setBoxMakerEditor({ id: boxMaker.id, name: boxMaker.name });
-                            }}
-                          >
-                            <Pencil size={13} />
-                            Edit
-                          </Button>
-                          {boxMaker.is_active ? (
-                            <Button
-                              tone="red"
-                              compact
-                              small
-                              confirm
-                              disabled={detailsSaving}
-                              confirmationText={`Archive ${boxMaker.name} from future Box Maker selections? Existing assignments will be preserved.`}
-                              onClick={() => void archiveBoxMaker(boxMaker)}
-                            >
-                              <Archive size={13} />
-                              Archive
-                            </Button>
-                          ) : (
-                            <span className="self-center text-[11px] text-[var(--color-text-tertiary)]">No actions</span>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </Table>
-              ) : (
-                <Empty>
-                  {productionDetails.box_makers.length
-                    ? "No Box Makers match your search."
-                    : "No Box Makers have been added yet."}
-                </Empty>
-              )}
-            </div>
-          </section>
-        </div>
-      )}
-
       {detailsCanEdit && boxMakerEditor && (
-        <div className="fixed inset-0 z-[80] grid place-items-center bg-[#151922]/30 p-4">
+        <div className="fixed inset-0 z-[60] grid place-items-center bg-[#151922]/30 p-4">
           <form
             className="w-full max-w-sm rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-xl"
             onSubmit={(event) => {
@@ -23637,13 +23534,29 @@ function ProductionOperator({
                 className="input mt-0"
               />
             </label>
-            <div className="mt-5 flex justify-end gap-2">
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+              {editingBoxMaker?.is_active ? (
+                <Button
+                  tone="red"
+                  compact
+                  small
+                  confirm
+                  disabled={detailsSaving}
+                  confirmationText={`Archive ${editingBoxMaker.name} from future Box Maker selections? Existing assignments will be preserved.`}
+                  onClick={() => void archiveBoxMaker(editingBoxMaker)}
+                >
+                  <Archive size={13} />
+                  Archive
+                </Button>
+              ) : <span />}
+              <div className="flex justify-end gap-2">
               <Button secondary onClick={() => setBoxMakerEditor(null)}>
                 Cancel
               </Button>
               <Button loading={detailsSaving} onClick={() => void saveBoxMaker()}>
                 Save Box Maker
               </Button>
+              </div>
             </div>
           </form>
         </div>
@@ -23944,7 +23857,7 @@ function ProductionOperator({
           >
             <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">Assign Box Maker</h2>
             <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
-              Select a Box Maker to assign to this project. Add or manage Box Maker names from Manage Box Makers.
+              Select a Box Maker to assign to this project. Add a new name or edit an existing one from the dropdown.
             </p>
             <label className="mt-5 grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
               Box Maker
@@ -23954,7 +23867,14 @@ function ProductionOperator({
                 disabled={detailsSaving}
                 canManage={detailsCanEdit}
                 onChange={(value) => setAssignmentEditor((current) => current ? { ...current, box_maker_id: value } : current)}
-                onAdd={() => setBoxMakerEditor({ id: null, name: "" })}
+                onAdd={() => {
+                  setAssignmentEditor(null);
+                  setBoxMakerEditor({ id: null, name: "" });
+                }}
+                onEdit={(boxMaker) => {
+                  setAssignmentEditor(null);
+                  setBoxMakerEditor({ id: boxMaker.id, name: boxMaker.name });
+                }}
               />
             </label>
             <div className="mt-5 flex justify-end gap-2">
