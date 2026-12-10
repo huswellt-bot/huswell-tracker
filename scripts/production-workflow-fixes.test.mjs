@@ -63,6 +63,42 @@ const productionBoxMakerCashoutMigration = readFileSync(
   ),
   "utf8",
 );
+const productionBoxTrackingMigration = readFileSync(
+  join(
+    root,
+    "supabase",
+    "migrations",
+    "20261210124451_production_box_tracking_and_direct_finance_advances.sql",
+  ),
+  "utf8",
+);
+const productionBoxBoundaryMigration = readFileSync(
+  join(
+    root,
+    "supabase",
+    "migrations",
+    "20261210124501_production_box_active_boundaries.sql",
+  ),
+  "utf8",
+);
+const productionCompletionMigration = readFileSync(
+  join(
+    root,
+    "supabase",
+    "migrations",
+    "20261210125756_production_completion_and_finance_receipts.sql",
+  ),
+  "utf8",
+);
+const productionPaymentFormsMigration = readFileSync(
+  join(
+    root,
+    "supabase",
+    "migrations",
+    "20261210124509_production_payment_forms.sql",
+  ),
+  "utf8",
+);
 const printingJobOrderMigration = readFileSync(
   join(
     root,
@@ -109,7 +145,7 @@ test("Production tiers and statuses enforce the reviewed lifecycle rules", () =>
   assert.match(accessMigration, /Completed and Delivered projects are final and cannot be removed/);
 });
 
-test("Completed and Delivered Production projects are read-only", () => {
+test("Production uses one Projects list and keeps historical stages out of the workflow", () => {
   assert.match(productionFinalStageMigration, /private\.assert_production_project_editable/);
   assert.match(productionFinalStageMigration, /Final Production stages are read-only/);
   assert.match(
@@ -124,17 +160,22 @@ test("Completed and Delivered Production projects are read-only", () => {
     productionFinalStageMigration,
     /production_cash_advance_requests_final_stage_guard/,
   );
-  assert.match(
-    workspace,
-    /label=\{canEdit && !isFinalProductionStage\(project\) \? "Manage Production Details" : "View Production Details"\}/,
-  );
+  assert.match(workspace, /title="Projects"/);
+  assert.doesNotMatch(workspace, /productionStageLabels/);
+  assert.match(workspace, /<Button\s+secondary\s+compact\s+small[\s\S]*>\s*Manage\s*<\/Button>/);
   assert.match(workspace, /const detailsCanEdit = canManageProductionDetails\(\);/);
   assert.match(workspace, /\{detailsCanEdit && boxMakerEditor && \(/);
-  assert.match(workspace, /canManage=\{detailsCanEdit\}/);
-  assert.match(workspace, /project\.status_key === "completed"/);
+  assert.match(workspace, /const visibleProductionProjects = activeProjects\.filter/);
+  assert.match(workspace, /Mark Project Complete/);
+  assert.match(productionCompletionMigration, /create or replace function public\.complete_production_operator_project\(/);
+  assert.match(productionCompletionMigration, /Every assigned box quantity must be complete first/);
+  assert.match(productionCompletionMigration, /production_completed_at/);
+  assert.match(productionCompletionMigration, /Production Completed/);
+  assert.doesNotMatch(productionCompletionMigration, /production_archived_at is null/);
+  assert.doesNotMatch(workspace, /<Button[^>]*>\s*Deliver\s*<\/Button>/);
 });
 
-test("Completed Production projects can return to Active without changing linked CRM or Calendar state", () => {
+test("Legacy stage migrations remain available for historical records without a new Production stage control", () => {
   assert.match(
     productionReturnToActiveMigration,
     /create or replace function public\.return_production_project_to_active\(/,
@@ -156,12 +197,35 @@ test("Completed Production projects can return to Active without changing linked
     productionReturnToActiveMigration,
     /revoke all on function public\.return_production_project_to_active\(uuid, uuid\)/,
   );
-  assert.match(workspace, /return_production_project_to_active/);
-  assert.match(workspace, /Return to Active/);
-  assert.match(workspace, /Linked Project Calendar completion and CRM status will remain unchanged/);
+  assert.doesNotMatch(workspace, /productionStageLabels/);
+  assert.doesNotMatch(workspace, /return_production_project_to_active/);
 });
 
-test("Production delivery allows a missing receipt and supports one permanent follow-up upload", () => {
+test("Production boxes track progress, GM edits, and direct Finance advances", () => {
+  assert.match(productionBoxTrackingMigration, /create table if not exists public\.production_box_maker_boxes/);
+  assert.match(productionBoxTrackingMigration, /completed_quantity integer not null default 0/);
+  assert.match(productionBoxTrackingMigration, /generated always as \(round\(quantity::numeric \* labor_cost, 2\)\)/);
+  assert.match(productionBoxTrackingMigration, /create table if not exists public\.production_box_edit_requests/);
+  assert.match(productionBoxTrackingMigration, /create or replace function public\.update_production_box_progress/);
+  assert.match(productionBoxTrackingMigration, /create or replace function public\.submit_production_box_edit_request/);
+  assert.match(productionBoxTrackingMigration, /create or replace function public\.review_production_box_edit_request/);
+  assert.match(productionBoxTrackingMigration, /create or replace function public\.request_production_box_advances/);
+  assert.match(productionBoxTrackingMigration, /approval_path.*direct_finance/);
+  assert.match(productionBoxTrackingMigration, /v_amount, v_amount, 'approved', 'direct_finance'/);
+  assert.match(productionBoxBoundaryMigration, /guard_production_box_job_active/);
+  assert.match(productionBoxBoundaryMigration, /production_box_maker_boxes_active_job_guard/);
+  assert.match(productionBoxBoundaryMigration, /production_box_edit_requests_active_job_guard/);
+  assert.match(workspace, /Box Makers/);
+  assert.match(workspace, /Add another box/);
+  assert.match(workspace, /Update progress/);
+  assert.match(workspace, /const submitAdvanceRequest = async \(\) =>/);
+  assert.match(workspace, /client\.rpc\("request_production_box_advances"/);
+  assert.match(workspace, /Confirm requests/);
+  assert.match(workspace, /Request Advance Payment/);
+  assert.match(workspace, /directly to Finance; GM payment approval is not required/);
+});
+
+test("Historical delivery receipt data remains readable without restoring delivery stages", () => {
   assert.match(
     productionPaymentReceiptMigration,
     /p_payment_receipt_storage_path is null[\s\S]*p_payment_receipt_file_name is null[\s\S]*p_payment_receipt_content_type is null[\s\S]*p_payment_receipt_file_size is null/,
@@ -173,13 +237,31 @@ test("Production delivery allows a missing receipt and supports one permanent fo
   assert.match(productionPaymentReceiptMigration, /v_job\.status <> 'delivered'::public\.production_status/);
   assert.match(productionPaymentReceiptMigration, /v_job\.payment_receipt_storage_path is not null/);
   assert.match(productionPaymentReceiptMigration, /select \* into v_job[\s\S]*for update;/);
-  assert.match(workspace, /Proof of Delivery is required\./);
-  assert.match(workspace, /Client Payment Receipt <span className=.*optional/);
-  assert.match(workspace, /add_production_project_payment_receipt/);
-  assert.match(workspace, /AlertTriangle/);
-  assert.match(workspace, /deliveredMonthFilter/);
-  assert.match(workspace, /Delivered project month and year/);
-  assert.match(workspace, /All months and years/);
+  assert.doesNotMatch(workspace, /add_production_project_payment_receipt/);
+  assert.doesNotMatch(workspace, /openDeliveryEvidence/);
+  assert.match(workspace, /Proof of Delivery/);
+  assert.match(workspace, /record_production_delivery/);
+  assert.doesNotMatch(workspace, /Save and deliver/);
+});
+
+test("Production completion keeps delivery open and Finance receives only complete payment forms", () => {
+  assert.match(productionCompletionMigration, /production_completed_at is null/);
+  assert.match(productionCompletionMigration, /production_completed_at is not null/);
+  assert.match(productionCompletionMigration, /production_payment_form_open_job_guard/);
+  assert.match(productionCompletionMigration, /production_cash_advance_open_job_guard/);
+  assert.match(productionCompletionMigration, /box_maker_payments/);
+  assert.match(productionCompletionMigration, /pdf_storage_path is not null/);
+  assert.match(workspace, /Assigned quantity/);
+  assert.match(workspace, /Retry/);
+  assert.match(workspace, /Mark Project Complete/);
+  assert.match(workspace, /Delivery can still be recorded afterward/);
+});
+
+test("Finance cashout requires a private receipt for each Box Maker batch", () => {
+  assert.match(productionPaymentFormsMigration, /receipt_storage_path/);
+  assert.match(productionPaymentFormsMigration, /finance_revised_validate_receipt/);
+  assert.match(productionPaymentFormsMigration, /payment_form_id is not null/);
+  assert.match(workspace, /box_maker_payments/);
 });
 
 test("Production payment workflows lock active projects and cancel pending requests on archive", () => {
@@ -221,7 +303,8 @@ test("General Manager Production work stays distinct from management view access
     /const productionViewOnly = isManagementRole \|\| hasInternalFinanceAccess;/,
   );
   assert.match(workspace, /const canEditProduction =\s+!isHpOperator && \(role === "admin" \|\| \(productionOperationsEnabled && !productionViewOnly\)\);/);
-  assert.match(workspace, /cashAdvanceAutoApprove = role === "admin";/);
+  assert.match(workspace, /const submitAdvanceRequest = async \(\) =>/);
+  assert.doesNotMatch(workspace, /const cashAdvanceAutoApprove = role === "admin";/);
   const productionOperationsHelper = productionBoxMakerCashoutMigration.match(
     /create or replace function private\.has_production_operations\([\s\S]*?revoke all on function private\.has_production_operations\(uuid\)/,
   )?.[0] ?? "";
@@ -234,18 +317,10 @@ test("General Manager Production work stays distinct from management view access
   assert.doesNotMatch(productionOperationsHelper, /private\.has_text_role/);
 });
 
-test("General Manager cash advances approve without posting until Finance cashout", () => {
-  assert.match(
-    productionBoxMakerCashoutMigration,
-    /v_auto_approve boolean := private\.has_general_manager_role\(p_organization_id\);/,
-  );
-  assert.match(productionBoxMakerCashoutMigration, /organization_id, production_job_id, assignment_id, project_fund_id,\s*requested_amount, approved_amount, status, request_note/);
-  assert.match(productionBoxMakerCashoutMigration, /p_organization_id, v_job\.id, v_assignment\.id, null,\s*v_amount,\s*case when v_auto_approve then v_amount else null end,\s*case when v_auto_approve then 'approved' else 'pending' end/);
-  assert.match(productionBoxMakerCashoutMigration, /cashout_status = case when v_request\.project_fund_id is null then 'awaiting_cashout' else 'paid' end/);
-  assert.match(productionBoxMakerCashoutMigration, /create or replace function public\.cashout_production_box_maker_payments\(/);
-  assert.match(productionBoxMakerCashoutMigration, /daily_fund_transaction_id = v_transaction_id/);
-  assert.match(productionBoxMakerCashoutMigration, /Finance cashout for approved Box Maker payment/);
-  assert.match(accessMigration, /You cannot approve your own payment request/);
+test("Project advances create a complete payment form for Finance without GM payment approval", () => {
+  assert.match(productionPaymentFormsMigration, /create function public\.request_production_box_advances\(/);
+  assert.match(productionPaymentFormsMigration, /status = 'awaiting_finance'/);
+  assert.match(productionPaymentFormsMigration, /payment_form_id/);
   assert.match(workspace, /Finance cashout/);
   assert.match(workspace, /Daily Fund is deducted only when Finance completes the cashout/);
 });

@@ -7,11 +7,14 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  Eye,
   Landmark,
   Pencil,
+  Printer,
   Plus,
   ReceiptText,
   RefreshCw,
+  RotateCcw,
   Search,
   Trash2,
   Wallet,
@@ -20,6 +23,10 @@ import {
 import { pdf } from "@react-pdf/renderer";
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { FinanceProjectPdf } from "@/components/finance-project-pdf";
+import {
+  openStoredProductionPaymentFormPdf,
+  productionPaymentFormFileName,
+} from "@/components/production-payment-form-pdf";
 import { ClientCompanyNames } from "@/components/ui/client-company-names";
 import { FileUploadControl } from "@/components/ui/file-upload-control";
 import { LoadingState } from "@/components/ui/loading-state";
@@ -62,6 +69,26 @@ type FinanceHistoryRow = {
   sortAt: number;
 };
 
+type ProductionPaymentFormGroup = {
+  key: string;
+  id: string;
+  paymentFormId: string | null;
+  controlNumber: string;
+  productionJobId: string;
+  quotationNo: string;
+  projectName: string;
+  clientName: string;
+  paymentFormStatus: string;
+  pdfStoragePath: string;
+  pdfFileName: string;
+  requestedAt: unknown;
+  totalRequested: number;
+  requestIds: string[];
+  lines: Row[];
+  itemCount: number;
+  boxMakerCount: number;
+};
+
 type HistoryFilters = {
   search: string;
   period: "all" | "today" | "month";
@@ -81,6 +108,14 @@ const localDate = () =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date());
 
 const localMonth = () => localDate().slice(0, 7);
+
+const isBoxMakerCashoutDay = () =>
+  ["Tue", "Fri"].includes(
+    new Intl.DateTimeFormat("en-US", {
+      weekday: "short",
+      timeZone: "Asia/Manila",
+    }).format(new Date()),
+  );
 
 const amount = (value: unknown) =>
   new Intl.NumberFormat("en-PH", {
@@ -662,6 +697,7 @@ export function FinanceRevisedWorkspace({
   // GM reviews and posts submitted Finance activity; Accounting & Finance
   // records Cash In/Cash Out and submits fund requests.
   const canOperate = role === "accountant" || internalFinanceEnabled === true;
+  const boxMakerCashoutDay = isBoxMakerCashoutDay();
   const startingTab: RevisedTab =
     initialTab === "funds"
       ? "funds"
@@ -693,6 +729,7 @@ export function FinanceRevisedWorkspace({
   const [projects, setProjects] = useState<Row[]>([]);
   const [transactions, setTransactions] = useState<Row[]>([]);
   const [boxMakerCashoutRequests, setBoxMakerCashoutRequests] = useState<Row[]>([]);
+  const [productionPaymentForms, setProductionPaymentForms] = useState<Row[]>([]);
   const [categories, setCategories] = useState<Row[]>([]);
   const [dailyFundRequests, setDailyFundRequests] = useState<Row[]>([]);
   const [commissionPayables, setCommissionPayables] = useState<Row[]>([]);
@@ -720,6 +757,9 @@ export function FinanceRevisedWorkspace({
   const [revisionSource, setRevisionSource] = useState<Row | null>(null);
   const [voidTransaction, setVoidTransaction] = useState<Row | null>(null);
   const [voidReason, setVoidReason] = useState("");
+  const [paymentFormToReturn, setPaymentFormToReturn] = useState<Row | null>(null);
+  const [paymentFormReturnNote, setPaymentFormReturnNote] = useState("");
+  const [paymentFormPdfBusyId, setPaymentFormPdfBusyId] = useState<string | null>(null);
   const [repaymentRequest, setRepaymentRequest] = useState<Row | null>(null);
   const [decisionNote, setDecisionNote] = useState("");
   const [approvalAmount, setApprovalAmount] = useState("");
@@ -751,6 +791,7 @@ export function FinanceRevisedWorkspace({
     project: "all",
     actor: "all",
   });
+  const [paymentFormSearch, setPaymentFormSearch] = useState("");
 
   const [cashIn, setCashIn] = useState({
     projectId: "",
@@ -772,6 +813,7 @@ export function FinanceRevisedWorkspace({
     receiptFile: null as File | null,
     boxMakerRequestIds: [] as string[],
   });
+  const [boxMakerCashoutProjectId, setBoxMakerCashoutProjectId] = useState("");
   const [capitalForm, setCapitalForm] = useState({
     amount: "",
   });
@@ -872,7 +914,7 @@ export function FinanceRevisedWorkspace({
           if (page.length < pageSize) return { data: rows, error: null };
         }
       };
-      const [snapshotResult, currentFundBalancesResult, dailySnapshotResult, projectResult, transactionResult, requestResult, dailyRequestResult, commissionResult, categoryResult, boxMakerCashoutResult] = await Promise.all([
+      const [snapshotResult, currentFundBalancesResult, dailySnapshotResult, projectResult, transactionResult, requestResult, dailyRequestResult, commissionResult, categoryResult, boxMakerCashoutResult, paymentFormsResult] = await Promise.all([
         client.rpc("get_finance_revised_snapshot", {
           p_organization_id: organizationId,
           p_period_start: periodStart,
@@ -889,9 +931,12 @@ export function FinanceRevisedWorkspace({
         canOperate
           ? client.rpc("list_finance_production_box_maker_cashout_requests", { p_organization_id: organizationId })
           : Promise.resolve({ data: [], error: null }),
+        canOperate
+          ? client.rpc("list_production_payment_forms", { p_organization_id: organizationId })
+          : Promise.resolve({ data: [], error: null }),
       ]);
 
-    const errors = [snapshotResult.error, currentFundBalancesResult.error, dailySnapshotResult.error, projectResult.error, transactionResult.error, requestResult.error, dailyRequestResult.error, commissionResult.error, categoryResult.error, boxMakerCashoutResult.error]
+    const errors = [snapshotResult.error, currentFundBalancesResult.error, dailySnapshotResult.error, projectResult.error, transactionResult.error, requestResult.error, dailyRequestResult.error, commissionResult.error, categoryResult.error, boxMakerCashoutResult.error, paymentFormsResult.error]
       .filter(Boolean)
       .map((item) => item?.message ?? "Finance data could not be loaded");
     if (errors.length) {
@@ -940,6 +985,7 @@ export function FinanceRevisedWorkspace({
     setCommissionPayables(((commissionResult.data as Row[] | null) ?? []).map(withProjectContext));
       setCategories((categoryResult.data as Row[] | null) ?? []);
     setBoxMakerCashoutRequests((boxMakerCashoutResult.data as Row[] | null) ?? []);
+    setProductionPaymentForms((paymentFormsResult.data as Row[] | null) ?? []);
     } catch (loadError) {
       setError(
         loadError instanceof Error
@@ -950,6 +996,21 @@ export function FinanceRevisedWorkspace({
       setLoading(false);
     }
   }, [canOperate, client, month, organizationId]);
+
+  const refreshProductionQueues = useCallback(async () => {
+    if (!canOperate) return;
+    const [boxMakerCashoutResult, paymentFormsResult] = await Promise.all([
+      client.rpc("list_finance_production_box_maker_cashout_requests", { p_organization_id: organizationId }),
+      client.rpc("list_production_payment_forms", { p_organization_id: organizationId }),
+    ]);
+    const refreshError = boxMakerCashoutResult.error?.message || paymentFormsResult.error?.message;
+    if (refreshError) {
+      setError(refreshError);
+      return;
+    }
+    setBoxMakerCashoutRequests((boxMakerCashoutResult.data as Row[] | null) ?? []);
+    setProductionPaymentForms((paymentFormsResult.data as Row[] | null) ?? []);
+  }, [canOperate, client, organizationId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -987,6 +1048,19 @@ export function FinanceRevisedWorkspace({
       void client.removeChannel(channel);
     };
   }, [canOperate, client, load, organizationId]);
+
+  useEffect(() => {
+    if (!canOperate) return;
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") void refreshProductionQueues();
+    };
+    const timer = window.setInterval(refreshWhenVisible, 30_000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [canOperate, refreshProductionQueues]);
 
   useEffect(() => {
     if (!openAction || !canOperate) return;
@@ -1265,6 +1339,7 @@ export function FinanceRevisedWorkspace({
     setDeleteCategoryTarget(null);
     setCashIn((current) => ({ ...current, receiptFile: null }));
     setCashOut((current) => ({ ...current, receiptFile: null, boxMakerRequestIds: [] }));
+    setBoxMakerCashoutProjectId("");
   };
 
   const beginTransactionRevision = (transaction: Row) => {
@@ -1296,6 +1371,7 @@ export function FinanceRevisedWorkspace({
       receiptFile: null,
       boxMakerRequestIds: [],
     });
+    setBoxMakerCashoutProjectId("");
     setDialog("cash_out");
   };
 
@@ -1341,9 +1417,71 @@ export function FinanceRevisedWorkspace({
     }
   };
 
+  const openProductionPaymentFormPdf = async (
+    form: Row,
+    options: { print?: boolean; download?: boolean } = {},
+  ) => {
+    const storagePath = textValue(form, "pdf_storage_path");
+    if (!storagePath) {
+      showError("This payment form does not have a PDF attached yet.");
+      return;
+    }
+    const formId = textValue(form, "id");
+    setPaymentFormPdfBusyId(formId || null);
+    await openStoredProductionPaymentFormPdf(
+      storagePath,
+      textValue(form, "pdf_file_name") || productionPaymentFormFileName({
+        control_number: textValue(form, "control_number", "payment-form"),
+        project_name: textValue(form, "project_name", "project"),
+      }),
+      { ...options, onError: showError },
+    );
+    setPaymentFormPdfBusyId(null);
+  };
+
+  const handleReturnPaymentForm = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const formId = textValue(paymentFormToReturn, "id");
+    const note = paymentFormReturnNote.trim();
+    if (!formId || !note) {
+      showError("Explain what Production needs to correct before returning this form.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const { error: returnError } = await client.rpc("return_production_payment_form", {
+        p_organization_id: organizationId,
+        p_form_id: formId,
+        p_return_note: note,
+      });
+      if (returnError) throw new Error(returnError.message);
+      setPaymentFormToReturn(null);
+      setPaymentFormReturnNote("");
+      setCashOut((current) => ({
+        ...current,
+        boxMakerRequestIds: current.boxMakerRequestIds.filter(
+          (requestId) => textValue(boxMakerCashoutRequests.find((request) => textValue(request, "id") === requestId), "payment_form_id") !== formId,
+        ),
+      }));
+      finish(`Payment form ${textValue(paymentFormToReturn, "control_number", "request")} was returned to Production for revision.`);
+    } catch (caught) {
+      showError(caught);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleCashOut = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (cashOut.source === "box_maker") {
+      if (!boxMakerCashoutDay) {
+        showError("Box Maker cashout is available on Tuesdays and Fridays only.");
+        return;
+      }
+      if (!validBoxMakerCashoutProjectId) {
+        showError("Select a project with submitted payment forms before cashing out.");
+        return;
+      }
       if (!cashOut.boxMakerRequestIds.length) {
         showError("Select at least one approved Box Maker payment.");
         return;
@@ -1352,19 +1490,23 @@ export function FinanceRevisedWorkspace({
         showError("Enter a reference or note for this Box Maker cashout.");
         return;
       }
+      if (!cashOut.receiptFile) {
+        showError("Choose the receipt image for this Box Maker cashout batch.");
+        return;
+      }
       setSaving(true);
       try {
-        await client.rpc("cashout_production_box_maker_payments", {
+        await callReceiptRpc(cashOut.receiptFile, "cashout_production_box_maker_payments", {
           p_organization_id: organizationId,
           p_request_ids: cashOut.boxMakerRequestIds,
           p_reference_number: cashOut.reference.trim() || null,
           p_note: cashOut.note.trim() || null,
-        }).then(({ error: requestError }) => {
-          if (requestError) throw new Error(requestError.message);
         });
+        const formCount = selectedBoxMakerCashoutForms.length;
         closeTransactionDialog();
         setCashOut({ source: "project", projectId: "", categoryId: "", amount: "", date: localDate(), reference: "", note: "", receiptFile: null, boxMakerRequestIds: [] });
-        finish(`${cashOut.boxMakerRequestIds.length} Box Maker payment${cashOut.boxMakerRequestIds.length === 1 ? "" : "s"} cashed out. Daily Fund updated.`);
+        setBoxMakerCashoutProjectId("");
+        finish(`${formCount} payment form${formCount === 1 ? "" : "s"} cashed out. Daily Fund updated.`);
       } catch (caught) {
         showError(caught);
       } finally {
@@ -1406,6 +1548,7 @@ export function FinanceRevisedWorkspace({
       const wasRevision = Boolean(revisionSource);
       closeTransactionDialog();
       setCashOut({ source: "project", projectId: "", categoryId: "", amount: "", date: localDate(), reference: "", note: "", receiptFile: null, boxMakerRequestIds: [] });
+      setBoxMakerCashoutProjectId("");
       finish(wasRevision ? "Corrected Cash Out was resubmitted for GM approval." : "Cash Out was submitted for GM approval.");
     } catch (caught) {
       showError(caught);
@@ -2197,32 +2340,126 @@ export function FinanceRevisedWorkspace({
     </Panel>
   );
 
+  const renderProductionPaymentFormHistory = () => {
+    const search = paymentFormSearch.trim().toLowerCase();
+    const visibleForms = productionPaymentForms.filter((form) => {
+      if (!search) return true;
+      return [
+        textValue(form, "control_number"),
+        textValue(form, "quotation_no"),
+        textValue(form, "project_name"),
+        textValue(form, "client_name"),
+        textValue(form, "requested_by_name"),
+        textValue(form, "status"),
+      ].some((value) => value.toLowerCase().includes(search));
+    });
+
+    return (
+      <Panel title="Production payment forms" detail="Searchable history of the project forms submitted to Finance. Each form is one cashout batch.">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border)] px-5 py-3">
+          <p className="text-[11px] text-[var(--color-text-secondary)]">Open, download, or print the private PDF form.</p>
+          <label className="flex min-h-8 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-[11px] font-medium text-[var(--color-text-secondary)]">
+            <Search size={13} aria-hidden="true" />
+            <span className="sr-only">Search production payment forms</span>
+            <input
+              value={paymentFormSearch}
+              onChange={(event) => setPaymentFormSearch(event.target.value)}
+              placeholder="Search control or project"
+              className="w-44 border-0 bg-transparent p-0 text-[11px] text-[var(--color-text-primary)] outline-none"
+            />
+          </label>
+        </div>
+        {visibleForms.length ? (
+          <div className="table-shell overflow-x-auto">
+            <table className="app-table w-full min-w-[1000px] text-left text-[11px]">
+              <thead>
+                <tr>
+                  <th className="px-5 py-2">Control #</th>
+                  <th className="px-5 py-2">Project</th>
+                  <th className="px-5 py-2">Box Makers</th>
+                  <th className="px-5 py-2">Boxes</th>
+                  <th className="px-5 py-2 text-right">Total</th>
+                  <th className="px-5 py-2">Status</th>
+                  <th className="px-5 py-2">Submitted</th>
+                  <th className="px-5 py-2 text-right">PDF</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleForms.map((form) => {
+                  const formId = textValue(form, "id");
+                  const hasPdf = Boolean(textValue(form, "pdf_storage_path"));
+                  const status = textValue(form, "status", "unknown");
+                  return (
+                    <tr key={formId} className="border-t border-[var(--color-border)]">
+                      <td className="whitespace-nowrap px-5 py-3 font-semibold">{textValue(form, "control_number", "-")}</td>
+                      <td className="px-5 py-3">
+                        <p className="font-semibold">{textValue(form, "quotation_no", "Project")}</p>
+                        <p className="text-[10px] text-[var(--color-text-secondary)]">{textValue(form, "project_name")}</p>
+                      </td>
+                      <td className="px-5 py-3 text-center tabular-nums">{textValue(form, "box_maker_count", "0")}</td>
+                      <td className="px-5 py-3 text-center tabular-nums">{textValue(form, "item_count", "0")}</td>
+                      <td className="px-5 py-3 text-right font-semibold tabular-nums">{amount(form.total_requested)}</td>
+                      <td className="px-5 py-3">
+                        <span className="inline-flex rounded-full border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-2 py-0.5 text-[10px] font-medium">
+                          {status === "awaiting_finance" ? "Awaiting Finance" : titleCase(status)}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3 text-[var(--color-text-secondary)]">{dateLabel(form.requested_at)}</td>
+                      <td className="px-5 py-3">
+                        <div className="flex min-w-max justify-end gap-1.5">
+                          <button type="button" className="button-secondary inline-flex items-center gap-1 text-[11px]" disabled={!hasPdf || paymentFormPdfBusyId === formId} onClick={() => void openProductionPaymentFormPdf(form)}>
+                            <Eye size={13} /> Open
+                          </button>
+                          <button type="button" className="button-secondary inline-flex items-center gap-1 text-[11px]" disabled={!hasPdf || paymentFormPdfBusyId === formId} onClick={() => void openProductionPaymentFormPdf(form, { download: true })}>
+                            <Download size={13} /> Download
+                          </button>
+                          <button type="button" className="button-secondary inline-flex items-center gap-1 text-[11px]" disabled={!hasPdf || paymentFormPdfBusyId === formId} onClick={() => void openProductionPaymentFormPdf(form, { print: true })}>
+                            <Printer size={13} /> Print
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <EmptyState>{productionPaymentForms.length ? "No payment forms match your search." : "No Production payment forms have been submitted yet."}</EmptyState>
+        )}
+      </Panel>
+    );
+  };
+
   const renderHistory = () => (
-    <Panel title="Transactions History">
-      <TransactionsHistoryTable
-        rows={filteredHistoryRows}
-        filters={historyFilters}
-        projects={projects}
-        actors={historyActorOptions}
-        canApprove={gm}
-        onFilterChange={(changes) => setHistoryFilters((current) => ({ ...current, ...changes }))}
-        onReview={(item) => {
-          if (item.kind === "transaction") {
-            setReviewTransaction(item.sourceRow);
-            setDecisionNote("");
-          } else if (item.kind === "working_request") {
-            setReviewRequest(item.sourceRow);
-            setApprovalAmount(textValue(item.sourceRow, "requested_amount"));
-            setDecisionNote("");
-          } else {
-            setReviewDailyFundRequest(item.sourceRow);
-            setApprovalAmount(textValue(item.sourceRow, "requested_amount"));
-            setDecisionNote("");
-          }
-        }}
-        onRevise={canOperate ? beginTransactionRevision : undefined}
-      />
-    </Panel>
+    <div className="space-y-5">
+      <Panel title="Transactions History">
+        <TransactionsHistoryTable
+          rows={filteredHistoryRows}
+          filters={historyFilters}
+          projects={projects}
+          actors={historyActorOptions}
+          canApprove={gm}
+          onFilterChange={(changes) => setHistoryFilters((current) => ({ ...current, ...changes }))}
+          onReview={(item) => {
+            if (item.kind === "transaction") {
+              setReviewTransaction(item.sourceRow);
+              setDecisionNote("");
+            } else if (item.kind === "working_request") {
+              setReviewRequest(item.sourceRow);
+              setApprovalAmount(textValue(item.sourceRow, "requested_amount"));
+              setDecisionNote("");
+            } else {
+              setReviewDailyFundRequest(item.sourceRow);
+              setApprovalAmount(textValue(item.sourceRow, "requested_amount"));
+              setDecisionNote("");
+            }
+          }}
+          onRevise={canOperate ? beginTransactionRevision : undefined}
+        />
+      </Panel>
+      {canOperate ? renderProductionPaymentFormHistory() : null}
+    </div>
   );
 
   const renderApprovals = () => {
@@ -2297,30 +2534,99 @@ export function FinanceRevisedWorkspace({
     ? numberValue(selectedCashOutProject, "available_balance")
     : numberValue(dailySnapshot, "daily_fund_balance");
   const cashOutAfterBalance = cashOutCurrentBalance - (Number(cashOut.amount) || 0);
+  const boxMakerPaymentFormGroups = useMemo<ProductionPaymentFormGroup[]>(() => {
+    const groups = new Map<string, ProductionPaymentFormGroup>();
+    boxMakerCashoutRequests.forEach((request) => {
+      const requestId = textValue(request, "id");
+      if (!requestId) return;
+      const paymentFormId = textValue(request, "payment_form_id") || null;
+      if (!paymentFormId) return;
+      const key = paymentFormId;
+      const current = groups.get(key) ?? {
+        key,
+        id: paymentFormId || requestId,
+        paymentFormId,
+        controlNumber: textValue(request, "control_number"),
+        productionJobId: textValue(request, "production_job_id"),
+        quotationNo: textValue(request, "quotation_no", "Project"),
+        projectName: textValue(request, "project_name"),
+        clientName: textValue(request, "client_name"),
+        paymentFormStatus: textValue(request, "payment_form_status", "legacy"),
+        pdfStoragePath: textValue(request, "pdf_storage_path"),
+        pdfFileName: textValue(request, "pdf_file_name"),
+        requestedAt: request.requested_at,
+        totalRequested: 0,
+        requestIds: [],
+        lines: [],
+        itemCount: 0,
+        boxMakerCount: 0,
+      };
+      current.lines.push(request);
+      current.requestIds.push(requestId);
+      current.totalRequested += numberValue(request, "payment_amount");
+      current.itemCount = current.lines.length;
+      current.boxMakerCount = new Set(current.lines.map((line) => textValue(line, "assignment_id"))).size;
+      groups.set(key, current);
+    });
+    return [...groups.values()].sort((left, right) =>
+      String(right.requestedAt ?? "").localeCompare(String(left.requestedAt ?? "")),
+    );
+  }, [boxMakerCashoutRequests]);
+  const boxMakerCashoutProjectOptions = useMemo<SearchableOption[]>(() => {
+    const projectsById = new Map<string, SearchableOption>();
+    boxMakerPaymentFormGroups.forEach((form) => {
+      if (!form.productionJobId || projectsById.has(form.productionJobId)) return;
+      const label = formatProjectOptionLabel({
+        quotationNumber: form.quotationNo,
+        projectName: form.projectName,
+        clientName: form.clientName,
+      });
+      projectsById.set(form.productionJobId, {
+        value: form.productionJobId,
+        label,
+        searchText: [form.quotationNo, form.projectName, form.clientName].filter(Boolean).join(" "),
+      });
+    });
+    return [...projectsById.values()].sort((left, right) => left.label.localeCompare(right.label));
+  }, [boxMakerPaymentFormGroups]);
+  const validBoxMakerCashoutProjectId = boxMakerCashoutProjectOptions.some((option) => option.value === boxMakerCashoutProjectId)
+    ? boxMakerCashoutProjectId
+    : "";
+  const visibleBoxMakerPaymentFormGroups = validBoxMakerCashoutProjectId
+    ? boxMakerPaymentFormGroups.filter((form) => form.productionJobId === validBoxMakerCashoutProjectId)
+    : [];
   const selectedBoxMakerCashoutRequests = boxMakerCashoutRequests.filter((request) =>
-    cashOut.boxMakerRequestIds.includes(textValue(request, "id")),
+    cashOut.boxMakerRequestIds.includes(textValue(request, "id"))
+    && (!validBoxMakerCashoutProjectId || textValue(request, "production_job_id") === validBoxMakerCashoutProjectId),
+  );
+  const selectedBoxMakerCashoutForms = visibleBoxMakerPaymentFormGroups.filter((form) =>
+    form.requestIds.some((requestId) => cashOut.boxMakerRequestIds.includes(requestId)),
   );
   const selectedBoxMakerCashoutTotal = selectedBoxMakerCashoutRequests.reduce(
     (total, request) => total + numberValue(request, "payment_amount"),
     0,
   );
+  const selectedBoxMakerCashoutBoxMakers = new Set(
+    selectedBoxMakerCashoutForms.flatMap((form) => form.lines.map((line) => textValue(line, "box_maker_name")).filter(Boolean)),
+  ).size;
+  const selectedBoxMakerCashoutBoxCount = selectedBoxMakerCashoutForms.reduce(
+    (total, form) => total + form.itemCount,
+    0,
+  );
   const selectedBoxMakerCashoutJobId = selectedBoxMakerCashoutRequests[0]
     ? textValue(selectedBoxMakerCashoutRequests[0], "production_job_id")
     : "";
-  const toggleBoxMakerCashoutRequest = (request: Row) => {
-    const requestId = textValue(request, "id");
-    if (!requestId) return;
-    const jobId = textValue(request, "production_job_id");
-    const selected = cashOut.boxMakerRequestIds.includes(requestId);
-    if (!selected && selectedBoxMakerCashoutJobId && selectedBoxMakerCashoutJobId !== jobId) {
+  const toggleBoxMakerCashoutForm = (form: ProductionPaymentFormGroup) => {
+    const selected = form.requestIds.every((requestId) => cashOut.boxMakerRequestIds.includes(requestId));
+    if (!selected && selectedBoxMakerCashoutJobId && selectedBoxMakerCashoutJobId !== form.productionJobId) {
       showError("Select Box Maker payments from one project at a time.");
       return;
     }
     setCashOut((current) => ({
       ...current,
       boxMakerRequestIds: selected
-        ? current.boxMakerRequestIds.filter((id) => id !== requestId)
-        : [...current.boxMakerRequestIds, requestId],
+        ? current.boxMakerRequestIds.filter((id) => !form.requestIds.includes(id))
+        : [...new Set([...current.boxMakerRequestIds, ...form.requestIds])],
     }));
   };
   const selectedWorkingFundRequest = selectedTransaction
@@ -2396,7 +2702,7 @@ export function FinanceRevisedWorkspace({
         </form>
       </Modal> : null}
 
-      {dialog === "cash_out" && !commissionRevisionSource ? <Modal title={cashOut.source === "box_maker" ? "Box Maker cashout" : revisionSource ? "Correct and resubmit Cash Out" : "Record Cash Out"} detail={cashOut.source === "box_maker" ? "Select approved Box Maker requests from one project. The transaction date is always today." : undefined} close={closeTransactionDialog}>
+      {dialog === "cash_out" && !commissionRevisionSource ? <Modal title={cashOut.source === "box_maker" ? "Box Maker cashout" : revisionSource ? "Correct and resubmit Cash Out" : "Record Cash Out"} detail={cashOut.source === "box_maker" ? "Select complete submitted payment forms from one project. The transaction date is always today." : undefined} close={closeTransactionDialog}>
         <form className="grid gap-3 sm:grid-cols-2" onSubmit={handleCashOut}>
           <div className="sm:col-span-2">
             <span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Cash Out source</span>
@@ -2405,7 +2711,7 @@ export function FinanceRevisedWorkspace({
                 <button
                   key={source}
                   type="button"
-                  className={"button-secondary text-[11px] " + (cashOut.source === source ? "border-[var(--color-danger)] bg-[var(--color-danger)] text-white hover:bg-[color-mix(in_srgb,var(--color-danger)_85%,black)]" : "")}
+                  className={(cashOut.source === source ? "button-primary" : "button-secondary") + " text-[11px]"}
                   onClick={() => setCashOut((current) => ({
                     ...current,
                     source,
@@ -2417,20 +2723,129 @@ export function FinanceRevisedWorkspace({
                   disabled={Boolean(revisionSource) || (source === "box_maker" && !canOperate)}
                   aria-pressed={cashOut.source === source}
                 >
-                  {source === "project" ? "Project" : source === "non_project" ? "Non-project" : `Box Maker${boxMakerCashoutRequests.length ? ` (${boxMakerCashoutRequests.length})` : ""}`}
+                  {source === "project" ? "Project" : source === "non_project" ? "Non-project" : `Box Maker${boxMakerPaymentFormGroups.length ? ` (${boxMakerPaymentFormGroups.length})` : ""}`}
                 </button>
               ))}
             </div>
           </div>
           {cashOut.source === "box_maker" ? (
             <div className="space-y-3 sm:col-span-2">
+              <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
+                <span>Project</span>
+                <SearchableSelect
+                  options={boxMakerCashoutProjectOptions}
+                  value={validBoxMakerCashoutProjectId}
+                  onChange={(value) => {
+                    setBoxMakerCashoutProjectId(value);
+                    setCashOut((current) => ({ ...current, boxMakerRequestIds: [] }));
+                  }}
+                  placeholder={boxMakerCashoutProjectOptions.length ? "Select project" : "No projects with payment forms"}
+                  searchPlaceholder="Search project, client, or quotation"
+                  noResultsLabel="No project has submitted payment forms for cashout."
+                  ariaLabel="Box Maker cashout project"
+                  required
+                  clearable={false}
+                  disabled={saving || !boxMakerCashoutProjectOptions.length}
+                  className="mt-1"
+                />
+                <span className="mt-1 block text-[10px] font-normal text-[var(--color-text-secondary)]">
+                  Only projects with submitted payment forms awaiting cashout are listed.
+                </span>
+              </label>
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-[11px]">
-                <span className="text-[var(--color-text-secondary)]">Approved payments awaiting cashout</span>
-                <span className="font-semibold text-[var(--color-text-primary)]">{cashOut.boxMakerRequestIds.length} selected - {amount(selectedBoxMakerCashoutTotal)}</span>
+                <span className="text-[var(--color-text-secondary)]">Submitted payment forms awaiting cashout</span>
+                <span className="font-semibold text-[var(--color-text-primary)]">
+                  {selectedBoxMakerCashoutForms.length
+                    ? `${selectedBoxMakerCashoutForms.length} form${selectedBoxMakerCashoutForms.length === 1 ? "" : "s"} · ${selectedBoxMakerCashoutBoxMakers} Box Maker${selectedBoxMakerCashoutBoxMakers === 1 ? "" : "s"} · ${selectedBoxMakerCashoutBoxCount} box${selectedBoxMakerCashoutBoxCount === 1 ? "" : "es"} · ${amount(selectedBoxMakerCashoutTotal)}`
+                    : "No forms selected"}
+                </span>
               </div>
-              <p className="text-[11px] leading-5 text-[var(--color-text-secondary)]">Select one or more Box Makers from the same project. Finance cashout creates one Daily Fund transaction per selected Box Maker and marks each request Paid.</p>
-              {boxMakerCashoutRequests.length ? <div className="max-h-[360px] overflow-auto rounded-lg border border-[var(--color-border)]"><table className="w-full min-w-[760px] text-left text-[11px]"><thead className="sticky top-0 bg-[var(--color-surface-muted)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><tr><th className="px-3 py-2">Select</th><th className="px-3 py-2">Project</th><th className="px-3 py-2">Box Maker</th><th className="px-3 py-2 text-right">Paid</th><th className="px-3 py-2 text-right">Payment</th><th className="px-3 py-2">Approved</th></tr></thead><tbody>{boxMakerCashoutRequests.map((request) => { const requestId = textValue(request, "id"); const checked = cashOut.boxMakerRequestIds.includes(requestId); return <tr key={requestId} className="border-t border-[var(--color-border)]"><td className="px-3 py-2"><input type="checkbox" checked={checked} onChange={() => toggleBoxMakerCashoutRequest(request)} aria-label={`Select ${textValue(request, "box_maker_name", "Box Maker")} payment`} /></td><td className="px-3 py-2"><p className="font-semibold">{textValue(request, "quotation_no", "Project")}</p><p className="text-[10px] text-[var(--color-text-secondary)]">{textValue(request, "project_name")}</p></td><td className="px-3 py-2 font-medium">{textValue(request, "box_maker_name")}</td><td className="px-3 py-2 text-right tabular-nums">{amount(request.paid_amount)}</td><td className="px-3 py-2 text-right font-semibold tabular-nums">{amount(request.payment_amount)}</td><td className="px-3 py-2 whitespace-nowrap text-[var(--color-text-secondary)]">{dateLabel(request.approved_at)}</td></tr>; })}</tbody></table></div> : <EmptyState>No approved Box Maker payments are awaiting Finance cashout.</EmptyState>}
-              <p className="text-[11px] text-[var(--color-text-secondary)]">Cashout date: <span className="font-medium text-[var(--color-text-primary)]">{dateLabel(localDate())}</span></p>
+              <p className="text-[11px] leading-5 text-[var(--color-text-secondary)]">Select complete payment forms from one project. Finance pays the entire submitted form; individual lines cannot be cashed out separately. Cashout is available on Tuesdays and Fridays.</p>
+              <div>
+                <span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Cashout receipt image</span>
+                <FileUploadControl
+                  accept="image/jpeg,image/png,image/webp"
+                  ariaLabel="Choose Box Maker cashout receipt image"
+                  className="mt-1"
+                  emptyLabel="Choose JPG, PNG, or WEBP receipt"
+                  files={cashOut.receiptFile ? [cashOut.receiptFile] : []}
+                  onFilesSelected={(files) => {
+                    const file = files[0] ?? null;
+                    if (file && !isReceiptFile(file)) {
+                      showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB.");
+                      return;
+                    }
+                    setCashOut((current) => ({ ...current, receiptFile: file }));
+                  }}
+                />
+                <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">Required so Finance can keep the proof of this batch payment.</p>
+              </div>
+              {visibleBoxMakerPaymentFormGroups.length ? (
+                <div className="table-shell max-h-[390px] overflow-auto">
+                  <table className="app-table w-full min-w-[1180px] text-left text-[11px]">
+                    <thead className="sticky top-0 z-10">
+                      <tr>
+                        <th className="px-3 py-2">Select</th>
+                        <th className="px-3 py-2">Control #</th>
+                        <th className="px-3 py-2">Project</th>
+                        <th className="px-3 py-2">Box Makers</th>
+                        <th className="px-3 py-2">Boxes</th>
+                        <th className="px-3 py-2 text-right">Total</th>
+                        <th className="px-3 py-2">Status</th>
+                        <th className="px-3 py-2">PDF</th>
+                        <th className="px-3 py-2">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleBoxMakerPaymentFormGroups.map((form) => {
+                        const checked = form.requestIds.every((requestId) => cashOut.boxMakerRequestIds.includes(requestId));
+                        const pdfRow = form.lines[0];
+                        const makers = [...new Set(form.lines.map((line) => textValue(line, "box_maker_name")))].filter(Boolean).join(", ");
+                        const boxes = [...new Set(form.lines.map((line) => textValue(line, "box_name")))].filter(Boolean).join(", ");
+                        return (
+                          <tr key={form.key} className="border-t border-[var(--color-border)] align-top">
+                            <td className="px-3 py-3">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleBoxMakerCashoutForm(form)}
+                                aria-label={`Select ${form.controlNumber || "Box Maker payment form"}`}
+                              />
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-3 font-semibold">{form.controlNumber || "-"}</td>
+                            <td className="px-3 py-3"><p className="font-semibold">{form.quotationNo}</p><p className="text-[10px] text-[var(--color-text-secondary)]">{form.projectName}</p></td>
+                            <td className="max-w-48 px-3 py-3">{makers || "-"}</td>
+                            <td className="max-w-56 px-3 py-3">{boxes || "-"}<span className="block text-[10px] text-[var(--color-text-secondary)]">{form.itemCount} box line{form.itemCount === 1 ? "" : "s"}</span></td>
+                            <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums">{amount(form.totalRequested)}</td>
+                            <td className="whitespace-nowrap px-3 py-3 text-[var(--color-text-secondary)]">{form.paymentFormStatus === "awaiting_finance" ? "Awaiting Finance" : titleCase(form.paymentFormStatus)}</td>
+                            <td className="px-3 py-3">
+                              {form.pdfStoragePath ? (
+                                <div className="flex min-w-max gap-1.5">
+                                  <button type="button" className="button-secondary inline-flex items-center gap-1 text-[11px]" disabled={paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(pdfRow)}><Eye size={13} /> Open</button>
+                                  <button type="button" className="button-secondary inline-flex items-center gap-1 text-[11px]" disabled={paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(pdfRow, { download: true })}><Download size={13} /> Download</button>
+                                  <button type="button" className="button-secondary inline-flex items-center gap-1 text-[11px]" disabled={paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(pdfRow, { print: true })}><Printer size={13} /> Print</button>
+                                </div>
+                              ) : <span className="text-[var(--color-text-tertiary)]">Not attached</span>}
+                            </td>
+                            <td className="px-3 py-3">
+                              {form.paymentFormId ? (
+                                <button type="button" className="button-secondary inline-flex items-center gap-1 text-[11px]" onClick={() => { setPaymentFormToReturn(pdfRow); setPaymentFormReturnNote(""); }} disabled={saving}><RotateCcw size={13} /> Return for revision</button>
+                              ) : <span className="text-[var(--color-text-tertiary)]">-</span>}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <EmptyState>
+                  {validBoxMakerCashoutProjectId
+                    ? "No submitted Box Maker payment forms are awaiting Finance cashout for this project."
+                    : "Select a project to view its submitted payment forms."}
+                </EmptyState>
+              )}
+              <p className="text-[11px] text-[var(--color-text-secondary)]">Cashout date: <span className="font-medium text-[var(--color-text-primary)]">{dateLabel(localDate())}</span>. Cashout is available on Tuesdays and Fridays.</p>
             </div>
           ) : (
             <>
@@ -2464,7 +2879,31 @@ export function FinanceRevisedWorkspace({
           <Field label="Reference" value={cashOut.reference} onChange={(value) => setCashOut((current) => ({ ...current, reference: value }))} placeholder={cashOut.source === "box_maker" ? "Cashout reference (optional if note is filled)" : "Voucher or receipt reference"} />
           <div className="sm:col-span-2"><TextArea label="Note" value={cashOut.note} onChange={(value) => setCashOut((current) => ({ ...current, note: value }))} placeholder={cashOut.source === "box_maker" ? "Required when no reference is provided" : "What is this Cash Out for?"} /></div>
           {revisionSource && textValue(revisionSource, "decision_note") ? <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px] sm:col-span-2"><p className="font-semibold text-[var(--color-warning-text)]">GM revision note</p><p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--color-text-primary)]">{textValue(revisionSource, "decision_note")}</p></div> : null}
-          <div className="flex justify-end gap-2 sm:col-span-2"><button type="button" className="button-secondary" onClick={closeTransactionDialog}>Cancel</button><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving || (cashOut.source === "box_maker" && !cashOut.boxMakerRequestIds.length)}><ArrowUpFromLine size={15} /> {cashOut.source === "box_maker" ? "Complete Box Maker payments" : revisionSource ? "Resubmit Cash Out" : "Submit Cash Out"}</button></div>
+          <div className="flex justify-end gap-2 sm:col-span-2"><button type="button" className="button-secondary" onClick={closeTransactionDialog}>Cancel</button><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving || (cashOut.source === "box_maker" && (!cashOut.boxMakerRequestIds.length || !boxMakerCashoutDay || !cashOut.receiptFile))}><ArrowUpFromLine size={15} /> {cashOut.source === "box_maker" ? "Cash out selected forms" : revisionSource ? "Resubmit Cash Out" : "Submit Cash Out"}</button></div>
+        </form>
+      </Modal> : null}
+
+      {paymentFormToReturn ? <Modal title={`Return ${textValue(paymentFormToReturn, "control_number", "payment form")} for revision`} detail="Finance returns the complete form. Production must correct the request and submit a new form." close={() => { setPaymentFormToReturn(null); setPaymentFormReturnNote(""); }}>
+        <form className="space-y-4" onSubmit={handleReturnPaymentForm}>
+          <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px] leading-5 text-[var(--color-text-primary)]">
+            This returns all Box Maker payment lines on this project form. Finance cannot return only one line from the submitted form.
+          </div>
+          <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
+            Correction note
+            <textarea
+              required
+              maxLength={2000}
+              rows={4}
+              value={paymentFormReturnNote}
+              onChange={(event) => setPaymentFormReturnNote(event.target.value)}
+              className="input mt-1 min-h-[96px] w-full resize-y"
+              placeholder="Tell Production what needs to be corrected."
+            />
+          </label>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="button-secondary" onClick={() => { setPaymentFormToReturn(null); setPaymentFormReturnNote(""); }}>Cancel</button>
+            <button type="submit" className="button-primary inline-flex items-center gap-2" disabled={saving || !paymentFormReturnNote.trim()}><RotateCcw size={15} /> Return form</button>
+          </div>
         </form>
       </Modal> : null}
 

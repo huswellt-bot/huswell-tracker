@@ -9,6 +9,10 @@ const migration = readFileSync(
   join(root, "supabase", "migrations", "20261204090000_production_box_maker_cashout_and_labor_summary.sql"),
   "utf8",
 );
+const paymentFormMigration = readFileSync(
+  join(root, "supabase", "migrations", "20261210124509_production_payment_forms.sql"),
+  "utf8",
+);
 const accessBoundaryMigration = readFileSync(
   join(root, "supabase", "migrations", "20261204235237_hp_operator_production_access_boundary.sql"),
   "utf8",
@@ -28,10 +32,13 @@ test("Box Maker cashout is a Finance-only, multi-selection posting boundary", ()
   assert.match(migration, /transaction_date,\s*category,\s*reference_number,\s*note,\s*source_production_cash_advance_id/);
   assert.match(financeWorkspace, /type CashOutSource = "project" \| "non_project" \| "box_maker"/);
   assert.match(financeWorkspace, /cashout_production_box_maker_payments/);
-  assert.match(financeWorkspace, /Select one or more Box Makers from the same project/);
+  assert.match(financeWorkspace, /Select complete payment forms from one project/);
+  assert.match(financeWorkspace, /Tuesdays and Fridays/);
   const boxMakerBranch = financeWorkspace.match(/cashOut\.source === "box_maker" \? \(([\s\S]*?)\) : \(/)?.[1] ?? "";
   assert.ok(boxMakerBranch, "the Finance modal should have a dedicated Box Maker branch");
-  assert.doesNotMatch(boxMakerBranch, /Receipt image/);
+  assert.match(boxMakerBranch, /receipt/i);
+  assert.match(financeWorkspace, /Cashout receipt image/);
+  assert.match(paymentFormMigration, /receipt_storage_path/);
 });
 
 test("Labor Payment Summary is limited to completed cashouts and supports the reference layout", () => {
@@ -78,20 +85,19 @@ test("HP Operator cannot inherit Production access from stale capabilities", () 
   assert.match(productionWorkspace, /const canViewProduction =\s*\n\s*!isHpOperator/);
 });
 
-test("Box Maker payment review stays GM-only while management retains view access", () => {
-  assert.match(productionWorkspace, /canReviewCashAdvances = false/);
-  assert.match(productionWorkspace, /View-only management access/);
-  assert.match(productionWorkspace, /Only the General Manager can review Box Maker payments/);
-  assert.match(productionWorkspace, /<X size=\{14\} \/> Reject request/);
-  assert.match(productionWorkspace, /canReviewCashAdvances=\{role === "admin"\}/);
+test("Production advances use one project payment form sent directly to Finance", () => {
+  assert.match(productionWorkspace, /const openAdvanceRequest = \(\) =>/);
+  assert.match(productionWorkspace, /const submitAdvanceRequest = async \(\) =>/);
+  assert.match(productionWorkspace, /client\.rpc\("request_production_box_advances"/);
+  assert.match(productionWorkspace, /Advance Payment History/);
+  assert.doesNotMatch(productionWorkspace, /const cashAdvanceAutoApprove = role === "admin"/);
 });
 
-test("Payment History separates paid and awaiting-cashout requests", () => {
-  assert.match(productionWorkspace, /cashAdvanceHistoryStatus, setCashAdvanceHistoryStatus\] = useState\("awaiting_cashout"\)/);
-  assert.match(productionWorkspace, /cashAdvanceHistoryStatus === "paid"/);
-  assert.match(productionWorkspace, /cashAdvanceHistoryStatus === "awaiting_cashout"/);
-  assert.match(productionWorkspace, /<option value="paid">Paid<\/option>/);
-  assert.match(productionWorkspace, /<option value="awaiting_cashout">Awaiting cashout<\/option>/);
+test("Payment History organizes searchable project payment forms", () => {
+  assert.match(productionWorkspace, /Advance Payment History/);
+  assert.match(productionWorkspace, /Search advance payment history/);
+  assert.match(productionWorkspace, /form\.status === "awaiting_finance"/);
+  assert.match(productionWorkspace, /openStoredProductionPaymentFormPdf/);
 });
 
 test("Labor Payment Summary refreshes after approval and cashout changes", () => {

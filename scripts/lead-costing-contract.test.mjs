@@ -58,7 +58,7 @@ const printingCommissionGuardMigration = readFileSync(
 );
 
 test("Lead & Costing is exposed only in the Lead Coordinator workspace", () => {
-  assert.match(workspace, /lead_coordinator: \["Leads", "Lead Costing", "Announcements", "Policy"\]/);
+  assert.match(workspace, /lead_coordinator: \["Leads", "Supplier's List", "Lead Costing", "Announcements", "Policy"\]/);
   assert.match(workspace, /role === "lead_coordinator" \? \[/);
   assert.match(workspace, /\{ view: "Lead Costing", icon: ReceiptText \}/);
   assert.match(workspace, /active === "Lead Costing" \? \(/);

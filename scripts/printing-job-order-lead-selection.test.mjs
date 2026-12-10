@@ -14,7 +14,7 @@ const migration = readFileSync(
     root,
     "supabase",
     "migrations",
-    "20261209100000_printing_job_request_lead_selection.sql",
+    "20261209011509_printing_job_request_lead_selection.sql",
   ),
   "utf8",
 );
