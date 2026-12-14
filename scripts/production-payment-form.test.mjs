@@ -9,6 +9,10 @@ const migration = readFileSync(
   join(root, "supabase", "migrations", "20261210124509_production_payment_forms.sql"),
   "utf8",
 );
+const storagePermissionMigration = readFileSync(
+  join(root, "supabase", "migrations", "20261214090000_fix_production_payment_form_storage_permissions.sql"),
+  "utf8",
+);
 const payrollMigration = readFileSync(
   join(root, "supabase", "migrations", "20261212090000_production_bm_payroll_and_any_day_cashout.sql"),
   "utf8",
@@ -47,6 +51,15 @@ test("Finance payment-form updates stay RPC-only and refresh without table subsc
   assert.match(financeWorkspace, /const refreshWhenVisible = \(\) =>/);
   assert.match(financeWorkspace, /setInterval\(refreshWhenVisible, 60_000\)/);
   assert.doesNotMatch(financeWorkspace, /table: "production_payment_forms"/);
+});
+
+test("Payment-form Storage policies use narrow table access with RLS", () => {
+  assert.match(storagePermissionMigration, /grant select \(\s*organization_id,\s*id,\s*requested_by,\s*status,\s*pdf_storage_path\s*\)\s*on public\.production_payment_forms to authenticated/);
+  assert.match(storagePermissionMigration, /create policy "production payment forms: storage requester select"/);
+  assert.match(storagePermissionMigration, /requested_by = \(select auth\.uid\(\)\)/);
+  assert.match(storagePermissionMigration, /create policy "production payment forms: storage authorized select"/);
+  assert.match(storagePermissionMigration, /private\.can_view_production\(organization_id\)/);
+  assert.doesNotMatch(storagePermissionMigration, /security definer/);
 });
 
 test("Incomplete PDF drafts are cleaned up on failure and legacy requests stay out of the Finance queue", () => {
