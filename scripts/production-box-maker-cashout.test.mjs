@@ -13,6 +13,10 @@ const paymentFormMigration = readFileSync(
   join(root, "supabase", "migrations", "20261210124509_production_payment_forms.sql"),
   "utf8",
 );
+const payrollMigration = readFileSync(
+  join(root, "supabase", "migrations", "20261212090000_production_bm_payroll_and_any_day_cashout.sql"),
+  "utf8",
+);
 const accessBoundaryMigration = readFileSync(
   join(root, "supabase", "migrations", "20261204235237_hp_operator_production_access_boundary.sql"),
   "utf8",
@@ -30,10 +34,13 @@ test("Box Maker cashout is a Finance-only, multi-selection posting boundary", ()
   assert.match(migration, /Select Box Maker payments from one project at a time/);
   assert.match(migration, /now\(\) at time zone 'Asia\/Manila'\)\:\:date/);
   assert.match(migration, /transaction_date,\s*category,\s*reference_number,\s*note,\s*source_production_cash_advance_id/);
+  assert.match(payrollMigration, /create or replace function public\.cashout_production_box_maker_payments\(/);
+  assert.doesNotMatch(payrollMigration, /extract\(isodow/);
   assert.match(financeWorkspace, /type CashOutSource = "project" \| "non_project" \| "box_maker"/);
   assert.match(financeWorkspace, /cashout_production_box_maker_payments/);
   assert.match(financeWorkspace, /Select complete payment forms from one project/);
-  assert.match(financeWorkspace, /Tuesdays and Fridays/);
+  assert.match(financeWorkspace, /Finance can cash out on any day/);
+  assert.doesNotMatch(financeWorkspace, /Tuesdays and Fridays/);
   const boxMakerBranch = financeWorkspace.match(/cashOut\.source === "box_maker" \? \(([\s\S]*?)\) : \(/)?.[1] ?? "";
   assert.ok(boxMakerBranch, "the Finance modal should have a dedicated Box Maker branch");
   assert.match(boxMakerBranch, /receipt/i);
@@ -89,15 +96,50 @@ test("Production advances use one project payment form sent directly to Finance"
   assert.match(productionWorkspace, /const openAdvanceRequest = \(\) =>/);
   assert.match(productionWorkspace, /const submitAdvanceRequest = async \(\) =>/);
   assert.match(productionWorkspace, /client\.rpc\("request_production_box_advances"/);
-  assert.match(productionWorkspace, /Advance Payment History/);
+  assert.match(productionWorkspace, /Advance and payment history/);
   assert.doesNotMatch(productionWorkspace, /const cashAdvanceAutoApprove = role === "admin"/);
 });
 
-test("Payment History organizes searchable project payment forms", () => {
-  assert.match(productionWorkspace, /Advance Payment History/);
-  assert.match(productionWorkspace, /Search advance payment history/);
-  assert.match(productionWorkspace, /form\.status === "awaiting_finance"/);
+test("Payment history keeps Box Maker detail transactions separate from project forms", () => {
+  assert.match(productionWorkspace, /Advance and payment history/);
+  assert.match(productionWorkspace, /Box Maker Advance Transactions/);
+  assert.match(productionWorkspace, /Payment Form History/);
   assert.match(productionWorkspace, /openStoredProductionPaymentFormPdf/);
+});
+
+test("BM Payroll organizes project-level forms and Box Maker transactions", () => {
+  assert.match(payrollMigration, /create or replace function public\.list_production_box_maker_payroll_projects\(/);
+  assert.match(payrollMigration, /create or replace function public\.list_production_box_maker_payroll_forms\(/);
+  assert.match(payrollMigration, /create or replace function public\.list_production_box_maker_payroll_transactions\(/);
+  assert.match(payrollMigration, /form\.status in \('awaiting_finance', 'returned', 'paid'\)/);
+  assert.match(productionWorkspace, /"BM Payroll"/);
+  assert.match(productionWorkspace, /Search project, control, or Box Maker/);
+  assert.match(productionWorkspace, /Payment Form History/);
+  assert.match(productionWorkspace, /Box Maker Advance Transactions/);
+  assert.match(productionWorkspace, /list_production_box_maker_payroll_projects/);
+  assert.match(productionWorkspace, /list_production_box_maker_payroll_forms/);
+  assert.match(productionWorkspace, /list_production_box_maker_payroll_transactions/);
+  assert.match(productionWorkspace, /BM Payroll could not load/);
+  assert.match(productionWorkspace, /Payment history could not load/);
+  assert.match(productionWorkspace, /Clear BM Payroll search/);
+  assert.match(productionWorkspace, /Swipe horizontally to view all project columns/);
+  assert.match(productionWorkspace, /aria-describedby="bm-payroll-project-description"/);
+  assert.match(productionWorkspace, /event\.key === "Escape"/);
+  assert.match(productionWorkspace, /Updated \{lastUpdatedLabel\}/);
+  assert.match(productionWorkspace, /const projectDetailsRequestRef = useRef\(0\)/);
+  assert.match(productionWorkspace, /const isCurrentRequest = \(\) => projectDetailsRequestRef\.current === requestId/);
+});
+
+test("Add Boxes supports removable unsaved rows and a clear before-save summary", () => {
+  assert.match(productionWorkspace, /const removeBoxDraft = \(index: number\)/);
+  assert.match(productionWorkspace, /disabled=\{boxDrafts\.length <= 1 \|\| detailsSaving\}/);
+  assert.match(productionWorkspace, /Add another box/);
+  assert.match(productionWorkspace, /Confirm \{boxDrafts\.length\}/);
+  assert.match(productionWorkspace, /Discard unsaved boxes\?/);
+  assert.match(productionWorkspace, /zIndexClassName="z-\[100\]"/);
+  assert.match(productionWorkspace, /Each new box must have a different name/);
+  assert.match(payrollMigration, /prevent_duplicate_production_box_name/);
+  assert.match(payrollMigration, /production_box_maker_box_name_guard/);
 });
 
 test("Labor Payment Summary refreshes after approval and cashout changes", () => {

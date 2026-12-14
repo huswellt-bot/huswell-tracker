@@ -125,14 +125,6 @@ const financeMonthWindow = (month: string) => {
   };
 };
 
-const isBoxMakerCashoutDay = () =>
-  ["Tue", "Fri"].includes(
-    new Intl.DateTimeFormat("en-US", {
-      weekday: "short",
-      timeZone: "Asia/Manila",
-    }).format(new Date()),
-  );
-
 const amount = (value: unknown) =>
   new Intl.NumberFormat("en-PH", {
     style: "currency",
@@ -713,7 +705,6 @@ export function FinanceRevisedWorkspace({
   // GM reviews and posts submitted Finance activity; Accounting & Finance
   // records Cash In/Cash Out and submits fund requests.
   const canOperate = role === "accountant" || internalFinanceEnabled === true;
-  const boxMakerCashoutDay = isBoxMakerCashoutDay();
   const startingTab: RevisedTab =
     initialTab === "funds"
       ? "funds"
@@ -1494,10 +1485,6 @@ export function FinanceRevisedWorkspace({
   const handleCashOut = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (cashOut.source === "box_maker") {
-      if (!boxMakerCashoutDay) {
-        showError("Box Maker cashout is available on Tuesdays and Fridays only.");
-        return;
-      }
       if (!validBoxMakerCashoutProjectId) {
         showError("Select a project with submitted payment forms before cashing out.");
         return;
@@ -2837,7 +2824,7 @@ export function FinanceRevisedWorkspace({
                     : "No forms selected"}
                 </span>
               </div>
-              <p className="text-[11px] leading-5 text-[var(--color-text-secondary)]">Select complete payment forms from one project. Finance pays the entire submitted form; individual lines cannot be cashed out separately. Cashout is available on Tuesdays and Fridays.</p>
+              <p className="text-[11px] leading-5 text-[var(--color-text-secondary)]">Select complete payment forms from one project. Finance pays the entire submitted form; individual lines cannot be cashed out separately. Finance can cash out on any day.</p>
               <div>
                 <span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Cashout receipt image</span>
                 <FileUploadControl
@@ -2922,7 +2909,7 @@ export function FinanceRevisedWorkspace({
                     : "Select a project to view its submitted payment forms."}
                 </EmptyState>
               )}
-              <p className="text-[11px] text-[var(--color-text-secondary)]">Cashout date: <span className="font-medium text-[var(--color-text-primary)]">{dateLabel(localDate())}</span>. Cashout is available on Tuesdays and Fridays.</p>
+              <p className="text-[11px] text-[var(--color-text-secondary)]">Cashout date: <span className="font-medium text-[var(--color-text-primary)]">{dateLabel(localDate())}</span>. Finance can cash out on any day.</p>
             </div>
           ) : (
             <>
@@ -2956,7 +2943,7 @@ export function FinanceRevisedWorkspace({
           <Field label="Reference" value={cashOut.reference} onChange={(value) => setCashOut((current) => ({ ...current, reference: value }))} placeholder={cashOut.source === "box_maker" ? "Cashout reference (optional if note is filled)" : "Voucher or receipt reference"} />
           <div className="sm:col-span-2"><TextArea label="Note" value={cashOut.note} onChange={(value) => setCashOut((current) => ({ ...current, note: value }))} placeholder={cashOut.source === "box_maker" ? "Required when no reference is provided" : "What is this Cash Out for?"} /></div>
           {revisionSource && textValue(revisionSource, "decision_note") ? <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px] sm:col-span-2"><p className="font-semibold text-[var(--color-warning-text)]">GM revision note</p><p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--color-text-primary)]">{textValue(revisionSource, "decision_note")}</p></div> : null}
-          <div className="flex justify-end gap-2 sm:col-span-2"><button type="button" className="button-secondary" onClick={closeTransactionDialog}>Cancel</button><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving || (cashOut.source === "box_maker" && (!cashOut.boxMakerRequestIds.length || !boxMakerCashoutDay || !cashOut.receiptFile))}><ArrowUpFromLine size={15} /> {cashOut.source === "box_maker" ? "Cash out selected forms" : revisionSource ? "Resubmit Cash Out" : "Submit Cash Out"}</button></div>
+          <div className="flex justify-end gap-2 sm:col-span-2"><button type="button" className="button-secondary" onClick={closeTransactionDialog}>Cancel</button><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving || (cashOut.source === "box_maker" && (!cashOut.boxMakerRequestIds.length || !cashOut.receiptFile))}><ArrowUpFromLine size={15} /> {cashOut.source === "box_maker" ? "Cash out selected forms" : revisionSource ? "Resubmit Cash Out" : "Submit Cash Out"}</button></div>
         </form>
       </Modal> : null}
 

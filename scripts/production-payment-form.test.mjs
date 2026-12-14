@@ -9,6 +9,10 @@ const migration = readFileSync(
   join(root, "supabase", "migrations", "20261210124509_production_payment_forms.sql"),
   "utf8",
 );
+const payrollMigration = readFileSync(
+  join(root, "supabase", "migrations", "20261212090000_production_bm_payroll_and_any_day_cashout.sql"),
+  "utf8",
+);
 const productionWorkspace = readFileSync(join(root, "components", "huswell-workspace.tsx"), "utf8");
 const financeWorkspace = readFileSync(join(root, "components", "finance-revised-workspace.tsx"), "utf8");
 const pdf = readFileSync(join(root, "components", "production-payment-form-pdf.tsx"), "utf8");
@@ -45,10 +49,10 @@ test("Finance payment-form updates stay RPC-only and refresh without table subsc
   assert.doesNotMatch(financeWorkspace, /table: "production_payment_forms"/);
 });
 
-test("Incomplete PDF drafts can be retried and legacy requests stay out of the Finance queue", () => {
-  assert.match(productionWorkspace, /PDF not completed/);
+test("Incomplete PDF drafts are cleaned up on failure and legacy requests stay out of the Finance queue", () => {
+  assert.match(productionWorkspace, /The payment request or PDF could not be saved/);
   assert.match(productionWorkspace, /discard_production_payment_form_draft/);
-  assert.match(productionWorkspace, /Retry/);
+  assert.match(productionWorkspace, /attach_production_payment_form_pdf/);
   assert.match(migration, /payment_form_id is not null/);
   assert.match(migration, /pdf_storage_path is not null/);
 });
@@ -58,6 +62,7 @@ test("Finance Box Maker cashout stores the required private receipt", () => {
   assert.match(financeWorkspace, /callReceiptRpc\(cashOut\.receiptFile/);
   assert.match(migration, /receipt_storage_path/);
   assert.match(migration, /finance_revised_validate_receipt/);
+  assert.doesNotMatch(payrollMigration, /extract\(isodow/);
 });
 
 test("The generated payment form is a landscape printable PDF with the approved defaults", () => {
@@ -70,9 +75,8 @@ test("The generated payment form is a landscape printable PDF with the approved 
   assert.match(pdf, /FINANCE VERIFIED \/ RECEIVED PAYMENT BY:/);
   assert.match(productionWorkspace, /renderProductionPaymentFormPdf\(form\)/);
   assert.match(productionWorkspace, /PRODUCTION_PAYMENT_FORM_BUCKET/);
-  assert.match(productionWorkspace, /openPaymentFormPdf\(form, \{ download: true \}\)/);
-  assert.match(productionWorkspace, /openPaymentFormPdf\(form, \{ print: true \}\)/);
-  assert.match(productionWorkspace, /productionDetailsTab/);
-  assert.match(productionWorkspace, /Advance Payment History/);
-  assert.match(productionWorkspace, /production-payment-history-panel/);
+  assert.match(productionWorkspace, /openFormPdf\(form, \{ download: true \}\)/);
+  assert.match(productionWorkspace, /openFormPdf\(form, \{ print: true \}\)/);
+  assert.match(productionWorkspace, /BM Payroll/);
+  assert.match(productionWorkspace, /Payment Form History/);
 });

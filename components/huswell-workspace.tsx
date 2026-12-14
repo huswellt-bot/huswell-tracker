@@ -165,6 +165,7 @@ type View =
   | "Quotations"
   | "Production"
   | "Labor Payment Summary"
+  | "BM Payroll"
   | "Catalog"
   | "Inventory"
   | "Sales"
@@ -2233,7 +2234,7 @@ const workspaceViewTables = (
   // The Production page reads through its access-controlled RPCs. Do not
   // preload the legacy production tables for users who only have the new
   // Production page view.
-  if (view === "Production" || view === "Labor Payment Summary") return [];
+  if (view === "Production" || view === "Labor Payment Summary" || view === "BM Payroll") return [];
   if (view === "Catalog") return ["inventory_items"];
   if (view === "Inventory")
     return [
@@ -2353,7 +2354,7 @@ const workspaceViewCriticalTables = (
     ];
   } else if (view === "Supplier's List")
     criticalTables = ["suppliers", "supplier_supplies"];
-  else if (view === "Production" || view === "Labor Payment Summary") criticalTables = [];
+  else if (view === "Production" || view === "Labor Payment Summary" || view === "BM Payroll") criticalTables = [];
   else if (view === "Catalog" || view === "Inventory") criticalTables = ["inventory_items"];
   else if (view === "Sales") criticalTables = ["invoices", "customers", "payments"];
   else if (view === "Expenses") criticalTables = ["expenses", "suppliers"];
@@ -2912,19 +2913,21 @@ function ConfirmationDialog({
   open,
   title = "Confirm action",
   description = "Are you sure you want to continue?",
+  zIndexClassName = "z-[70]",
   onCancel,
   onConfirm,
 }: {
   open: boolean;
   title?: string;
   description?: string;
+  zIndexClassName?: string;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-[70] grid place-items-center bg-[var(--color-overlay)] p-4"
+      className={`fixed inset-0 ${zIndexClassName} grid place-items-center bg-[var(--color-overlay)] p-4`}
       role="presentation"
     >
       <section
@@ -21005,12 +21008,27 @@ type ProductionOperatorProject = {
   remaining_to_deliver: number;
 };
 
+const isLegacyCompletedProductionProject = (
+  project: Pick<ProductionOperatorProject, "status_key" | "is_fully_delivered" | "assigned_quantity" | "completed_at" | "delivered_at">,
+) => project.status_key === "production_complete"
+  && !project.is_fully_delivered
+  && n(project.assigned_quantity) === 0
+  && Boolean(project.completed_at || project.delivered_at);
+
 const isFinalProductionStage = (
-  project: Pick<ProductionOperatorProject, "status_key" | "is_fully_delivered"> & Partial<Pick<ProductionOperatorProject, "production_completed_at">>,
-) => Boolean(project.is_fully_delivered) || ["completed", "delivered"].includes(project.status_key);
+  project: Pick<ProductionOperatorProject, "status_key" | "is_fully_delivered" | "assigned_quantity" | "completed_at" | "delivered_at"> & Partial<Pick<ProductionOperatorProject, "production_completed_at">>,
+) => Boolean(project.is_fully_delivered)
+  || ["completed", "delivered"].includes(project.status_key)
+  || isLegacyCompletedProductionProject(project);
+
+const isCompletedProductionProject = (
+  project: Pick<ProductionOperatorProject, "status_key" | "is_fully_delivered" | "assigned_quantity" | "completed_at" | "delivered_at">,
+) => project.status_key === "completed"
+  || Boolean(project.is_fully_delivered)
+  || isLegacyCompletedProductionProject(project);
 
 const isProductionProjectOverdue = (
-  project: Pick<ProductionOperatorProject, "status_key" | "due_date" | "production_completed_at" | "is_fully_delivered">,
+  project: Pick<ProductionOperatorProject, "status_key" | "due_date" | "production_completed_at" | "is_fully_delivered" | "assigned_quantity" | "completed_at" | "delivered_at">,
 ) => {
   const dueDate = text(project.due_date, "").slice(0, 10);
   return Boolean(dueDate && !isFinalProductionStage(project) && dueDate < isoToday());
@@ -21160,12 +21178,70 @@ type ProductionPaymentFormSummary = {
   return_note: string | null;
 };
 
-type ProductionPaymentFormPdfSource = {
-  id: string;
-  control_number: string | null;
+type BoxMakerPayrollProject = {
+  production_job_id: string;
+  quotation_id: string;
+  quotation_no: string;
   project_name: string;
+  client_name: string | null;
+  company_name: string | null;
+  box_maker_names: string;
+  control_numbers: string;
+  box_maker_count: number;
+  form_count: number;
+  total_requested: number;
+  total_paid: number;
+  last_cashout_date: string | null;
+  last_activity_at: string | null;
+  status: string;
+};
+
+type BoxMakerPayrollForm = {
+  id: string;
+  control_number: string;
+  production_job_id: string;
+  quotation_no: string;
+  project_name: string;
+  client_name: string | null;
+  company_name: string | null;
+  total_requested: number;
+  status: string;
+  requested_by_name: string;
+  requested_at: string;
   pdf_storage_path: string | null;
   pdf_file_name: string | null;
+  item_count: number;
+  box_maker_count: number;
+  paid_at: string | null;
+  returned_at: string | null;
+  return_note: string | null;
+  cashout_date: string | null;
+  cashout_reference_number: string | null;
+  cashout_note: string | null;
+  receipt_storage_path: string | null;
+  receipt_file_name: string | null;
+};
+
+type BoxMakerPayrollTransaction = {
+  id: string;
+  production_job_id: string;
+  assignment_id: string;
+  box_id: string | null;
+  box_maker_name: string;
+  box_name: string | null;
+  requested_amount: number;
+  approved_amount: number | null;
+  status: string;
+  cashout_status: string | null;
+  payment_form_id: string;
+  control_number: string;
+  payment_form_status: string;
+  requested_at: string;
+  decided_at: string | null;
+  payment_date: string | null;
+  cashout_reference_number: string | null;
+  cashout_note: string | null;
+  finance_reference_number: string | null;
 };
 
 type ProductionBoxDraft = {
@@ -21264,6 +21340,14 @@ const emptyProductionDeliveryDetails = (): ProductionDeliveryDetails => ({
 
 const productionOperatorStatusLabel = (value: string) =>
   value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+
+const productionProjectStatusKey = (project: ProductionOperatorProject) =>
+  isLegacyCompletedProductionProject(project) ? "completed" : project.status_key;
+
+const productionProjectStatusLabel = (project: ProductionOperatorProject) =>
+  isLegacyCompletedProductionProject(project)
+    ? "Completed"
+    : text(project.status_label, productionOperatorStatusLabel(project.status_key));
 
 function ProductionBoxMakerPicker({
   value,
@@ -21442,6 +21526,7 @@ function ProductionOperator({
   const [boxMakerAssignment, setBoxMakerAssignment] =
     useState<ProductionOperatorAssignment | null>(null);
   const [boxDrafts, setBoxDrafts] = useState<ProductionBoxDraft[]>([]);
+  const [discardBoxDraftsOpen, setDiscardBoxDraftsOpen] = useState(false);
   const [boxProgressEditor, setBoxProgressEditor] = useState<{
     box: ProductionOperatorBox;
     completed_quantity: string;
@@ -21457,7 +21542,6 @@ function ProductionOperator({
   const [advanceRequestAmounts, setAdvanceRequestAmounts] =
     useState<Record<string, string>>({});
   const [advanceRequestNote, setAdvanceRequestNote] = useState("");
-  const [paymentFormPdfBusyId, setPaymentFormPdfBusyId] = useState<string | null>(null);
   const [productionDetailsTab, setProductionDetailsTab] = useState<"box_makers" | "delivery">("box_makers");
   const [assignmentEditor, setAssignmentEditor] = useState<{
     box_maker_id: string;
@@ -21619,6 +21703,7 @@ function ProductionOperator({
     setBoxMakerEditor(null);
     setBoxMakerAssignment(null);
     setBoxDrafts([]);
+    setDiscardBoxDraftsOpen(false);
     setBoxProgressEditor(null);
     setBoxEditRequestEditor(null);
     setBoxTransferEditor(null);
@@ -21644,6 +21729,7 @@ function ProductionOperator({
     setBoxMakerEditor(null);
     setBoxMakerAssignment(null);
     setBoxDrafts([]);
+    setDiscardBoxDraftsOpen(false);
     setBoxProgressEditor(null);
     setBoxEditRequestEditor(null);
     setBoxTransferEditor(null);
@@ -21930,6 +22016,7 @@ function ProductionOperator({
   const openBoxMakerDetail = (assignment: ProductionOperatorAssignment) => {
     setBoxMakerAssignment(assignment);
     setBoxDrafts([]);
+    setDiscardBoxDraftsOpen(false);
     setBoxProgressEditor(null);
     setBoxEditRequestEditor(null);
     setBoxTransferEditor(null);
@@ -21994,6 +22081,22 @@ function ProductionOperator({
     ]);
   };
 
+  const removeBoxDraft = (index: number) => {
+    setBoxDrafts((current) => current.length > 1
+      ? current.filter((_, currentIndex) => currentIndex !== index)
+      : current);
+  };
+
+  const requestCloseBoxDrafts = () => {
+    const hasUnsavedValues = boxDrafts.length > 1 || boxDrafts.some((draft) =>
+      draft.box_name.trim() || draft.quantity.trim() || draft.labor_cost.trim());
+    if (hasUnsavedValues) {
+      setDiscardBoxDraftsOpen(true);
+      return;
+    }
+    setBoxDrafts([]);
+  };
+
   const saveBoxes = async () => {
     if (!requireManageableProductionDetails()) return;
     if (!boxMakerAssignment) return;
@@ -22016,6 +22119,11 @@ function ProductionOperator({
       notice("Enter a box name, a whole-number quantity, and a valid labor cost for every box.");
       return;
     }
+    const normalizedNames = boxes.map((box) => box.box_name.toLocaleLowerCase());
+    if (new Set(normalizedNames).size !== normalizedNames.length) {
+      notice("Each new box must have a different name before saving.");
+      return;
+    }
     setDetailsSaving(true);
     const result = await createClient().rpc("add_production_box_maker_boxes", {
       p_organization_id: orgId,
@@ -22028,6 +22136,7 @@ function ProductionOperator({
       return;
     }
     setBoxDrafts([]);
+    setDiscardBoxDraftsOpen(false);
     notice(
       String(boxes.length) +
         " box" +
@@ -22254,29 +22363,6 @@ function ProductionOperator({
     }
   };
 
-  const openPaymentFormPdf = async (
-    form: ProductionPaymentFormPdfSource,
-    options: { print?: boolean; download?: boolean } = {},
-  ) => {
-    if (!form.pdf_storage_path) {
-      notice("This payment form PDF is still being prepared.");
-      return;
-    }
-    setPaymentFormPdfBusyId(form.id);
-    await openStoredProductionPaymentFormPdf(
-      form.pdf_storage_path,
-       form.pdf_file_name || productionPaymentFormFileName({
-         control_number: text(form.control_number, "payment-form"),
-         project_name: form.project_name,
-       }),
-      {
-        ...options,
-        onError: (message) => notice(message),
-      },
-    );
-    setPaymentFormPdfBusyId(null);
-  };
-
   const closeQuotationPdf = useCallback(() => {
     setPdfQuote(null);
     setPdfStore(null);
@@ -22444,12 +22530,17 @@ function ProductionOperator({
     await fetchProductionDetails(nextProject);
   };
 
+  const boxDraftTotalQuantity = boxDrafts.reduce((total, draft) => total + (Number(draft.quantity) || 0), 0);
+  const boxDraftTotalLaborCost = boxDrafts.reduce(
+    (total, draft) => total + ((Number(draft.quantity) || 0) * (Number(draft.labor_cost) || 0)),
+    0,
+  );
   const productionDetailsTableLabels = ["Box Maker", "Production", "Delivery", "Advances", "Status", "Actions"];
   const visibleActiveProductionProjects = activeProjects.filter(
-    (project) => project.status_key !== "cancelled" && !project.is_fully_delivered,
+    (project) => project.status_key !== "cancelled" && !isCompletedProductionProject(project),
   );
   const visibleCompletedProductionProjects = activeProjects.filter(
-    (project) => project.status_key !== "cancelled" && Boolean(project.is_fully_delivered),
+    (project) => project.status_key !== "cancelled" && isCompletedProductionProject(project),
   );
   const visibleProductionProjects = productionProjectTab === "completed"
     ? visibleCompletedProductionProjects
@@ -22738,6 +22829,7 @@ function ProductionOperator({
             >
               {visibleProductionRows.map((project) => {
                 const overdue = isProductionProjectOverdue(project);
+                const statusKey = productionProjectStatusKey(project);
                 return (
                   <tr key={project.production_job_id ?? project.quotation_id}>
                     <td className="whitespace-nowrap px-5 py-3 font-medium">
@@ -22776,9 +22868,9 @@ function ProductionOperator({
                     </td>
                     <td className="px-5 py-3">
                       <span
-                        className={"inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium capitalize " + statusStyle(project.status_key)}
+                        className={"inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium capitalize " + statusStyle(statusKey)}
                       >
-                        {text(project.status_label, productionOperatorStatusLabel(project.status_key))}
+                        {productionProjectStatusLabel(project)}
                       </span>
                     </td>
                     <td className="px-5 py-3 text-center text-[var(--color-text-secondary)]">
@@ -23530,17 +23622,8 @@ function ProductionOperator({
                 ) : boxMakerPaymentHistoryLoading ? (
                   <div className="p-4 text-[11px] text-[var(--color-text-secondary)]">Loading payment history...</div>
                 ) : boxMakerPaymentHistory.length ? (
-                  <Table labels={["Requested Date", "Box", "Requested", "Approved", "Status", "Payment", "PDF"]} minWidth={980}>
+                    <Table labels={["Requested Date", "Box", "Requested", "Approved", "Status", "Payment", "Reference"]} minWidth={920}>
                     {boxMakerPaymentHistory.map((payment) => {
-                      const paymentPdf = payment.pdf_storage_path
-                        ? {
-                            id: payment.id,
-                            control_number: text(payment.control_number, "payment-form"),
-                            project_name: text(detailsProject?.project_name, detailsProject?.quotation_no ?? "Project"),
-                            pdf_storage_path: payment.pdf_storage_path,
-                            pdf_file_name: payment.pdf_file_name,
-                          }
-                        : null;
                       const paymentStatus = payment.cashout_status === "paid"
                         ? "Paid"
                         : payment.cashout_status === "awaiting_cashout"
@@ -23555,16 +23638,10 @@ function ProductionOperator({
                           <td className="px-4 py-3"><Status value={paymentStatus} /></td>
                           <td className="px-4 py-3">
                             <span className="whitespace-nowrap">{payment.payment_date ? day(payment.payment_date) : "—"}</span>
-                            {payment.cashout_reference_number && <span className="block text-[10px] text-[var(--color-text-secondary)]">{payment.cashout_reference_number}</span>}
                           </td>
                           <td className="px-4 py-3">
-                            {paymentPdf ? (
-                              <div className="flex min-w-max gap-1.5">
-                                <Button secondary compact small onClick={() => void openPaymentFormPdf(paymentPdf)} disabled={paymentFormPdfBusyId === payment.id}><Eye size={13} /> Open</Button>
-                                <Button secondary compact small onClick={() => void openPaymentFormPdf(paymentPdf, { download: true })} disabled={paymentFormPdfBusyId === payment.id}><Download size={13} /> Download</Button>
-                                <Button secondary compact small onClick={() => void openPaymentFormPdf(paymentPdf, { print: true })} disabled={paymentFormPdfBusyId === payment.id}><Printer size={13} /> Print</Button>
-                              </div>
-                            ) : <span className="text-[var(--color-text-secondary)]">Not available</span>}
+                            <span>{payment.cashout_reference_number || payment.finance_reference_number || "â€”"}</span>
+                            {payment.cashout_note && <span className="block max-w-48 truncate text-[10px] text-[var(--color-text-secondary)]" title={payment.cashout_note}>{payment.cashout_note}</span>}
                           </td>
                         </tr>
                       );
@@ -23610,19 +23687,20 @@ function ProductionOperator({
                 type="button"
                 aria-label="Close Add boxes"
                 className="text-[var(--color-text-secondary)]"
-                onClick={() => setBoxDrafts([])}
+                onClick={requestCloseBoxDrafts}
               >
                 <X size={17} />
               </button>
             </div>
             <div className="mt-5 grid gap-3">
               {boxDrafts.map((draft, index) => (
-                <div key={index} className="grid gap-3 rounded-[var(--radius-control)] border border-[var(--color-border)] p-3 sm:grid-cols-[minmax(0,1.4fr)_120px_150px_150px] sm:items-end">
+                <div key={index} className="grid gap-3 rounded-[var(--radius-control)] border border-[var(--color-border)] p-3 sm:grid-cols-[minmax(0,1.4fr)_110px_140px_150px_88px] sm:items-end">
                   <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
-                    Box name
+                    Box {index + 1} name
                     <input
                       required
                       maxLength={160}
+                      autoFocus={index === boxDrafts.length - 1}
                       value={draft.box_name}
                       onChange={(event) => setBoxDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, box_name: event.target.value } : item))}
                       className="input mt-0"
@@ -23658,21 +23736,61 @@ function ProductionOperator({
                       {peso.format((Number(draft.quantity) || 0) * (Number(draft.labor_cost) || 0))}
                     </div>
                   </div>
+                  <div className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
+                    Remove
+                    <Button
+                      secondary
+                      compact
+                      small
+                      disabled={boxDrafts.length <= 1 || detailsSaving}
+                      onClick={() => removeBoxDraft(index)}
+                    >
+                      <Trash2 size={13} /> Remove
+                    </Button>
+                  </div>
                 </div>
               ))}
+            </div>
+            <div className="mt-4 grid gap-3 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 sm:grid-cols-3">
+              <div>
+                <p className="text-[10px] uppercase tracking-wide text-[var(--color-text-tertiary)]">New boxes</p>
+                <p className="mt-1 text-[14px] font-semibold text-[var(--color-text-primary)]">{boxDrafts.length}</p>
+              </div>
+              <div>
+                <p className="text-[10px] uppercase tracking-wide text-[var(--color-text-tertiary)]">Total quantity</p>
+                <p className="mt-1 text-[14px] font-semibold tabular-nums text-[var(--color-text-primary)]">{boxDraftTotalQuantity.toLocaleString()}</p>
+              </div>
+              <div>
+                <p className="text-[10px] uppercase tracking-wide text-[var(--color-text-tertiary)]">Total labor cost</p>
+                <p className="mt-1 text-[14px] font-semibold tabular-nums text-[var(--color-text-primary)]">{peso.format(boxDraftTotalLaborCost)}</p>
+              </div>
             </div>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
               <Button secondary compact onClick={addBoxDraft}>
                 <Plus size={13} /> Add another box
               </Button>
               <div className="flex gap-2">
-                <Button secondary onClick={() => setBoxDrafts([])}>Cancel</Button>
-                <Button loading={detailsSaving} disabled={detailsSaving} onClick={() => void saveBoxes()}>Confirm</Button>
+                <Button secondary onClick={requestCloseBoxDrafts}>Cancel</Button>
+                <Button loading={detailsSaving} disabled={detailsSaving} onClick={() => void saveBoxes()}>
+                  Confirm {boxDrafts.length} box{boxDrafts.length === 1 ? "" : "es"}
+                </Button>
               </div>
             </div>
           </form>
         </div>
       )}
+
+      <ConfirmationDialog
+        open={discardBoxDraftsOpen}
+        title="Discard unsaved boxes?"
+        description="The box rows you entered will be cleared and nothing will be added to this Box Maker."
+        zIndexClassName="z-[100]"
+        onCancel={() => setDiscardBoxDraftsOpen(false)}
+        onConfirm={() => {
+          setDiscardBoxDraftsOpen(false);
+          setBoxDrafts([]);
+        }}
+      />
 
       {detailsCanEdit && boxProgressEditor && (
         <div className="fixed inset-0 z-[90] grid place-items-center bg-[#151922]/30 p-4">
@@ -24970,6 +25088,496 @@ function ProductionOperator({
           pdfWindow={pdfWindow}
           hidden
         />
+      )}
+    </div>
+  );
+}
+
+function BoxMakerPayroll({
+  organizationId,
+  notice,
+}: {
+  organizationId: string;
+  notice: (message: string) => void;
+}) {
+  const [projects, setProjects] = useState<BoxMakerPayrollProject[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
+  const [projectsRefreshing, setProjectsRefreshing] = useState(false);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [selectedProject, setSelectedProject] = useState<BoxMakerPayrollProject | null>(null);
+  const [forms, setForms] = useState<BoxMakerPayrollForm[]>([]);
+  const [transactions, setTransactions] = useState<BoxMakerPayrollTransaction[]>([]);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
+  const hasLoadedProjectsRef = useRef(false);
+  const projectDetailsRequestRef = useRef(0);
+  const projectDialogRef = useRef<HTMLElement | null>(null);
+  const projectCloseButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const closeSelectedProject = useCallback(() => {
+    projectDetailsRequestRef.current += 1;
+    setSelectedProject(null);
+    setForms([]);
+    setTransactions([]);
+    setDetailsLoading(false);
+    setDetailsError(null);
+  }, []);
+
+  const loadProjects = useCallback(async () => {
+    const initialLoad = !hasLoadedProjectsRef.current;
+    if (initialLoad) setProjectsLoading(true);
+    else setProjectsRefreshing(true);
+    setProjectsError(null);
+    try {
+      const { data, error } = await createClient().rpc("list_production_box_maker_payroll_projects", {
+        p_organization_id: organizationId,
+      });
+      if (error) {
+        const message = productionErrorMessage(error, "Box Maker Payroll could not load.");
+        setProjectsError(message);
+        notice(message);
+        return;
+      }
+      setProjects((data ?? []).map((project: Record<string, unknown>) => ({
+        production_job_id: text(project.production_job_id, ""),
+        quotation_id: text(project.quotation_id, ""),
+        quotation_no: text(project.quotation_no, "Project"),
+        project_name: text(project.project_name, text(project.quotation_no, "Project")),
+        client_name: project.client_name == null ? null : text(project.client_name, ""),
+        company_name: project.company_name == null ? null : text(project.company_name, ""),
+        box_maker_names: text(project.box_maker_names, ""),
+        control_numbers: text(project.control_numbers, ""),
+        box_maker_count: n(project.box_maker_count),
+        form_count: n(project.form_count),
+        total_requested: n(project.total_requested),
+        total_paid: n(project.total_paid),
+        last_cashout_date: project.last_cashout_date == null ? null : text(project.last_cashout_date, ""),
+        last_activity_at: project.last_activity_at == null ? null : text(project.last_activity_at, ""),
+        status: text(project.status, "history"),
+      })) as BoxMakerPayrollProject[]);
+      hasLoadedProjectsRef.current = true;
+      setLastUpdatedAt(new Date().toISOString());
+    } catch (error) {
+      const message = productionErrorMessage(error, "Box Maker Payroll could not load.");
+      setProjectsError(message);
+      notice(message);
+    } finally {
+      setProjectsLoading(false);
+      setProjectsRefreshing(false);
+    }
+  }, [notice, organizationId]);
+
+  useEffect(() => {
+    void loadProjects();
+  }, [loadProjects]);
+
+  useEffect(() => {
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") void loadProjects();
+    };
+    const timer = window.setInterval(refreshWhenVisible, 30_000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [loadProjects]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search]);
+
+  useEffect(() => {
+    if (!selectedProject) return;
+    const previousActiveElement = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const focusTimer = window.requestAnimationFrame(() => projectCloseButtonRef.current?.focus());
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeSelectedProject();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const dialog = projectDialogRef.current;
+      if (!dialog) return;
+      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      ));
+      if (!focusable.length) return;
+      const currentIndex = focusable.indexOf(document.activeElement as HTMLElement);
+      if (event.shiftKey && (currentIndex <= 0 || currentIndex === -1)) {
+        event.preventDefault();
+        focusable[focusable.length - 1].focus();
+      } else if (!event.shiftKey && (currentIndex === focusable.length - 1 || currentIndex === -1)) {
+        event.preventDefault();
+        focusable[0].focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.cancelAnimationFrame(focusTimer);
+      document.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+      if (previousActiveElement?.isConnected) previousActiveElement.focus();
+    };
+  }, [closeSelectedProject, selectedProject]);
+
+  useEffect(() => () => {
+    projectDetailsRequestRef.current += 1;
+  }, []);
+
+  const filteredProjects = useMemo(() => {
+    const normalizedSearch = search.trim().toLowerCase();
+    if (!normalizedSearch) return projects;
+    return projects.filter((project) => [
+      project.quotation_no,
+      project.project_name,
+      project.client_name,
+      project.company_name,
+      project.box_maker_names,
+      project.control_numbers,
+      project.status,
+    ].filter(Boolean).join(" ").toLowerCase().includes(normalizedSearch));
+  }, [projects, search]);
+
+  const pageCount = Math.max(1, Math.ceil(filteredProjects.length / TABLE_PAGE_SIZE));
+  const activePage = Math.min(page, pageCount);
+  const visibleProjects = filteredProjects.slice(
+    (activePage - 1) * TABLE_PAGE_SIZE,
+    activePage * TABLE_PAGE_SIZE,
+  );
+
+  const openProject = async (project: BoxMakerPayrollProject) => {
+    const requestId = projectDetailsRequestRef.current + 1;
+    projectDetailsRequestRef.current = requestId;
+    const isCurrentRequest = () => projectDetailsRequestRef.current === requestId;
+    setSelectedProject(project);
+    setForms([]);
+    setTransactions([]);
+    setDetailsError(null);
+    setDetailsLoading(true);
+    try {
+      const client = createClient();
+      const [formsResult, transactionsResult] = await Promise.all([
+        client.rpc("list_production_box_maker_payroll_forms", {
+          p_organization_id: organizationId,
+          p_production_job_id: project.production_job_id,
+        }),
+        client.rpc("list_production_box_maker_payroll_transactions", {
+          p_organization_id: organizationId,
+          p_production_job_id: project.production_job_id,
+        }),
+      ]);
+      if (!isCurrentRequest()) return;
+      if (formsResult.error || transactionsResult.error) {
+        setForms([]);
+        setTransactions([]);
+        const message = productionErrorMessage(formsResult.error ?? transactionsResult.error, "Box Maker Payroll details could not load.");
+        setDetailsError(message);
+        notice(message);
+        return;
+      }
+      setDetailsError(null);
+      setForms((formsResult.data ?? []).map((form: Record<string, unknown>) => ({
+        id: text(form.id, ""),
+        control_number: text(form.control_number, "Payment form"),
+        production_job_id: text(form.production_job_id, project.production_job_id),
+        quotation_no: text(form.quotation_no, project.quotation_no),
+        project_name: text(form.project_name, project.project_name),
+        client_name: form.client_name == null ? project.client_name : text(form.client_name, ""),
+        company_name: form.company_name == null ? project.company_name : text(form.company_name, ""),
+        total_requested: n(form.total_requested),
+        status: text(form.status, "history"),
+        requested_by_name: text(form.requested_by_name, "Production Manager"),
+        requested_at: text(form.requested_at, ""),
+        pdf_storage_path: form.pdf_storage_path == null ? null : text(form.pdf_storage_path, ""),
+        pdf_file_name: form.pdf_file_name == null ? null : text(form.pdf_file_name, ""),
+        item_count: n(form.item_count),
+        box_maker_count: n(form.box_maker_count),
+        paid_at: form.paid_at == null ? null : text(form.paid_at, ""),
+        returned_at: form.returned_at == null ? null : text(form.returned_at, ""),
+        return_note: form.return_note == null ? null : text(form.return_note, ""),
+        cashout_date: form.cashout_date == null ? null : text(form.cashout_date, ""),
+        cashout_reference_number: form.cashout_reference_number == null ? null : text(form.cashout_reference_number, ""),
+        cashout_note: form.cashout_note == null ? null : text(form.cashout_note, ""),
+        receipt_storage_path: form.receipt_storage_path == null ? null : text(form.receipt_storage_path, ""),
+        receipt_file_name: form.receipt_file_name == null ? null : text(form.receipt_file_name, ""),
+      })) as BoxMakerPayrollForm[]);
+      setTransactions((transactionsResult.data ?? []).map((transaction: Record<string, unknown>) => ({
+        id: text(transaction.id, ""),
+        production_job_id: text(transaction.production_job_id, project.production_job_id),
+        assignment_id: text(transaction.assignment_id, ""),
+        box_id: transaction.box_id == null ? null : text(transaction.box_id, ""),
+        box_maker_name: text(transaction.box_maker_name, "Box Maker"),
+        box_name: transaction.box_name == null ? null : text(transaction.box_name, ""),
+        requested_amount: n(transaction.requested_amount),
+        approved_amount: transaction.approved_amount == null ? null : n(transaction.approved_amount),
+        status: text(transaction.status, "history"),
+        cashout_status: transaction.cashout_status == null ? null : text(transaction.cashout_status, ""),
+        payment_form_id: text(transaction.payment_form_id, ""),
+        control_number: text(transaction.control_number, "Payment form"),
+        payment_form_status: text(transaction.payment_form_status, "history"),
+        requested_at: text(transaction.requested_at, ""),
+        decided_at: transaction.decided_at == null ? null : text(transaction.decided_at, ""),
+        payment_date: transaction.payment_date == null ? null : text(transaction.payment_date, ""),
+        cashout_reference_number: transaction.cashout_reference_number == null ? null : text(transaction.cashout_reference_number, ""),
+        cashout_note: transaction.cashout_note == null ? null : text(transaction.cashout_note, ""),
+        finance_reference_number: transaction.finance_reference_number == null ? null : text(transaction.finance_reference_number, ""),
+      })) as BoxMakerPayrollTransaction[]);
+    } catch (error) {
+      if (!isCurrentRequest()) return;
+      const message = productionErrorMessage(error, "Box Maker Payroll details could not load.");
+      setDetailsError(message);
+      notice(message);
+    } finally {
+      if (isCurrentRequest()) setDetailsLoading(false);
+    }
+  };
+
+  const openFormPdf = async (form: BoxMakerPayrollForm, options: { print?: boolean; download?: boolean } = {}) => {
+    if (!form.pdf_storage_path) {
+      notice("This payment form does not have a PDF attached yet.");
+      return;
+    }
+    setPdfBusyId(form.id);
+    try {
+      await openStoredProductionPaymentFormPdf(
+        form.pdf_storage_path,
+        form.pdf_file_name || productionPaymentFormFileName({
+          control_number: form.control_number,
+          project_name: form.project_name,
+        }),
+        {
+          ...options,
+          onError: (message) => notice(message),
+        },
+      );
+    } catch (error) {
+      notice(productionErrorMessage(error, "The payment form PDF could not be opened."));
+    } finally {
+      setPdfBusyId(null);
+    }
+  };
+
+  const statusLabel = (value: string) => value === "awaiting_finance"
+    ? "Awaiting Finance"
+    : value === "awaiting_cashout"
+      ? "Awaiting Cashout"
+      : productionOperatorStatusLabel(value);
+
+  const transactionStatus = (transaction: BoxMakerPayrollTransaction) => transaction.cashout_status === "paid"
+    ? "Paid"
+    : transaction.payment_form_status === "returned"
+      ? "Returned"
+      : transaction.cashout_status === "awaiting_cashout"
+        ? "Awaiting Cashout"
+        : statusLabel(transaction.status);
+  const lastUpdatedLabel = lastUpdatedAt
+    ? new Intl.DateTimeFormat("en-PH", { hour: "numeric", minute: "2-digit" }).format(new Date(lastUpdatedAt))
+    : null;
+
+  return (
+    <div className="space-y-5">
+      <Panel
+        title="BM Payroll"
+        detail="Review Box Maker advance transactions by project and open the payment forms sent to Finance."
+        action={(
+          <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+            <label className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-[11px] font-medium text-[var(--color-text-secondary)] sm:flex-none sm:w-56">
+              <Search size={13} aria-hidden="true" />
+              <span className="sr-only">Search BM Payroll</span>
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search project, control, or Box Maker"
+                className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[11px] text-[var(--color-text-primary)] outline-none"
+              />
+              {search ? (
+                <button type="button" aria-label="Clear BM Payroll search" className="shrink-0 text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]" onClick={() => setSearch("")}>
+                  <X size={13} aria-hidden="true" />
+                </button>
+              ) : null}
+            </label>
+            <Button secondary compact small loading={projectsRefreshing} disabled={projectsLoading} onClick={() => void loadProjects()}>
+              <RotateCcw size={13} /> <span>Refresh</span>
+            </Button>
+            {lastUpdatedLabel ? <span className="w-full text-right text-[10px] text-[var(--color-text-tertiary)] sm:w-auto">Updated {lastUpdatedLabel}</span> : null}
+          </div>
+        )}
+      >
+        {projectsLoading ? (
+          <LoadingState variant="section" label="Loading BM Payroll..." />
+        ) : projectsError && !projects.length ? (
+          <div className="flex min-h-[160px] flex-col items-center justify-center gap-2 px-4 py-10 text-center" role="alert">
+            <p className="text-[12px] font-medium text-[var(--color-text-primary)]">BM Payroll could not load.</p>
+            <p className="max-w-lg text-[11px] text-[var(--color-text-secondary)]">{projectsError}</p>
+            <Button secondary compact small onClick={() => void loadProjects()}>Retry</Button>
+          </div>
+        ) : (
+          <>
+            {projectsError ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 text-[11px]" role="alert">
+                <span className="text-[var(--color-text-secondary)]">BM Payroll could not refresh. {projectsError}</span>
+                <Button secondary compact small onClick={() => void loadProjects()}>Retry</Button>
+              </div>
+            ) : null}
+            {visibleProjects.length ? (
+              <>
+                <p className="border-b border-[var(--color-border)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)] sm:hidden">Swipe horizontally to view all project columns.</p>
+                <Table labels={["Project", "Client / Company", "Box Makers", "Forms", "Requested", "Paid", "Last Cashout", "Status", "Action"]} minWidth={1250}>
+                {visibleProjects.map((project) => (
+                  <tr key={project.production_job_id}>
+                    <td className="px-4 py-3">
+                      <p className="font-semibold">{project.project_name}</p>
+                      <p className="text-[10px] text-[var(--color-text-secondary)]">{project.quotation_no}</p>
+                      {project.control_numbers ? <p className="max-w-56 truncate text-[10px] text-[var(--color-text-secondary)]" title={project.control_numbers}>{project.control_numbers}</p> : null}
+                    </td>
+                    <td className="px-4 py-3">
+                      <ClientCompanyNames
+                        clientName={project.client_name}
+                        companyName={project.company_name}
+                        excludeNames={[project.project_name, project.quotation_no]}
+                      />
+                    </td>
+                    <td className="px-4 py-3 text-center tabular-nums">
+                      <span>{project.box_maker_count}</span>
+                      {project.box_maker_names ? <span className="mt-1 block max-w-40 truncate text-[10px] font-normal text-[var(--color-text-secondary)]" title={project.box_maker_names}>{project.box_maker_names}</span> : null}
+                    </td>
+                    <td className="px-4 py-3 text-center tabular-nums">{project.form_count}</td>
+                    <td className="px-4 py-3 text-right font-medium tabular-nums">{peso.format(project.total_requested)}</td>
+                    <td className="px-4 py-3 text-right font-medium tabular-nums">{peso.format(project.total_paid)}</td>
+                    <td className="px-4 py-3 text-[var(--color-text-secondary)]">{project.last_cashout_date ? day(project.last_cashout_date) : "-"}</td>
+                    <td className="px-4 py-3"><Status value={statusLabel(project.status)} /></td>
+                    <td className="px-4 py-3 text-center"><Button secondary compact small onClick={() => void openProject(project)}>Open</Button></td>
+                  </tr>
+                ))}
+                </Table>
+              </>
+            ) : (
+              <Empty>{projects.length ? "No BM Payroll projects match your search." : "No Box Maker advance payment history has been recorded yet."}</Empty>
+            )}
+          </>
+        )}
+        {projects.length ? (
+          <TablePagination
+            page={activePage}
+            pageCount={pageCount}
+            total={filteredProjects.length}
+            onPageChange={setPage}
+            label="BM Payroll project pagination"
+          />
+        ) : null}
+      </Panel>
+
+      {selectedProject && (
+        <div className="fixed inset-0 z-[70] grid place-items-center overflow-y-auto bg-[#151922]/30 p-4">
+          <section ref={projectDialogRef} tabIndex={-1} className="w-full max-w-6xl overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-xl" role="dialog" aria-modal="true" aria-labelledby="bm-payroll-project-title" aria-describedby="bm-payroll-project-description">
+            <header className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] p-4">
+              <div>
+                <h2 id="bm-payroll-project-title" className="text-[15px] font-semibold text-[var(--color-text-primary)]">{selectedProject.project_name}</h2>
+                <ClientCompanyNames className="mt-1 text-[11px] text-[var(--color-text-secondary)]" clientName={selectedProject.client_name} companyName={selectedProject.company_name} excludeNames={[selectedProject.project_name, selectedProject.quotation_no]} />
+                <p id="bm-payroll-project-description" className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{selectedProject.quotation_no} · Advance payment history</p>
+              </div>
+              <button ref={projectCloseButtonRef} type="button" aria-label="Close BM Payroll project" className="text-[var(--color-text-secondary)]" onClick={closeSelectedProject}><X size={17} /></button>
+            </header>
+            <div className="max-h-[76vh] overflow-y-auto p-4">
+              <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {[
+                  ["Box Makers", selectedProject.box_maker_count.toLocaleString()],
+                  ["Payment Forms", selectedProject.form_count.toLocaleString()],
+                  ["Total Requested", peso.format(selectedProject.total_requested)],
+                  ["Total Paid", peso.format(selectedProject.total_paid)],
+                ].map(([label, value]) => (
+                  <div key={label} className="rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3">
+                    <p className="text-[10px] uppercase tracking-wide text-[var(--color-text-tertiary)]">{label}</p>
+                    <p className="mt-1 text-[15px] font-semibold tabular-nums text-[var(--color-text-primary)]">{value}</p>
+                  </div>
+                ))}
+              </div>
+              {detailsLoading ? (
+                <LoadingState variant="section" label="Loading payment history..." />
+              ) : detailsError ? (
+                <div className="flex min-h-[160px] flex-col items-center justify-center gap-2 px-4 py-10 text-center" role="alert">
+                  <p className="text-[12px] font-medium text-[var(--color-text-primary)]">Payment history could not load.</p>
+                  <p className="max-w-lg text-[11px] text-[var(--color-text-secondary)]">{detailsError}</p>
+                  <Button secondary compact small onClick={() => void openProject(selectedProject)}>Retry</Button>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <section className="overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)]">
+                    <div className="border-b border-[var(--color-border)] px-3 py-2">
+                      <h3 className="text-[12px] font-semibold text-[var(--color-text-primary)]">Payment Form History</h3>
+                      <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">One form contains the selected Box Makers for this project and is the document Finance cashes out.</p>
+                    </div>
+                    {forms.length ? (
+                      <>
+                        <p className="border-b border-[var(--color-border)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)] sm:hidden">Swipe horizontally to view the form actions.</p>
+                        <Table labels={["Control #", "Submitted", "Box Makers", "Boxes", "Total", "Status", "Cashout", "Reference", "PDF"]} minWidth={1220}>
+                        {forms.map((form) => (
+                          <tr key={form.id}>
+                            <td className="whitespace-nowrap px-4 py-3 font-semibold">{form.control_number}</td>
+                            <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{day(form.requested_at)}</td>
+                            <td className="px-4 py-3 text-center tabular-nums">{form.box_maker_count}</td>
+                            <td className="px-4 py-3 text-center tabular-nums">{form.item_count}</td>
+                            <td className="px-4 py-3 text-right font-medium tabular-nums">{peso.format(form.total_requested)}</td>
+                            <td className="px-4 py-3"><Status value={statusLabel(form.status)} /></td>
+                            <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{form.cashout_date ? day(form.cashout_date) : "-"}</td>
+                            <td className="px-4 py-3">{form.cashout_reference_number || "-"}</td>
+                            <td className="px-4 py-3">
+                              {form.pdf_storage_path ? (
+                                <div className="flex min-w-max gap-1.5">
+                                  <Button secondary compact small disabled={pdfBusyId === form.id} onClick={() => void openFormPdf(form)}><Eye size={13} /> Open</Button>
+                                  <Button secondary compact small disabled={pdfBusyId === form.id} onClick={() => void openFormPdf(form, { download: true })}><Download size={13} /> Download</Button>
+                                  <Button secondary compact small disabled={pdfBusyId === form.id} onClick={() => void openFormPdf(form, { print: true })}><Printer size={13} /> Print</Button>
+                                </div>
+                              ) : <span className="text-[var(--color-text-secondary)]">Not available</span>}
+                            </td>
+                          </tr>
+                        ))}
+                        </Table>
+                      </>
+                    ) : <Empty>No payment forms have been recorded for this project.</Empty>}
+                  </section>
+                  <section className="overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)]">
+                    <div className="border-b border-[var(--color-border)] px-3 py-2">
+                      <h3 className="text-[12px] font-semibold text-[var(--color-text-primary)]">Box Maker Advance Transactions</h3>
+                      <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">Transaction history by Box Maker and box. PDF actions stay in Payment Form History above.</p>
+                    </div>
+                    {transactions.length ? (
+                      <>
+                        <p className="border-b border-[var(--color-border)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)] sm:hidden">Swipe horizontally to view all transaction columns.</p>
+                        <Table labels={["Box Maker", "Box", "Form", "Requested", "Approved", "Status", "Payment Date", "Reference"]} minWidth={1080}>
+                        {transactions.map((transaction) => (
+                          <tr key={transaction.id}>
+                            <td className="px-4 py-3 font-medium">{transaction.box_maker_name}</td>
+                            <td className="px-4 py-3">{transaction.box_name || "Project advance"}</td>
+                            <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{transaction.control_number}</td>
+                            <td className="px-4 py-3 text-right tabular-nums">{peso.format(transaction.requested_amount)}</td>
+                            <td className="px-4 py-3 text-right tabular-nums">{transaction.approved_amount == null ? "-" : peso.format(transaction.approved_amount)}</td>
+                            <td className="px-4 py-3"><Status value={transactionStatus(transaction)} /></td>
+                            <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{transaction.payment_date ? day(transaction.payment_date) : "-"}</td>
+                            <td className="px-4 py-3">{transaction.cashout_reference_number || transaction.finance_reference_number || "-"}</td>
+                          </tr>
+                        ))}
+                        </Table>
+                      </>
+                    ) : <Empty>No Box Maker advance transactions have been recorded for this project.</Empty>}
+                  </section>
+                </div>
+              )}
+            </div>
+            <footer className="flex justify-end border-t border-[var(--color-border)] p-4">
+              <Button secondary onClick={closeSelectedProject}>Close</Button>
+            </footer>
+          </section>
+        </div>
       )}
     </div>
   );
@@ -28066,7 +28674,7 @@ export function HuswellWorkspace({
     ? "Approvals"
     : normalizedInitialView === "Payment Monitoring" && !financePaymentViewAllowed
     ? defaultWorkspaceView
-    : ["Production", "Labor Payment Summary"].includes(normalizedInitialView) && !canViewProduction
+    : ["Production", "Labor Payment Summary", "BM Payroll"].includes(normalizedInitialView) && !canViewProduction
       ? defaultWorkspaceView
     : normalizedInitialView === "Printing" && !printingViewAllowed
       ? defaultWorkspaceView
@@ -28187,7 +28795,7 @@ export function HuswellWorkspace({
       setActive(defaultWorkspaceView);
       return;
     }
-    if (["Production", "Labor Payment Summary"].includes(targetView) && !canViewProduction) {
+    if (["Production", "Labor Payment Summary", "BM Payroll"].includes(targetView) && !canViewProduction) {
       setActive(defaultWorkspaceView);
       return;
     }
@@ -28659,6 +29267,9 @@ export function HuswellWorkspace({
   if (canViewProduction && !allowedRoleViews.includes("Labor Payment Summary")) {
     allowedRoleViews.push("Labor Payment Summary");
   }
+  if (canViewProduction && !allowedRoleViews.includes("BM Payroll")) {
+    allowedRoleViews.push("BM Payroll");
+  }
   if (printingOperatorEnabled && !allowedRoleViews.includes("Printing")) {
     allowedRoleViews.push("Printing");
   }
@@ -28934,6 +29545,7 @@ export function HuswellWorkspace({
       productionGroup.items.push(
         { view: "Production", icon: Boxes },
         { view: "Labor Payment Summary", icon: ClipboardList },
+        { view: "BM Payroll", icon: ClipboardList },
       );
     } else {
       navBase.push({
@@ -28941,6 +29553,7 @@ export function HuswellWorkspace({
         items: [
           { view: "Production", icon: Boxes },
           { view: "Labor Payment Summary", icon: ClipboardList },
+          { view: "BM Payroll", icon: ClipboardList },
         ],
       });
     }
@@ -29049,6 +29662,10 @@ export function HuswellWorkspace({
     "Labor Payment Summary": {
       title: "Labor Payment Summary",
       detail: "Review completed Finance cashout transactions for Box Makers by project.",
+    },
+    "BM Payroll": {
+      title: "BM Payroll",
+      detail: "Review Box Maker advance payment history by project and open the payment forms sent to Finance.",
     },
     Catalog: {
       title: catalog.title,
@@ -29360,6 +29977,20 @@ export function HuswellWorkspace({
           detail="Labor Payment Summary is available only to Production viewers and Finance."
         >
           <Empty>You do not have access to the Labor Payment Summary.</Empty>
+        </Panel>
+      )
+    ) : active === "BM Payroll" ? (
+      canViewProduction ? (
+        <BoxMakerPayroll
+          organizationId={organizationId}
+          notice={setMessage}
+        />
+      ) : (
+        <Panel
+          title="BM Payroll"
+          detail="BM Payroll is available only to Production viewers and Finance."
+        >
+          <Empty>You do not have access to BM Payroll.</Empty>
         </Panel>
       )
     ) : active === "Catalog" ? (
