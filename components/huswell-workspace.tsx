@@ -21266,6 +21266,15 @@ type ProductionBoxTransferDraft = {
   request_note: string;
 };
 
+type ProductionBoxRequestDecision = {
+  id: string;
+  request_type: "edit" | "transfer";
+  box_name: string;
+  status: "rejected" | "needs_revision";
+  decision_note: string | null;
+  decided_at: string | null;
+};
+
 type ProductionOperatorDetails = {
   box_makers: ProductionOperatorBoxMaker[];
   assignments: ProductionOperatorAssignment[];
@@ -21538,6 +21547,8 @@ function ProductionOperator({
   const [boxMakerPaymentHistory, setBoxMakerPaymentHistory] =
     useState<ProductionBoxMakerPaymentHistory[]>([]);
   const [boxMakerPaymentHistoryLoading, setBoxMakerPaymentHistoryLoading] = useState(false);
+  const [boxRequestDecisions, setBoxRequestDecisions] = useState<ProductionBoxRequestDecision[]>([]);
+  const [discardableFormIds, setDiscardableFormIds] = useState<string[]>([]);
   const [advanceRequestOpen, setAdvanceRequestOpen] = useState(false);
   const [advanceRequestAmounts, setAdvanceRequestAmounts] =
     useState<Record<string, string>>({});
@@ -21566,7 +21577,6 @@ function ProductionOperator({
 
   const load = useCallback(async () => {
     const requestVersion = ++loadRequestVersion.current;
-    setLoading(true);
     const client = createClient();
     const projectsResult = await client.rpc("list_production_operator_projects", {
       p_organization_id: orgId,
@@ -21750,17 +21760,74 @@ function ProductionOperator({
 
   const loadBoxMakerPaymentHistory = async (assignmentId: string) => {
     setBoxMakerPaymentHistoryLoading(true);
-    const { data, error } = await createClient().rpc("get_production_box_maker_payment_history", {
-      p_organization_id: orgId,
-      p_assignment_id: assignmentId,
-    });
+    const client = createClient();
+    const [{ data, error }, decisions, { data: auth }] = await Promise.all([
+      client.rpc("get_production_box_maker_payment_history", {
+        p_organization_id: orgId,
+        p_assignment_id: assignmentId,
+      }),
+      client.rpc("list_production_box_request_decisions", {
+        p_organization_id: orgId,
+        p_assignment_id: assignmentId,
+      }),
+      client.auth.getUser(),
+    ]);
+    // Row security returns only unfinished forms this user is allowed to discard.
+    const unfinishedForms = canEdit && auth.user
+      ? await client
+          .from("production_payment_forms")
+          .select("id")
+          .eq("organization_id", orgId)
+          .eq("requested_by", auth.user.id)
+          .eq("status", "awaiting_pdf")
+      : null;
     setBoxMakerPaymentHistoryLoading(false);
+    setDiscardableFormIds((unfinishedForms?.data ?? []).map((form) => String(form.id)));
+    if (decisions.error) {
+      notice(productionErrorMessage(decisions.error, "Box request decisions could not load."));
+    }
+    setBoxRequestDecisions((decisions.data ?? []) as ProductionBoxRequestDecision[]);
     if (error) {
       setBoxMakerPaymentHistory([]);
       notice(productionErrorMessage(error, "Box Maker payment history could not load."));
       return;
     }
     setBoxMakerPaymentHistory((data ?? []) as ProductionBoxMakerPaymentHistory[]);
+  };
+
+  const discardUnfinishedPaymentForm = async (formId: string, assignmentId: string) => {
+    setDetailsSaving(true);
+    const client = createClient();
+    // Remove any uploaded PDF first: Storage only allows it while the form is unfinished.
+    await client.storage.from(PRODUCTION_PAYMENT_FORM_BUCKET).remove([`${orgId}/payment-forms/${formId}.pdf`]);
+    const { error } = await client.rpc("discard_production_payment_form_draft", {
+      p_organization_id: orgId,
+      p_form_id: formId,
+    });
+    setDetailsSaving(false);
+    if (error) {
+      notice(productionErrorMessage(error, "The unfinished request could not be discarded."));
+      return;
+    }
+    notice("Unfinished request discarded. You can submit it again.");
+    await refreshProductionDetails();
+    await loadBoxMakerPaymentHistory(assignmentId);
+  };
+
+  const removeAssignment = async (assignment: ProductionOperatorAssignment) => {
+    if (!requireManageableProductionDetails()) return;
+    setDetailsSaving(true);
+    const { error } = await createClient().rpc("archive_production_box_maker_assignment", {
+      p_organization_id: orgId,
+      p_assignment_id: assignment.id,
+    });
+    setDetailsSaving(false);
+    if (error) {
+      notice(productionErrorMessage(error, "The Box Maker could not be removed from this project."));
+      return;
+    }
+    notice(`${assignment.box_maker_name} was removed from the project.`);
+    await refreshProductionDetails();
   };
 
   const canManageProductionDetails = () =>
@@ -21933,6 +22000,7 @@ function ProductionOperator({
     setDeliveryCorrectionNote("");
     notice("Delivery voided. Record a replacement delivery with the corrected quantity.");
     await refreshProductionDetails();
+    await load();
   };
 
   const saveBoxMaker = async () => {
@@ -22021,6 +22089,8 @@ function ProductionOperator({
     setBoxEditRequestEditor(null);
     setBoxTransferEditor(null);
     setBoxMakerPaymentHistory([]);
+    setBoxRequestDecisions([]);
+    setDiscardableFormIds([]);
     if (canViewPaymentDetails) void loadBoxMakerPaymentHistory(assignment.id);
   };
 
@@ -22617,6 +22687,10 @@ function ProductionOperator({
   const productionDelivery = productionDetails?.delivery ?? emptyProductionDeliveryDetails();
   const productionDeliveryBoxes = productionDelivery.boxes;
   const productionDeliveryHistory = productionDelivery.deliveries;
+  // A removed, never-used assignment has nothing to audit, so it is not listed.
+  const listedAssignments = productionDetails?.assignments.filter(
+    (assignment) => assignment.is_active || assignment.boxes.length > 0 || assignment.total_requested_advances > 0,
+  ) ?? [];
 
   return (
     <div className="space-y-5">
@@ -23013,7 +23087,7 @@ function ProductionOperator({
               </button>
             </nav>
 
-            {detailsLoading ? (
+            {detailsLoading && !productionDetails ? (
               <div className="grid min-h-64 place-items-center p-6 text-[12px] text-[var(--color-text-secondary)]">
                 Loading Production details...
               </div>
@@ -23057,8 +23131,8 @@ function ProductionOperator({
                     )}
                   </div>
                   <Table labels={productionDetailsTableLabels} minWidth={980}>
-                      {productionDetails.assignments.length ? (
-                        productionDetails.assignments.map((assignment) => (
+                      {listedAssignments.length ? (
+                        listedAssignments.map((assignment) => (
                           <tr key={assignment.id}>
                             <td className="px-4 py-3 font-medium">
                               <span>{assignment.box_maker_name}</span>
@@ -23096,15 +23170,30 @@ function ProductionOperator({
                               </span>
                             </td>
                             <td className="px-4 py-3 text-center">
-                              <Button
-                                secondary
-                                compact
-                                small
-                                disabled={detailsSaving}
-                                onClick={() => openBoxMakerDetail(assignment)}
-                              >
-                                Open
-                              </Button>
+                              <div className="flex min-w-max justify-center gap-2">
+                                <Button
+                                  secondary
+                                  compact
+                                  small
+                                  disabled={detailsSaving}
+                                  onClick={() => openBoxMakerDetail(assignment)}
+                                >
+                                  Open
+                                </Button>
+                                {detailsCanEdit && assignment.is_active && !assignment.boxes.length && !(assignment.total_requested_advances > 0) && (
+                                  <Button
+                                    secondary
+                                    compact
+                                    small
+                                    confirm
+                                    confirmationText={`Remove ${assignment.box_maker_name} from this project? No boxes are assigned to them.`}
+                                    disabled={detailsSaving}
+                                    onClick={() => void removeAssignment(assignment)}
+                                  >
+                                    <Trash2 size={13} /> Remove
+                                  </Button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         ))
@@ -23624,23 +23713,54 @@ function ProductionOperator({
                 ) : boxMakerPaymentHistory.length ? (
                     <Table labels={["Requested Date", "Box", "Requested", "Approved", "Status", "Payment", "Reference"]} minWidth={920}>
                     {boxMakerPaymentHistory.map((payment) => {
-                      const paymentStatus = payment.cashout_status === "paid"
-                        ? "Paid"
-                        : payment.cashout_status === "awaiting_cashout"
-                          ? "Awaiting Cashout"
-                          : payment.status;
+                      // Request status wins: returned and cancelled rows keep their cashout value.
+                      const returnedByFinance = payment.status === "needs_revision" && Boolean(payment.payment_form_id);
+                      const unfinished = payment.status === "approved" && payment.payment_form_status === "awaiting_pdf";
+                      const paymentStatus = returnedByFinance
+                        ? "Returned by Finance"
+                        : payment.status !== "approved"
+                          ? productionOperatorStatusLabel(payment.status)
+                          : unfinished
+                            ? "Unfinished"
+                            : payment.cashout_status === "paid"
+                              ? "Paid"
+                              : payment.cashout_status === "awaiting_cashout"
+                                ? "Awaiting Cashout"
+                                : "Approved";
                       return (
                         <tr key={payment.id}>
                           <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{day(payment.requested_at)}</td>
                           <td className="px-4 py-3">{text(payment.box_name, "Project advance")}</td>
                           <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(payment.requested_amount))}</td>
                           <td className="px-4 py-3 text-right tabular-nums">{payment.approved_amount == null ? "—" : peso.format(n(payment.approved_amount))}</td>
-                          <td className="px-4 py-3"><Status value={paymentStatus} /></td>
+                          <td className="px-4 py-3">
+                            <Status value={paymentStatus} />
+                            {returnedByFinance && payment.decision_note && (
+                              <span className="mt-1 block max-w-56 whitespace-normal text-[10px] text-[var(--color-text-secondary)]">
+                                Finance returned this form: {payment.decision_note}
+                              </span>
+                            )}
+                            {unfinished && payment.payment_form_id && discardableFormIds.includes(payment.payment_form_id) && (
+                              <div className="mt-1">
+                                <Button
+                                  secondary
+                                  compact
+                                  small
+                                  confirm
+                                  confirmationText="Discard this unfinished request? Every box on the same payment form is released so you can submit it again."
+                                  disabled={detailsSaving}
+                                  onClick={() => void discardUnfinishedPaymentForm(payment.payment_form_id!, payment.assignment_id)}
+                                >
+                                  Discard
+                                </Button>
+                              </div>
+                            )}
+                          </td>
                           <td className="px-4 py-3">
                             <span className="whitespace-nowrap">{payment.payment_date ? day(payment.payment_date) : "—"}</span>
                           </td>
                           <td className="px-4 py-3">
-                            <span>{payment.cashout_reference_number || payment.finance_reference_number || "â€”"}</span>
+                            <span>{payment.cashout_reference_number || payment.finance_reference_number || "—"}</span>
                             {payment.cashout_note && <span className="block max-w-48 truncate text-[10px] text-[var(--color-text-secondary)]" title={payment.cashout_note}>{payment.cashout_note}</span>}
                           </td>
                         </tr>
@@ -23651,6 +23771,24 @@ function ProductionOperator({
                   <Empty>No advance or payment transactions have been recorded for this Box Maker.</Empty>
                 )}
               </section>
+              {boxRequestDecisions.length > 0 && (
+                <section className="mt-4 overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)]">
+                  <div className="border-b border-[var(--color-border)] px-3 py-2">
+                    <h3 className="text-[12px] font-semibold text-[var(--color-text-primary)]">Declined box requests</h3>
+                  </div>
+                  <Table labels={["Date", "Box", "Request", "Status", "General Manager note"]} minWidth={720}>
+                    {boxRequestDecisions.map((decision) => (
+                      <tr key={decision.id}>
+                        <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{day(decision.decided_at)}</td>
+                        <td className="px-4 py-3">{decision.box_name}</td>
+                        <td className="px-4 py-3">{decision.request_type === "edit" ? "Box edit" : "Transfer"}</td>
+                        <td className="px-4 py-3"><Status value={productionOperatorStatusLabel(decision.status)} /></td>
+                        <td className="max-w-[320px] whitespace-normal px-4 py-3 text-[var(--color-text-secondary)]">{text(decision.decision_note, "-")}</td>
+                      </tr>
+                    ))}
+                  </Table>
+                </section>
+              )}
             </div>
             <footer className="flex justify-end border-t border-[var(--color-border)] p-4">
               <Button

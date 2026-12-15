@@ -180,8 +180,8 @@ test("Production separates active and completed projects while keeping historica
   assert.match(workspace, /productionProjectTab === "completed"/);
   assert.doesNotMatch(workspace, /Manage Box Makers/);
   assert.match(workspace, /label=\{`Edit Box Maker \$\{boxMaker\.name\}`\}/);
-  assert.match(workspace, /Mark Project Complete/);
-  assert.equal((workspace.match(/Mark Project Complete/g) ?? []).length, 1);
+  assert.match(workspace, /Mark Production Complete/);
+  assert.equal((workspace.match(/Mark Production Complete/g) ?? []).length, 1);
   assert.match(productionCompletionMigration, /create or replace function public\.complete_production_operator_project\(/);
   assert.match(productionCompletionMigration, /Every assigned box quantity must be complete first/);
   assert.match(productionCompletionMigration, /production_completed_at/);
@@ -269,8 +269,8 @@ test("Production completion keeps delivery open and Finance receives only comple
   assert.match(productionCompletionMigration, /pdf_storage_path is not null/);
   assert.match(workspace, /Assigned quantity/);
   assert.match(workspace, /Retry/);
-  assert.match(workspace, /Mark Project Complete/);
-  assert.match(workspace, /Delivery can still be recorded afterward/);
+  assert.match(workspace, /Mark Production Complete/);
+  assert.match(workspace, /Delivery can still be recorded in partial batches/);
 });
 
 test("Finance cashout requires a private receipt for each Box Maker batch", () => {
