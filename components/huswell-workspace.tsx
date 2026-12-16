@@ -5079,6 +5079,8 @@ function Dialog({
   className = "max-w-xl",
   compact = false,
   onFieldChange,
+  fieldErrors,
+  onFieldBlur,
 }: {
   title: string;
   fields: Field[];
@@ -5091,6 +5093,8 @@ function Dialog({
   saveLabel?: string;
   className?: string;
   compact?: boolean;
+  fieldErrors?: Record<string, string>;
+  onFieldBlur?: (key: string, value: string) => void;
   onFieldChange?: (
     key: string,
     value: string,
@@ -5106,6 +5110,13 @@ function Dialog({
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          const errorKey = fields.find((f) => fieldErrors?.[f.key])?.key;
+          if (errorKey) {
+            e.currentTarget
+              .querySelector<HTMLElement>(`[data-field="${errorKey}"]`)
+              ?.focus();
+            return;
+          }
           setConfirmOpen(true);
         }}
         className={`max-h-[90vh] w-full overflow-y-auto rounded-[14px] border border-[#d9e0e9] bg-white ${compact ? "p-3" : "p-3 sm:p-4"} ${className}`}
@@ -5121,6 +5132,15 @@ function Dialog({
             <label
               key={f.key}
               className={`block ${compact ? "text-[11px]" : "text-[12px]"} font-medium ${f.type === "textarea" || f.type === "terms" ? "sm:col-span-2" : ""}`}
+              onBlur={
+                onFieldBlur
+                  ? (event) =>
+                      onFieldBlur(
+                        f.key,
+                        (event.target as unknown as HTMLInputElement).value ?? "",
+                      )
+                  : undefined
+              }
             >
               {titleCase(f.label)}
               {f.type === "contact_toggle" ? (
@@ -5418,6 +5438,9 @@ function Dialog({
                   readOnly={f.readOnly}
                   aria-readonly={f.readOnly || undefined}
                   type={f.type ?? "text"}
+                  data-field={f.key}
+                  aria-invalid={fieldErrors?.[f.key] ? true : undefined}
+                  aria-describedby={fieldErrors?.[f.key] ? `${f.key}-error` : undefined}
                   value={values[f.key] ?? ""}
                   onClick={(e) => {
                     if (f.type === "date")
@@ -5436,6 +5459,15 @@ function Dialog({
               {f.hint && (
                 <span className="mt-1 block text-[10px] font-normal text-[#8b92a1]">
                   {f.hint}
+                </span>
+              )}
+              {fieldErrors?.[f.key] && (
+                <span
+                  id={`${f.key}-error`}
+                  role="alert"
+                  className="mt-1 block text-[11px] font-normal text-[#b42318]"
+                >
+                  {fieldErrors[f.key]}
                 </span>
               )}
             </label>
@@ -5472,6 +5504,19 @@ function Dialog({
   );
 }
 
+const DUPLICATE_LEAD_KEYS = ["email", "phone", "contact_name", "client_name"];
+const duplicateLeadFieldError = (
+  matchedOn: string,
+): Record<string, string> =>
+  matchedOn === "email"
+    ? { email: "A lead with this email already exists." }
+    : matchedOn === "phone"
+      ? { phone: "A lead with this contact number already exists." }
+      : {
+          contact_name:
+            "A lead with this contact person and company already exists.",
+        };
+
 function RecordDialog({
   title,
   fields,
@@ -5485,6 +5530,9 @@ function RecordDialog({
   compact,
   dynamicKeys = [],
   onDynamicValuesChange,
+  duplicateLeadCheckOrgId,
+  fieldErrors,
+  setFieldErrors,
 }: {
   title: string;
   fields: Field[];
@@ -5498,14 +5546,49 @@ function RecordDialog({
   compact?: boolean;
   dynamicKeys?: string[];
   onDynamicValuesChange?: (values: Record<string, string>) => void;
+  duplicateLeadCheckOrgId?: string;
+  fieldErrors?: Record<string, string>;
+  setFieldErrors?: (errors: Record<string, string>) => void;
 }) {
   const [draftValues, setDraftValues] = useState(initialValues);
+  const duplicateCheckSeq = useRef(0);
   const updateDraftValues = (next: Record<string, string>) => {
     const dynamicValueChanged = dynamicKeys.some(
       (key) => draftValues[key] !== next[key],
     );
+    if (
+      fieldErrors &&
+      Object.keys(fieldErrors).length &&
+      DUPLICATE_LEAD_KEYS.some((key) => draftValues[key] !== next[key])
+    ) {
+      duplicateCheckSeq.current += 1;
+      setFieldErrors?.({});
+    }
     setDraftValues(next);
     if (dynamicValueChanged) onDynamicValuesChange?.(next);
+  };
+  // Warn before submit; the database trigger remains the real enforcement.
+  const checkDuplicateLead = async (key: string, rawValue: string) => {
+    if (!duplicateLeadCheckOrgId || !DUPLICATE_LEAD_KEYS.includes(key)) return;
+    const current = { ...draftValues, [key]: rawValue };
+    const email = String(current.email ?? "").trim();
+    const phone = String(current.phone ?? "").trim();
+    const contactName = String(current.contact_name ?? "").trim();
+    const seq = ++duplicateCheckSeq.current;
+    if (!email && !phone && !contactName) return;
+    try {
+      const { data, error } = await createClient().rpc("check_duplicate_lead", {
+        p_organization_id: duplicateLeadCheckOrgId,
+        p_email: email || null,
+        p_phone: phone || null,
+        p_contact_name: contactName || null,
+        p_client_name: String(current.client_name ?? "").trim() || null,
+      });
+      if (seq !== duplicateCheckSeq.current || error || !data?.duplicate) return;
+      setFieldErrors?.(duplicateLeadFieldError(String(data.matched_on)));
+    } catch {
+      // The insert-time check still blocks duplicates if this lookup fails.
+    }
   };
 
   return (
@@ -5520,6 +5603,8 @@ function RecordDialog({
       saveLabel={saveLabel}
       className={className}
       compact={compact}
+      fieldErrors={fieldErrors}
+      onFieldBlur={duplicateLeadCheckOrgId ? checkDuplicateLead : undefined}
     >
       {children}
     </Dialog>
@@ -5849,6 +5934,7 @@ function Records({
     recipient_user_id: "",
   });
   const [transferring, setTransferring] = useState(false);
+  const [leadFieldErrors, setLeadFieldErrors] = useState<Record<string, string>>({});
   const [endorsementLead, setEndorsementLead] = useState<Row | null>(null);
   const [endorsementValues, setEndorsementValues] = useState<Record<string, string>>({
     recipient_user_id: "",
@@ -6571,9 +6657,17 @@ function Records({
       : client.from(module.table).insert(payload);
     const { error } = await request;
     setSaving(false);
-    if (error) return notice(error.message);
+    if (error) {
+      const duplicateMatch = /^duplicate_lead:(\w+)$/.exec(
+        (error as { hint?: string }).hint ?? "",
+      );
+      if (module.table === "leads" && !editing && duplicateMatch)
+        setLeadFieldErrors(duplicateLeadFieldError(duplicateMatch[1]));
+      return notice(error.message);
+    }
     setOpen(false);
     setEditing(null);
+    setLeadFieldErrors({});
     notice("Record saved.");
     await reload();
   };
@@ -7949,10 +8043,18 @@ function Records({
           initialValues={values}
           dynamicKeys={module.table === "leads" ? ["evaluation_number"] : []}
           onDynamicValuesChange={(nextValues) => setValues(nextValues)}
+          duplicateLeadCheckOrgId={
+            module.table === "leads" && !editing && isProjectOfficerRole(role)
+              ? orgId
+              : undefined
+          }
+          fieldErrors={leadFieldErrors}
+          setFieldErrors={setLeadFieldErrors}
           save={(nextValues) => void save(nextValues)}
           close={() => {
             setOpen(false);
             setEditing(null);
+            setLeadFieldErrors({});
           }}
           saving={saving}
           saveLabel={

@@ -1817,3 +1817,7 @@ body {
     max-height: calc(100dvh - 1rem);
   }
 }
+
+.input[aria-invalid="true"] {
+  border-color: #b42318;
+}
