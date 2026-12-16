@@ -28887,7 +28887,7 @@ export function HuswellWorkspace({
       ? "Finance Overview"
       : role === "lead_coordinator"
         ? "Leads"
-        : role === "admin"
+        : isManagementRole
           ? "Approvals"
           : "Dashboard";
   const requestedInitialView: View =
@@ -28910,7 +28910,7 @@ export function HuswellWorkspace({
   const printingViewAllowed =
     !["super_admin", "owner", "admin", "lead_coordinator"].includes(role) ||
     printingOperatorEnabled;
-  const safeInitialView = role === "admin" && normalizedInitialView === "Dashboard"
+  const safeInitialView = isManagementRole && normalizedInitialView === "Dashboard"
     ? "Approvals"
     : normalizedInitialView === "Payment Monitoring" && !financePaymentViewAllowed
     ? defaultWorkspaceView
@@ -28934,9 +28934,6 @@ export function HuswellWorkspace({
   const [leadMode, setLeadMode] = useState<LeadWorkspaceMode>("leads");
   const [mobile, setMobile] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [financeMenuOpen, setFinanceMenuOpen] = useState(
-    () => isManagementRole && financeViewsForRole.includes(safeInitialView),
-  );
   const [store, setStore] = useState<Store>(blank);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -29019,7 +29016,7 @@ export function HuswellWorkspace({
         : view === "Projects"
           ? canViewProduction ? "Production" : defaultWorkspaceView
         : view;
-    if (role === "admin" && targetView === "Dashboard") {
+    if (isManagementRole && targetView === "Dashboard") {
       setActive(defaultWorkspaceView);
       return;
     }
@@ -29055,7 +29052,7 @@ export function HuswellWorkspace({
     }
     if (targetView === "Leads") setLeadMode("leads");
     setActive(targetView);
-  }, [canViewProduction, defaultWorkspaceView, financePaymentViewAllowed, financeViewsForRole, printingViewAllowed, role, selectLeadWorkspaceMode, setActive]);
+  }, [canViewProduction, defaultWorkspaceView, financePaymentViewAllowed, financeViewsForRole, isManagementRole, printingViewAllowed, selectLeadWorkspaceMode, setActive]);
   const switchSidebarWorkspace = useCallback((workspace: SidebarWorkspace) => {
     setSidebarWorkspace(workspace);
     navigate(workspace === "finance" ? "Finance Overview" : "Dashboard");
@@ -29621,7 +29618,6 @@ export function HuswellWorkspace({
     { view: "Finance Funds", icon: Landmark },
     { view: "Finance Approvals", icon: ClipboardCheck, badge: sidebarBadge("finance") },
     { view: "Finance Monitoring", icon: CalendarDays },
-    { view: "Finance Transactions History", icon: ClipboardList },
   ];
   const accountingFinanceItems: {
     view: View;
@@ -29640,28 +29636,32 @@ export function HuswellWorkspace({
     items: { view: View; icon: typeof LayoutDashboard; badge?: number }[];
   }[] = isManagementRole ? [
     {
-      label: "Management",
+      label: "Sales & Marketing",
       items: [
-        { view: "Dashboard", icon: LayoutDashboard },
         { view: "Approvals", icon: ClipboardCheck, badge: sidebarBadge("management_approvals") },
         { view: "Leads", icon: ClipboardCheck },
+        { view: "Quotation Costing Overview", icon: ReceiptText },
+        { view: "Price Quotations", icon: FileText },
       ],
     },
     {
       label: "Operations",
       items: [
-        { view: "Price Quotations", icon: FileText },
-        { view: "Quotation Costing Overview", icon: ReceiptText },
+        { view: "Production", icon: Boxes },
+        { view: "BM Payroll", icon: ClipboardList },
+        { view: "Labor Payment Summary", icon: ClipboardList },
       ],
     },
     {
-      label: "Finance",
-      items: managementFinanceItems,
+      label: "Accounting & Finance",
+      items: [
+        ...managementFinanceItems,
+        { view: "Commissions", icon: PhilippinePeso },
+      ],
     },
     {
-      label: "Business",
+      label: "Company",
       items: [
-        { view: "Commissions", icon: PhilippinePeso },
         { view: "Supplier's List", icon: UsersRound },
         { view: "Announcements", icon: MessageSquareText },
         { view: "Policy", icon: ScrollText },
@@ -29777,7 +29777,7 @@ export function HuswellWorkspace({
       ],
     },
   ];
-  if (canViewProduction && !navBase.some((group) => group.items.some((item) => item.view === "Production"))) {
+  if (canViewProduction && !isManagementRole && !navBase.some((group) => group.items.some((item) => item.view === "Production"))) {
     const productionGroup = navBase.find((group) =>
       ["Operations", "Project operations", "Lead & Costing", "Finance"].includes(group.label),
     );
@@ -29819,11 +29819,6 @@ export function HuswellWorkspace({
       ),
     }))
     .filter((group) => group.items.length > 0);
-  useEffect(() => {
-    if (isManagementRole && financeViewsForRole.includes(active)) {
-      setFinanceMenuOpen(true);
-    }
-  }, [active, financeViewsForRole, isManagementRole]);
   const pageHeader: Record<View, { title: string; detail: string }> = {
     Dashboard: {
       title: isProjectOfficerRole(role) ? "KPI Dashboard" : "Dashboard",
@@ -30409,6 +30404,10 @@ export function HuswellWorkspace({
             ? "Leads"
         : isManagementRole && view === "Supplier's List"
             ? "Suppliers"
+        : isManagementRole && view === "Production"
+              ? "Production"
+        : isManagementRole && view === "Finance Monitoring"
+              ? "Finance Status"
         : view === "Production"
               ? "Production Monitoring"
               : view === "Finance Overview"
@@ -30543,49 +30542,18 @@ export function HuswellWorkspace({
           </div>
         )}
         <nav className="sidebar-scroll flex-1 space-y-px overflow-y-auto">
-          {nav.map((group) => {
-            const isFinanceGroup = isManagementRole && group.label === "Finance";
-            const financeGroupActive = group.items.some((item) => item.view === active);
-            const financeBadge = group.items.find((item) => item.badge)?.badge;
-            if (isFinanceGroup) {
-              return (
-                <div key={group.label}>
-                  <button
-                    type="button"
-                    onClick={() => setFinanceMenuOpen((current) => !current)}
-                    aria-expanded={financeMenuOpen}
-                    aria-controls="management-finance-sidebar-items"
-                    aria-label="Finance menu"
-                    title="Finance"
-                    className={`${financeGroupActive ? "bg-[var(--color-accent-subtle)] font-medium text-[var(--color-accent-text)]" : "text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-primary)]"} sidebar-item group flex min-h-7 w-full items-center gap-1.5 rounded-[var(--radius-control)] px-2.5 py-0.5 text-left text-[12px] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-accent)] ${sidebarCollapsed ? "lg:justify-center lg:px-2" : ""}`}
-                  >
-                    <Wallet
-                      size={16}
-                      strokeWidth={1.75}
-                      className={`${financeGroupActive ? "text-[var(--color-accent-text)]" : "text-[var(--color-text-tertiary)] group-hover:text-[var(--color-text-tertiary)]"} shrink-0 transition-colors`}
-                    />
-                    <span className={`min-w-0 flex-1 truncate ${sidebarCollapsed ? "lg:hidden" : ""}`}>Finance</span>
-                    {financeBadge ? <span aria-hidden="true" className="sidebar-badge min-w-5 rounded-full bg-[var(--color-accent-subtle)] px-1.5 py-0.5 text-center text-[10px] font-semibold text-[var(--color-accent-text)]">{financeBadge > 99 ? "99+" : financeBadge}</span> : null}
-                    <span className={sidebarCollapsed ? "lg:hidden" : ""} aria-hidden="true">
-                      {financeMenuOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                    </span>
-                  </button>
-                  {financeMenuOpen && (
-                    <div id="management-finance-sidebar-items" className={`mt-px space-y-px border-l border-[var(--color-border)] pl-2 ${sidebarCollapsed ? "lg:hidden" : ""}`}>
-                      {group.items.map((item) => renderSidebarItem(item))}
-                    </div>
-                  )}
-                </div>
-              );
-            }
-            return (
-              <div key={group.label}>
-                <div className="space-y-px">
-                  {group.items.map((item) => renderSidebarItem(item))}
-                </div>
+          {nav.map((group) => (
+            <div key={group.label}>
+              {isManagementRole && (
+                <p className={`px-2.5 pb-0.5 pt-3 text-[10px] font-semibold uppercase tracking-wide text-[var(--color-text-tertiary)] ${sidebarCollapsed ? "lg:hidden" : ""}`}>
+                  {group.label}
+                </p>
+              )}
+              <div className="space-y-px">
+                {group.items.map((item) => renderSidebarItem(item))}
               </div>
-            );
-          })}
+            </div>
+          ))}
         </nav>
         <div className="mt-3 border-t border-[var(--color-border)] pt-3">
           {canEditOwnProfile && !isManagementRole && (

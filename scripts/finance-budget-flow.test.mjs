@@ -250,9 +250,9 @@ test("GM and Accounting & Finance navigation expose the simplified Finance workf
   const managementEnd = mainWorkspace.indexOf('] : role === "accountant" ?', managementStart);
   assert.ok(managementStart >= 0 && managementEnd > managementStart);
   const managementNav = mainWorkspace.slice(managementStart, managementEnd);
-  assert.match(managementNav, /label: "Finance"/);
-  assert.match(managementNav, /label: "Business"/);
-  assert.doesNotMatch(managementNav, /label: "Business"[\s\S]*\.\.\.managementFinanceItems/);
+  assert.match(managementNav, /label: "Accounting & Finance"/);
+  assert.match(managementNav, /label: "Company"/);
+  assert.doesNotMatch(managementNav, /label: "Company"[\s\S]*\.\.\.managementFinanceItems/);
   const managementFinanceStart = mainWorkspace.indexOf('const managementFinanceItems');
   const managementFinanceEnd = mainWorkspace.indexOf('const navBase', managementFinanceStart);
   assert.ok(managementFinanceStart >= 0 && managementFinanceEnd > managementFinanceStart);
@@ -262,9 +262,6 @@ test("GM and Accounting & Finance navigation expose the simplified Finance workf
   assert.match(mainWorkspace, /Finance Approvals/);
   assert.doesNotMatch(mainWorkspace.slice(managementFinanceStart, managementFinanceEnd), /Finance Accounts|Finance Supplier Costing|Finance Payables/);
   assert.match(mainWorkspace, /Finance Transactions/);
-  assert.match(mainWorkspace, /financeMenuOpen/);
-  assert.match(mainWorkspace, /management-finance-sidebar-items/);
-  assert.match(mainWorkspace, /aria-expanded=\{financeMenuOpen\}/);
 });
 
 test("direct Finance routes preserve the same role boundary", () => {
