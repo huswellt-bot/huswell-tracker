@@ -382,3 +382,18 @@ test("quotation costing reads use one guarded helper per costing table", () => {
   assert.match(costingMigration, /private\.can_read_price_quotation_costing\(/);
   assert.match(costingMigration, /grant execute on function private\.can_read_price_quotation_costing\(uuid, uuid\)\s+to authenticated/);
 });
+
+test("Adding a Production project saves its due date together with the added marker", () => {
+  const migration = readFileSync(
+    join(root, "supabase", "migrations", "20261217024459_fix_add_production_project_due_date.sql"),
+    "utf8",
+  );
+  const insert = migration.match(/insert into public\.production_jobs \([\s\S]*?returning id into v_job_id;/)?.[0] ?? "";
+  const update = migration.match(/update public\.production_jobs\s+set [\s\S]*?where id = v_job\.id/)?.[0] ?? "";
+  for (const statement of [insert, update]) {
+    assert.match(statement, /production_added_at/);
+    assert.match(statement, /production_project_due_date/);
+  }
+  assert.doesNotMatch(migration, /public\.add_production_operator_project\(p_organization_id, p_quotation_id\)/);
+  assert.doesNotMatch(migration, /drop constraint/);
+});
