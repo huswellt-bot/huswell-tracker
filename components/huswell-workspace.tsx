@@ -21499,13 +21499,11 @@ function ProductionOperator({
   notice,
   canEdit = true,
   canViewPaymentDetails = canEdit,
-  onOpenLaborPaymentSummary,
 }: {
   orgId: string;
   notice: (message: string) => void;
   canEdit?: boolean;
   canViewPaymentDetails?: boolean;
-  onOpenLaborPaymentSummary?: () => void;
 }) {
   const [projects, setProjects] = useState<ProductionOperatorProject[]>([]);
   const [loading, setLoading] = useState(true);
@@ -22785,12 +22783,6 @@ function ProductionOperator({
           : "View-only access. Review production projects, remarks, details, and quotation PDFs."}
         action={(
           <div className="flex flex-wrap justify-end gap-2">
-            {onOpenLaborPaymentSummary ? (
-              <Button secondary compact onClick={onOpenLaborPaymentSummary}>
-                <ClipboardList size={14} />
-                Labor Payment Summary
-              </Button>
-            ) : null}
             {canEdit ? (
               <Button
                 compact
@@ -25619,31 +25611,39 @@ function BoxMakerPayroll({
             {visibleProjects.length ? (
               <>
                 <p className="border-b border-[var(--color-border)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)] sm:hidden">Swipe horizontally to view all project columns.</p>
-                <Table labels={["Project", "Client / Company", "Box Makers", "Forms", "Requested", "Paid", "Last Cashout", "Status", "Action"]} minWidth={1250}>
+                <Table labels={["Project", "Box Makers", "Paid / Requested", "Status", "Action"]} alignRightLabels={["Paid / Requested"]} minWidth={700}>
                 {visibleProjects.map((project) => (
                   <tr key={project.production_job_id}>
-                    <td className="px-4 py-3">
-                      <p className="font-semibold">{project.project_name}</p>
-                      <p className="text-[10px] text-[var(--color-text-secondary)]">{project.quotation_no}</p>
-                      {project.control_numbers ? <p className="max-w-56 truncate text-[10px] text-[var(--color-text-secondary)]" title={project.control_numbers}>{project.control_numbers}</p> : null}
+                    <td className="px-4 py-2.5">
+                      <div className="mx-auto max-w-60">
+                        <p className="truncate font-semibold" title={project.project_name}>{project.project_name}</p>
+                        <p className="truncate text-[10px] text-[var(--color-text-secondary)]" title={[project.quotation_no, project.client_name, project.company_name].filter(Boolean).join(" · ")}>
+                          {project.quotation_no}
+                          <ClientCompanyNames
+                            className="[&>span]:inline [&>span]:before:mx-1 [&>span]:before:content-['·']"
+                            clientName={project.client_name}
+                            companyName={project.company_name}
+                            emptyLabel=""
+                            excludeNames={[project.project_name, project.quotation_no]}
+                          />
+                        </p>
+                      </div>
                     </td>
-                    <td className="px-4 py-3">
-                      <ClientCompanyNames
-                        clientName={project.client_name}
-                        companyName={project.company_name}
-                        excludeNames={[project.project_name, project.quotation_no]}
-                      />
+                    <td className="px-4 py-2.5">
+                      <div className="mx-auto max-w-40">
+                        <p className="truncate" title={project.box_maker_names}>{project.box_maker_names || project.box_maker_count}</p>
+                        <p className="text-[10px] text-[var(--color-text-secondary)]">{project.form_count} {project.form_count === 1 ? "form" : "forms"}</p>
+                      </div>
                     </td>
-                    <td className="px-4 py-3 text-center tabular-nums">
-                      <span>{project.box_maker_count}</span>
-                      {project.box_maker_names ? <span className="mt-1 block max-w-40 truncate text-[10px] font-normal text-[var(--color-text-secondary)]" title={project.box_maker_names}>{project.box_maker_names}</span> : null}
+                    <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums">
+                      <p className="font-medium">{peso.format(project.total_paid)}</p>
+                      <p className="text-[10px] text-[var(--color-text-secondary)]">of {peso.format(project.total_requested)}</p>
                     </td>
-                    <td className="px-4 py-3 text-center tabular-nums">{project.form_count}</td>
-                    <td className="px-4 py-3 text-right font-medium tabular-nums">{peso.format(project.total_requested)}</td>
-                    <td className="px-4 py-3 text-right font-medium tabular-nums">{peso.format(project.total_paid)}</td>
-                    <td className="px-4 py-3 text-[var(--color-text-secondary)]">{project.last_cashout_date ? day(project.last_cashout_date) : "-"}</td>
-                    <td className="px-4 py-3"><Status value={statusLabel(project.status)} /></td>
-                    <td className="px-4 py-3 text-center"><TableActions><ActionIcon label="Open" confirm={false} onClick={() => void openProject(project)}><Eye size={15} aria-hidden="true" /></ActionIcon></TableActions></td>
+                    <td className="px-4 py-2.5">
+                      <Status value={statusLabel(project.status)} />
+                      {project.last_cashout_date ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">Cashout {day(project.last_cashout_date)}</p> : null}
+                    </td>
+                    <td className="px-4 py-2.5 text-center"><TableActions><ActionIcon label="Open" confirm={false} onClick={() => void openProject(project)}><Eye size={15} aria-hidden="true" /></ActionIcon></TableActions></td>
                   </tr>
                 ))}
                 </Table>
@@ -30138,7 +30138,6 @@ export function HuswellWorkspace({
           notice={setMessage}
           canEdit={canEditProduction}
           canViewPaymentDetails={canViewProductionPaymentDetails}
-          onOpenLaborPaymentSummary={() => navigate("Labor Payment Summary")}
         />
       ) : (
         <Panel
