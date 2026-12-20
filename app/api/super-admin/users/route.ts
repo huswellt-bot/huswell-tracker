@@ -248,7 +248,7 @@ async function checkPermissionTable(
   return {
     status: missing ? 409 : 500,
     message: missing
-      ? "The required production permission migration is not installed yet. Apply the database migration before enabling this permission."
+      ? "This permission isn't ready yet. Please contact your administrator."
       : error.message,
   };
 }
@@ -292,7 +292,7 @@ export async function GET() {
     return json(
       {
         error:
-          "User management is not configured. Add SUPABASE_SERVICE_ROLE_KEY to the server environment.",
+          "Managing users isn't set up yet. Please contact your administrator.",
       },
       500,
     );
@@ -478,7 +478,7 @@ export async function POST(request: Request) {
     return json(
       {
         error:
-          "User management is not configured. Add SUPABASE_SERVICE_ROLE_KEY to the server environment.",
+          "Managing users isn't set up yet. Please contact your administrator.",
       },
       500,
     );
@@ -548,7 +548,7 @@ export async function POST(request: Request) {
       .limit(1);
     if (capabilityTableCheck.error && isMissingMemberCapabilityTable(capabilityTableCheck.error))
       return json(
-        { error: "Apply the supplier list management migration before enabling this permission." },
+        { error: "This permission isn't ready yet. Please contact your administrator." },
         409,
       );
     if (capabilityTableCheck.error)
@@ -563,7 +563,7 @@ export async function POST(request: Request) {
       .limit(1);
     if (capabilityTableCheck.error && isMissingMemberCapabilityTable(capabilityTableCheck.error))
       return json(
-        { error: "Apply the Printing reviewer migration before enabling this permission." },
+        { error: "This permission isn't ready yet. Please contact your administrator." },
         409,
       );
     if (capabilityTableCheck.error)
@@ -701,7 +701,7 @@ async function getManagedUser(organizationId: string, userId: string) {
       admin: null,
       role: null,
       error:
-        "User management is not configured. Add SUPABASE_SERVICE_ROLE_KEY to the server environment.",
+        "Managing users isn't set up yet. Please contact your administrator.",
     };
   const { data: membership, error } = await admin
     .from("organization_members")
@@ -917,7 +917,7 @@ export async function PATCH(request: Request) {
       .limit(1);
     if (capabilityTableError && isMissingMemberCapabilityTable(capabilityTableError))
       return json(
-        { error: "Apply the Printing reviewer migration before enabling this permission." },
+        { error: "This permission isn't ready yet. Please contact your administrator." },
         409,
       );
     if (capabilityTableError)
@@ -1100,6 +1100,6 @@ export async function DELETE(request: Request) {
   if (error) return json({ error: error.message }, 500);
   return Response.json({
     message:
-      "User account deactivated and removed from this workspace. Workflow history was retained.",
+      "The account was turned off and removed. Its past records are kept.",
   });
 }

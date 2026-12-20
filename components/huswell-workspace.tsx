@@ -1,6 +1,9 @@
 "use client";
 /* eslint-disable @typescript-eslint/no-unused-vars, react-hooks/set-state-in-effect, @next/next/no-location-assign-relative-destination, @next/next/no-img-element */
 
+import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
+import { TableActions, ActionIcon } from "@/components/ui/table-actions";
+import { friendlyMessage } from "@/lib/friendly-message";
 import {
   Dispatch,
   type InputHTMLAttributes,
@@ -79,6 +82,8 @@ import {
   TrendingUp,
   Unlock,
   Undo2,
+  Eraser,
+  UserPlus,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
@@ -103,6 +108,7 @@ import { FileUploadControl } from "@/components/ui/file-upload-control";
 import { LoadingState } from "@/components/ui/loading-state";
 import { MultiSelect, parseMultiSelectValue } from "@/components/ui/multi-select";
 import { NumberInput } from "@/components/ui/number-input";
+import { RowActionsMenu } from "@/components/ui/row-actions-menu";
 import { NotificationDialog } from "@/components/ui/notification-dialog";
 import { ClientCompanyNames, ProjectIdentity } from "@/components/ui/client-company-names";
 import { SearchableLeadSelect, type SearchableLeadOption } from "@/components/ui/searchable-lead-select";
@@ -1352,7 +1358,7 @@ function WorkspaceListFilters({
       )}
       {!month && <span className="text-[11px] text-[#8b92a1]">All months</span>}
       {hasFilters && (
-        <Button secondary onClick={onClear}>
+        <Button secondary onClick={onClear}><Eraser size={14} className="button-icon" aria-hidden="true" />
           Clear filters
         </Button>
       )}
@@ -2909,115 +2915,6 @@ function Button({
   );
 }
 
-function ConfirmationDialog({
-  open,
-  title = "Confirm action",
-  description = "Are you sure you want to continue?",
-  zIndexClassName = "z-[70]",
-  onCancel,
-  onConfirm,
-}: {
-  open: boolean;
-  title?: string;
-  description?: string;
-  zIndexClassName?: string;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  if (!open) return null;
-  return (
-    <div
-      className={`fixed inset-0 ${zIndexClassName} grid place-items-center bg-[var(--color-overlay)] p-4`}
-      role="presentation"
-    >
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="confirmation-title"
-        className="w-full max-w-sm min-w-0 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 shadow-none"
-      >
-        <h2
-          id="confirmation-title"
-          className="min-w-0 break-words text-[16px] font-semibold text-[var(--color-text-primary)]"
-        >
-          {title}
-        </h2>
-        <p className="mt-1.5 min-w-0 whitespace-normal break-words [overflow-wrap:anywhere] text-[13px] leading-[1.45] text-[var(--color-text-secondary)]">
-          {description}
-        </p>
-        <div className="mt-4 flex justify-end gap-2">
-          <Button secondary onClick={onCancel}>
-            Cancel
-          </Button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            className="inline-flex min-h-8 items-center rounded-[var(--radius-control)] bg-[var(--color-accent)] px-3 text-[13px] font-medium text-[var(--color-on-accent)] transition-colors hover:bg-[var(--color-accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-accent)]"
-          >
-            Confirm
-          </button>
-        </div>
-      </section>
-    </div>
-  );
-}
-
-function ActionIcon({
-  label,
-  children,
-  onClick,
-  disabled = false,
-  loading = false,
-  tone = "primary",
-  confirm = true,
-  confirmationDescription,
-  className = "",
-}: {
-  label: string;
-  children: ReactNode;
-  onClick: () => void;
-  disabled?: boolean;
-  loading?: boolean;
-  tone?: "primary" | "green" | "amber" | "red";
-  confirm?: boolean;
-  confirmationDescription?: string;
-  className?: string;
-}) {
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const colors = {
-    primary: "table-action",
-    green: "table-action table-action--success",
-    amber: "table-action table-action--warning",
-    red: "table-action table-action--danger",
-  };
-  return (
-    <>
-      <FixedIconTooltip label={label}>
-        <button
-          type="button"
-          onClick={() => (confirm ? setConfirmOpen(true) : onClick())}
-          disabled={disabled || loading}
-          aria-busy={loading || undefined}
-          aria-label={label}
-          className={`disabled:cursor-not-allowed disabled:opacity-50 ${colors[tone]} ${className}`}
-        >
-          {loading ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : children}
-        </button>
-      </FixedIconTooltip>
-      {confirm && <ConfirmationDialog
-        open={confirmOpen}
-        title="Confirm action"
-        description={confirmationDescription ?? `Are you sure you want to ${label.charAt(0).toLowerCase()}${label.slice(1)}?`}
-        onCancel={() => setConfirmOpen(false)}
-        onConfirm={() => {
-          setConfirmOpen(false);
-          onClick();
-        }}
-      />}
-    </>
-  );
-}
-
 function NoteAction({
   label = "View note",
   onClick,
@@ -3086,7 +2983,7 @@ function NoteDialog({
           {note.trim() || emptyText}
         </div>
         <div className="mt-5 flex justify-end">
-          <Button secondary onClick={onClose}>
+          <Button secondary onClick={onClose}><X size={14} className="button-icon" aria-hidden="true" />
             Close
           </Button>
         </div>
@@ -3191,7 +3088,7 @@ function LeadRemarkDialog({
           </div>
         )}
         <div className="mt-5 flex justify-end gap-2">
-          <Button secondary onClick={onClose} disabled={saving}>
+          <Button secondary onClick={onClose} disabled={saving}><X size={14} className="button-icon" aria-hidden="true" />
             Close
           </Button>
           {canEdit && (
@@ -4235,7 +4132,7 @@ function LeadCoordinatorTransferredLeads({
             />
           </label>
           {monthFilter && (
-            <Button secondary onClick={() => setMonthFilter("")}>
+            <Button secondary onClick={() => setMonthFilter("")}><CalendarDays size={14} className="button-icon" aria-hidden="true" />
               All months
             </Button>
           )}
@@ -4417,7 +4314,7 @@ function PricingOfficerActiveEndorsements({
             />
           </label>
           {monthFilter && (
-            <Button secondary onClick={() => setMonthFilter("")}>
+            <Button secondary onClick={() => setMonthFilter("")}><CalendarDays size={14} className="button-icon" aria-hidden="true" />
               All months
             </Button>
           )}
@@ -5475,7 +5372,7 @@ function Dialog({
         </div>
         {children}
         <div className="mt-4 flex justify-end gap-2">
-          <Button secondary onClick={close}>
+          <Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />
             Cancel
           </Button>
           <button
@@ -5485,7 +5382,7 @@ function Dialog({
             style={{ fontSize: "var(--font-size-body)", lineHeight: "var(--line-height-body)" }}
             className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-[#c43b43] px-2.5 text-[12px] font-semibold text-white hover:bg-[#ab3038] disabled:opacity-50"
           >
-            {saving && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
+            {saving && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}<Save size={14} className="button-icon" aria-hidden="true" />
             {saving ? "Saving…" : saveLabel}
           </button>
         </div>
@@ -5870,7 +5767,7 @@ function LeadImportDialog({
 
         <footer className="mt-4 flex flex-wrap items-center justify-end gap-2">
           <p className="mr-auto text-[11px] text-[#8b92a1]">Only new Leads will be added.</p>
-          <Button secondary onClick={close} disabled={loading || saving}>
+          <Button secondary onClick={close} disabled={loading || saving}><X size={14} className="button-icon" aria-hidden="true" />
             Cancel
           </Button>
           <button
@@ -5878,7 +5775,7 @@ function LeadImportDialog({
             onClick={() => void importLeads()}
             disabled={!preview || preview.ready_count <= 0 || loading || saving}
             className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-[#c43b43] px-3 text-[12px] font-semibold text-white transition-colors hover:bg-[#ab3038] disabled:cursor-not-allowed disabled:opacity-50"
-          >
+          ><Upload size={14} className="button-icon" aria-hidden="true" />
             {saving && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
             {saving ? "Importing..." : `Import ${preview?.ready_count ?? 0} Leads`}
           </button>
@@ -7177,7 +7074,7 @@ function Records({
         ? leadEndorsementAttachmentByLeadId.get(text(row.id, ""))
         : null;
     return (
-    <td className="whitespace-nowrap px-5 py-3">
+    <td className="whitespace-nowrap px-5 py-3"><TableActions>
       <div className="flex gap-2">
         {canMarkLeadContacted(row) && (
           <ActionIcon
@@ -7315,7 +7212,7 @@ function Records({
             confirm={canDeleteLead(row)}
             confirmationDescription={
               canDeleteLead(row)
-                ? "This permanently deletes the Lead and every linked quotation, invoice, payment, production record, stock-in, project schedule, and related request. This cannot be undone."
+                ? "Delete this Lead? Its quotations, invoices, payments, production records, schedules and requests will also be deleted. This cannot be undone."
                 : undefined
             }
           >
@@ -7342,7 +7239,7 @@ function Records({
             </ActionIcon>
           )}
       </div>
-    </td>
+    </TableActions></td>
     );
   };
   if (isLeadChangeRequestsPage && onLeadModeChange) {
@@ -7403,7 +7300,7 @@ function Records({
                       setLeadChangeQuery("");
                       setLeadChangeStatus("all");
                     }}
-                  >
+                  ><Eraser size={14} className="button-icon" aria-hidden="true" />
                     Clear filters
                   </Button>
                 )}
@@ -7439,7 +7336,7 @@ function Records({
                           <td className="px-5 py-3"><Status value={request.status} /></td>
                           <td className="px-5 py-3">{renderRecordNote("Your note", display.projectName, request.request_note)}</td>
                           <td className="px-5 py-3">{renderRecordNote("General Manager note", display.projectName, request.decision_note)}</td>
-                          <td className="px-5 py-3">
+                          <td className="px-5 py-3"><TableActions>
                             {text(request.status) === "pending" && (
                               <ActionIcon
                                 label="Unsubmit lead change"
@@ -7462,7 +7359,7 @@ function Records({
                                 <Pencil size={15} />
                               </ActionIcon>
                             )}
-                          </td>
+                          </TableActions></td>
                         </tr>
                       );
                     })}
@@ -7506,7 +7403,7 @@ function Records({
                   <td className="px-4 py-3">{day(request.submitted_at)}</td>
                   <td className="px-4 py-3"><Status value={request.status} /></td>
                   <td className="px-4 py-3">{renderRecordNote("General Manager note", text(project?.project_name, "Project edit"), request.decision_note)}</td>
-                  <td className="px-4 py-3">
+                  <td className="px-4 py-3"><TableActions>
                     {text(request.status) === "pending" && (
                       <ActionIcon
                         label="Unsubmit project edit"
@@ -7519,7 +7416,7 @@ function Records({
                         <RotateCcw size={15} />
                       </ActionIcon>
                     )}
-                  </td>
+                  </TableActions></td>
                 </tr>
               );
             })}
@@ -7538,7 +7435,7 @@ function Records({
               <p className="text-[12px] text-[#687386]">
                 {ownLeadChangeRequests.length} request{ownLeadChangeRequests.length === 1 ? "" : "s"} · {ownLeadChangeRequests.filter((request) => text(request.status, "") === "pending").length} pending
               </p>
-              <Button secondary onClick={() => onLeadModeChange("lead_change_requests")}>
+              <Button secondary onClick={() => onLeadModeChange("lead_change_requests")}><Eye size={14} className="button-icon" aria-hidden="true" />
                 View change requests
               </Button>
             </div>
@@ -7739,7 +7636,7 @@ function Records({
                   setMonthFilter("");
                   setPage(0);
                 }}
-              >
+              ><CalendarDays size={14} className="button-icon" aria-hidden="true" />
                 All months
               </Button>
               {leadOfficerDistribution.length > 0 && (
@@ -9260,7 +9157,7 @@ function QuotationPaymentDialog({
             {feedback && !noteRequest && (
               <div role="alert" className={`mb-4 flex items-start gap-2 rounded-[6px] border px-3 py-2.5 text-[12px] ${feedback.tone === "error" ? "border-[#f2b8b5] bg-[#fff5f4] text-[#b42318]" : "border-[#b7dfc5] bg-[#f1fbf4] text-[#176b40]"}`}>
                 {feedback.tone === "error" ? <XCircle size={15} className="mt-0.5 shrink-0" /> : <Check size={15} className="mt-0.5 shrink-0" />}
-                <span>{feedback.message}</span>
+                <span>{friendlyMessage(feedback.message)}</span>
               </div>
             )}
 
@@ -9307,7 +9204,7 @@ function QuotationPaymentDialog({
                 <label className="text-[12px] font-medium text-[#202938]">Received into account<SearchableSelect options={paymentAccountSelectOptions} value={paymentValues.finance_account_id} onChange={(value) => setPaymentValues((current) => ({ ...current, finance_account_id: value }))} placeholder={paymentAccountsLoading ? "Loading accounts..." : "Choose receiving account"} searchPlaceholder="Search receiving accounts" noResultsLabel="No matching receiving accounts." ariaLabel="Receiving Finance account" required clearable={false} disabled={paymentAccountsLoading || paymentAccountOptions.length === 0} className="mt-1" /><span className="mt-1 block text-[10px] font-normal text-[#8b92a1]">{paymentAccountsLoading ? "Loading active Finance accounts..." : paymentAccountOptions.length === 0 && quotationPaymentTermsOption(liveQuote.payment_terms_option) === "pdc_50_50" && paymentValues.payment_kind === "full_payment" ? "No active Finance account is mapped to Check/PDC." : "Only active accounts added by Internal Finance are shown."}</span></label>
                 <label className="text-[12px] font-medium text-[#202938] sm:col-span-2">Reference number (optional)<input value={paymentValues.reference_no} onChange={(event) => setPaymentValues((current) => ({ ...current, reference_no: event.target.value }))} className="input mt-1" placeholder="Receipt or transaction reference" /></label>
                 <div className="text-[12px] font-medium text-[#202938] sm:col-span-2"><span className="mb-1 block">Receipt image</span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose payment receipt image" className="mt-1" emptyLabel={editingPaymentId ? "Choose replacement receipt image" : "Choose receipt image"} files={paymentFile ? [paymentFile] : []} onFilesSelected={(files) => setPaymentFile(files[0] ?? null)} /></div>
-                <div className="flex justify-end gap-2 border-t border-[#edf0f5] pt-3 sm:col-span-2 lg:col-span-4"><Button secondary disabled={saving} onClick={resetPaymentForm}>Cancel</Button><Button loading={saving} disabled={saving || !selectedPaymentAccount || !paymentAccountOptions.some((account) => account.id === selectedPaymentAccount.id)} onClick={() => void savePayment()}><Send size={13} /> {editingPaymentId ? "Resubmit receipt" : "Submit receipt"}</Button></div>
+                <div className="flex justify-end gap-2 border-t border-[#edf0f5] pt-3 sm:col-span-2 lg:col-span-4"><Button secondary disabled={saving} onClick={resetPaymentForm}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button><Button loading={saving} disabled={saving || !selectedPaymentAccount || !paymentAccountOptions.some((account) => account.id === selectedPaymentAccount.id)} onClick={() => void savePayment()}><Send size={13} /> {editingPaymentId ? "Resubmit receipt" : "Submit receipt"}</Button></div>
               </div>}
             </section>}
 
@@ -9349,20 +9246,20 @@ function QuotationPaymentDialog({
                           <span className="text-[11px] text-[#8b92a1]">-</span>
                         )}
                       </td>
-                      <td className="min-w-44 px-3 py-2.5">
+                      <td className="min-w-44 px-3 py-2.5"><TableActions>
                         {canSubmit && status === "revision_requested" ? (
-                          <button type="button" disabled={working || saving} onClick={() => openPaymentForm(payment)} className="inline-flex min-h-7 items-center gap-1 rounded-[6px] border border-[#d6b467] bg-white px-2.5 text-[11px] font-semibold text-[#8a5a00] transition-colors hover:bg-[#fff8e9] disabled:cursor-not-allowed disabled:opacity-50"><Pencil size={13} /> Edit &amp; resubmit</button>
+                          <ActionIcon label="Edit & resubmit" confirm={false} disabled={working || saving} onClick={() => openPaymentForm(payment)}><Pencil size={15} aria-hidden="true" /></ActionIcon>
                         ) : canReviewPayment(payment) && status === "pending" ? (
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <button type="button" disabled={working} onClick={() => void reviewPayment(payment, "verified")} className="inline-flex min-h-7 items-center gap-1 rounded-[6px] bg-[#218b55] px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#176b40] disabled:cursor-not-allowed disabled:opacity-50"><Check size={13} /> Verify</button>
-                            <button type="button" disabled={working} onClick={() => openNoteRequest(payment, "return")} className="inline-flex min-h-7 items-center gap-1 rounded-[6px] border border-[#d6b467] bg-white px-2.5 text-[11px] font-semibold text-[#8a5a00] transition-colors hover:bg-[#fff8e9] disabled:cursor-not-allowed disabled:opacity-50"><Undo2 size={13} /> Return for correction</button>
+                            <ActionIcon label="Verify" confirm={false} disabled={working} onClick={() => void reviewPayment(payment, "verified")}><Check size={15} aria-hidden="true" /></ActionIcon>
+                            <ActionIcon label="Return for correction" confirm={false} disabled={working} onClick={() => openNoteRequest(payment, "return")}><Undo2 size={15} aria-hidden="true" /></ActionIcon>
                           </div>
                         ) : isInternalFinanceRole(role) && status === "verified" ? (
-                          <button type="button" disabled={working} onClick={() => openNoteRequest(payment, "reverse")} className="inline-flex min-h-7 items-center gap-1 rounded-[6px] border border-[#e3a7a2] bg-white px-2.5 text-[11px] font-semibold text-[#b42318] transition-colors hover:bg-[#fff5f4] disabled:cursor-not-allowed disabled:opacity-50"><RotateCcw size={13} /> Undo verification</button>
+                          <ActionIcon label="Undo verification" confirm={false} disabled={working} onClick={() => openNoteRequest(payment, "reverse")}><RotateCcw size={15} aria-hidden="true" /></ActionIcon>
                         ) : (
                           <span className="text-[11px] text-[#8b92a1]">{status === "pending" ? (!allowReview && isInternalFinanceRole(role) ? "Review in Finance > Pending approvals" : "Awaiting Internal Finance confirmation") : status === "revision_requested" ? "Awaiting External Finance correction" : text(payment.verified_at ?? payment.reversed_at, "-")}</span>
                         )}
-                      </td>
+                      </TableActions></td>
                     </tr>;
                   })}
                 </Table>
@@ -9370,7 +9267,7 @@ function QuotationPaymentDialog({
             </section>
           </div>
           <footer className="flex justify-end border-t border-[#e1e6ee] px-4 py-3 sm:px-5">
-            <Button secondary disabled={saving || Boolean(workingPaymentId)} onClick={close}>Close</Button>
+            <Button secondary disabled={saving || Boolean(workingPaymentId)} onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Close</Button>
           </footer>
         </section>
       </div>
@@ -9392,10 +9289,10 @@ function QuotationPaymentDialog({
               <button type="button" onClick={closeNoteRequest} disabled={noteDialogBusy} aria-label="Close payment review note" className="grid size-8 place-items-center rounded-[6px] text-[#687386] hover:bg-[#f0f3f7] disabled:cursor-not-allowed disabled:opacity-50"><X size={18} /></button>
             </div>
             <p className="mt-4 text-[12px] leading-[1.45] text-[#687386]">{noteRequest.action === "return" ? "Explain what External Finance must correct. The receipt will remain outside Cash In until it is resubmitted and verified." : "Use this only when a previously verified receipt was invalidated, refunded, or entered incorrectly. Its amount will stop counting toward Verified Paid."}</p>
-            {feedback && <div role="alert" className={`mt-4 flex items-start gap-2 rounded-[6px] border px-3 py-2.5 text-[12px] ${feedback.tone === "error" ? "border-[#f2b8b5] bg-[#fff5f4] text-[#b42318]" : "border-[#b7dfc5] bg-[#f1fbf4] text-[#176b40]"}`}><XCircle size={15} className="mt-0.5 shrink-0" /><span>{feedback.message}</span></div>}
+            {feedback && <div role="alert" className={`mt-4 flex items-start gap-2 rounded-[6px] border px-3 py-2.5 text-[12px] ${feedback.tone === "error" ? "border-[#f2b8b5] bg-[#fff5f4] text-[#b42318]" : "border-[#b7dfc5] bg-[#f1fbf4] text-[#176b40]"}`}><XCircle size={15} className="mt-0.5 shrink-0" /><span>{friendlyMessage(feedback.message)}</span></div>}
             <label className="mt-4 block text-[12px] font-medium text-[#202938]">Reason<textarea autoFocus rows={4} value={noteValue} onChange={(event) => { setNoteValue(event.target.value); if (feedback?.tone === "error") setFeedback(null); }} className="input mt-1 min-h-[96px] resize-y" placeholder={noteRequest.action === "return" ? "Explain what must be corrected" : "Reason for undoing the verification"} /></label>
             <div className="mt-5 flex justify-end gap-2 border-t border-[#e1e6ee] pt-3">
-              <Button secondary disabled={noteDialogBusy} onClick={closeNoteRequest}>Cancel</Button>
+              <Button secondary disabled={noteDialogBusy} onClick={closeNoteRequest}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
               <button type="button" disabled={noteDialogBusy} onClick={() => void submitNoteRequest()} className="inline-flex min-h-8 items-center gap-1.5 rounded-[6px] bg-[#a76605] px-3 text-[13px] font-medium text-white transition-colors hover:bg-[#8a5a00] disabled:cursor-not-allowed disabled:opacity-50">{noteDialogBusy && <LoaderCircle size={14} className="animate-spin" />}{noteRequest.action === "return" ? <><Undo2 size={14} /> Return for correction</> : <><RotateCcw size={14} /> Undo verification</>}</button>
             </div>
           </section>
@@ -9435,7 +9332,7 @@ function QuotationPaymentDialog({
             </label>
             {text(accountRequest.payment.payment_kind) === "full_payment" && quotationPaymentTermsOption(liveQuote.payment_terms_option) === "pdc_50_50" && <p className="mt-1 text-[10px] text-[#8b92a1]">The remaining balance for this quotation must use a Check/PDC account.</p>}
             <div className="mt-5 flex justify-end gap-2 border-t border-[#e1e6ee] pt-3">
-              <Button secondary disabled={accountSaving} onClick={closeAccountRequest}>Cancel</Button>
+              <Button secondary disabled={accountSaving} onClick={closeAccountRequest}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
               <Button loading={accountSaving} disabled={accountSaving || !accountRequest.accountId || paymentAccountSelectOptionsForKind(text(accountRequest.payment.payment_kind)).length === 0} onClick={() => void saveReceivingAccount()}><Save size={13} /> Save account</Button>
             </div>
           </section>
@@ -9467,7 +9364,7 @@ function QuotationPaymentDialog({
               ))}
             </div>
             <div className="mt-5 flex justify-end border-t border-[#e1e6ee] pt-3">
-              <Button secondary onClick={() => setNotePayment(null)}>Close</Button>
+              <Button secondary onClick={() => setNotePayment(null)}><X size={14} className="button-icon" aria-hidden="true" />Close</Button>
             </div>
           </section>
         </div>
@@ -9660,7 +9557,7 @@ function PaymentMonitoring({
                 <td className="px-5 py-3">{peso.format(summary.verified)}</td>
                 <td className="px-5 py-3">{peso.format(summary.total)}</td>
                 <td className="px-5 py-3">{allRecords[0] ? day(allRecords[0].paid_at ?? allRecords[0].submitted_at ?? allRecords[0].created_at) : "-"}</td>
-                <td className="px-5 py-3"><ActionIcon label={paymentActionLabel} confirm={false} onClick={() => setPaymentQuote(quote)}><ReceiptText size={15} /></ActionIcon></td>
+                <td className="px-5 py-3"><TableActions><ActionIcon label={paymentActionLabel} confirm={false} onClick={() => setPaymentQuote(quote)}><ReceiptText size={15} /></ActionIcon></TableActions></td>
               </tr>;
             })}
           </Table>
@@ -9913,7 +9810,7 @@ function QuotationCostingOverview({
             <option value="approved">Approved</option>
           </select>
           {(costedQuery || costedMonth !== currentMonth() || costedStatus !== "all" || costedOfficerFilter !== "all") && (
-            <Button secondary onClick={() => { setCostedQuery(""); setCostedMonth(currentMonth()); setCostedStatus("all"); setCostedOfficerFilter("all"); }}>
+            <Button secondary onClick={() => { setCostedQuery(""); setCostedMonth(currentMonth()); setCostedStatus("all"); setCostedOfficerFilter("all"); }}><Eraser size={14} className="button-icon" aria-hidden="true" />
               Clear filters
             </Button>
           )}
@@ -9947,7 +9844,7 @@ function QuotationCostingOverview({
                   secondary
                   disabled={generatingCostingPdf}
                   onClick={() => setSelectedCostingIds(new Set())}
-                >
+                ><Eraser size={14} className="button-icon" aria-hidden="true" />
                   Clear selection
                 </Button>
               )}
@@ -9976,13 +9873,13 @@ function QuotationCostingOverview({
                   <td className="px-5 py-3">{text(quote.project_types)}</td>
                   <td className="px-5 py-3"><Status value={quote.status} /></td>
                   <td className="px-5 py-3">{day(quote.pricing_reviewed_at ?? quote.updated_at)}</td>
-                  <td className="px-5 py-3"><span className="flex items-center gap-1">
+                  <td className="px-5 py-3"><TableActions><span className="flex items-center gap-1">
                     {isGeneralManager ? <>
                       <ActionIcon label="View Costing Breakdown PDF" confirm={false} loading={generatingCostingPdf} disabled={generatingCostingPdf} onClick={() => openCostingPdf([quote])}><FileText size={15} /></ActionIcon>
                       <ActionIcon label="Print Costing Breakdown PDF" confirm={false} loading={generatingCostingPdf} disabled={generatingCostingPdf} onClick={() => openCostingPdf([quote], true)}><Printer size={15} /></ActionIcon>
                     </> : <ActionIcon label="View costing computation" confirm={false} onClick={() => setComputationQuote(quote)}><Eye size={15} /></ActionIcon>}
                     {text(quote.status) === "approved" && <><ActionIcon label="View Price Quotation PDF" confirm={false} onClick={() => openPdf(quote)}><FileText size={15} /></ActionIcon><ActionIcon label="Print Price Quotation" confirm={false} onClick={() => openPdf(quote, true)}><Printer size={15} /></ActionIcon></>}
-                  </span></td>
+                  </span></TableActions></td>
                 </tr>
               );
             })}
@@ -10776,7 +10673,7 @@ function ProjectCalendar({
               <td className="px-4 py-2">{isProjectOfficerRole(role) && !schedule.completed_at ? <NumberInput aria-label={`Progress percentage for ${text(schedule.project_name, text(schedule.quotation_no))}`} min="0" max="100" step="0.01" value={projectProgress(schedule).percentage} onChange={(value) => setProgressDrafts((current) => ({ ...current, [text(schedule.id)]: { ...projectProgress(schedule), percentage: value } }))} className="input mt-0 w-20 text-center" /> : `${n(schedule.progress_percentage)}%`}</td>
               <td className="px-4 py-2 text-center"><NoteAction label={isProjectOfficerRole(role) && !schedule.completed_at ? "Edit project remark" : "View project remark"} onClick={() => openRemark(schedule)} /></td>
               {!isProjectOfficerRole(role) && <td className="px-4 py-2">{officerName(schedule)}</td>}
-              <td className="px-4 py-2">
+              <td className="px-4 py-2"><TableActions>
                 {showProjectActions ? <div className="flex items-center gap-1">
                   {isProjectOfficerRole(role) && !schedule.completed_at && <ActionIcon label="Save project progress" tone="green" loading={savingProgressId === text(schedule.id)} disabled={savingProgressId === text(schedule.id)} onClick={() => void saveProgress(schedule)}><Save size={15} /></ActionIcon>}
                   {canRequestScheduleCompletion(schedule) && (
@@ -10823,14 +10720,14 @@ function ProjectCalendar({
                       tone="red"
                       loading={saving}
                       disabled={saving}
-                      confirmationDescription="This permanently deletes the production schedule and its related scheduling requests. Linked quotations, legacy attachments, and the production job are kept. This cannot be undone."
+                      confirmationDescription="Delete this schedule and its requests? The quotation, old files and production job are kept. This cannot be undone."
                       onClick={() => void deleteSchedule(schedule)}
                     >
                       <Trash2 size={15} />
                     </ActionIcon>
                   )}
                 </div> : <span className="text-[#8b92a1]">—</span>}
-              </td>
+              </TableActions></td>
             </tr>;
           })}
         </Table>
@@ -10874,7 +10771,7 @@ function ProjectCalendar({
                 <p className="mt-5 whitespace-pre-wrap break-words text-[13px] leading-6 text-[#303949]">{text(remarkSchedule.progress_remark, "No project remark was added.")}</p>
               )}
               <div className="mt-6 flex justify-end gap-2">
-                <Button secondary onClick={() => setRemarkSchedule(null)}>Close</Button>
+                <Button secondary onClick={() => setRemarkSchedule(null)}><X size={14} className="button-icon" aria-hidden="true" />Close</Button>
                 {isProjectOfficerRole(role) && !remarkSchedule.completed_at && (
                   <Button tone="green" loading={savingProgressId === text(remarkSchedule.id)} disabled={savingProgressId === text(remarkSchedule.id)} onClick={() => void saveRemark()}>
                     <Save size={14} />
@@ -11353,7 +11250,7 @@ function MaterialsList({
           />
         </td>
         <td className="px-4 py-3 text-center text-[12px] text-[#8b92a1]">Available after save</td>
-        <td className="px-4 py-3 align-middle">
+        <td className="px-4 py-3 align-middle"><TableActions>
           <div className="flex items-center justify-center gap-2">
             <ActionIcon
               label="Save material"
@@ -11368,7 +11265,7 @@ function MaterialsList({
               <X size={15} />
             </ActionIcon>
           </div>
-        </td>
+        </TableActions></td>
       </tr>
     );
   };
@@ -11432,7 +11329,7 @@ function MaterialsList({
                 </button> : null}
                 <span className={`${canManage ? "ml-2" : ""} text-[11px] text-[#687386]`}>{material.is_active !== false ? 'Available' : 'Unavailable'}</span>
               </td>
-              <td className="px-4 py-3 text-center">
+              <td className="px-4 py-3 text-center"><TableActions>
                 {canManage && (
                   <div className="flex justify-center gap-2">
                     <ActionIcon
@@ -11454,7 +11351,7 @@ function MaterialsList({
                     </ActionIcon>
                   </div>
                 )}
-              </td>
+              </TableActions></td>
             </tr>
           ),
         )}
@@ -11494,7 +11391,7 @@ function MaterialsList({
               ))}
             </div>
             <div className="mt-5 flex justify-end">
-              <Button secondary onClick={() => setSupplierPickerOpen(false)}>
+              <Button secondary onClick={() => setSupplierPickerOpen(false)}><X size={14} className="button-icon" aria-hidden="true" />
                 Cancel
               </Button>
             </div>
@@ -11752,7 +11649,7 @@ function SuppliersList({
         <td className="px-4 py-3 text-center text-[12px] text-[#8b92a1]">
           Available after save
         </td>
-        <td className="px-4 py-3 align-middle">
+        <td className="px-4 py-3 align-middle"><TableActions>
           <div className="flex items-center justify-center gap-2">
             <ActionIcon
               label="Save supplier"
@@ -11772,7 +11669,7 @@ function SuppliersList({
               <X size={15} />
             </ActionIcon>
           </div>
-        </td>
+        </TableActions></td>
       </tr>
     );
   };
@@ -11860,7 +11757,7 @@ function SuppliersList({
                   {supplier.is_active !== false ? "Available" : "Unavailable"}
                 </span>
               </td>
-              <td className="px-4 py-3 text-center">
+              <td className="px-4 py-3 text-center"><TableActions>
                 {canManage && (
                   <div className="flex justify-center gap-2">
                     <ActionIcon
@@ -11886,7 +11783,7 @@ function SuppliersList({
                     </ActionIcon>
                   </div>
                 )}
-              </td>
+              </TableActions></td>
             </tr>
           ),
         )}
@@ -12208,7 +12105,7 @@ function SupplierDetailPage({
                   <td className="whitespace-nowrap px-3 py-2.5 text-right align-middle font-medium">
                     {formatPrice(supply.price_per_sq_ft)}
                   </td>
-                  <td className="px-3 py-2.5 align-middle">
+                  <td className="px-3 py-2.5 align-middle"><TableActions>
                     {canManage ? (
                       <div className="flex justify-center gap-2">
                         <ActionIcon
@@ -12232,7 +12129,7 @@ function SupplierDetailPage({
                     ) : (
                       <span className="text-center text-[#8b92a1]">—</span>
                     )}
-                  </td>
+                  </TableActions></td>
                 </tr>
               ))}
             </Table>
@@ -12664,7 +12561,7 @@ function SupplierList({
             >
               {filteredSuppliers.map((supplier) => (
                 <tr key={text(supplier.id)} className="hover:bg-[#fbfcff]">
-                  <td className="whitespace-nowrap px-5 py-3 align-middle">
+                  <td className="whitespace-nowrap px-5 py-3 align-middle"><TableActions>
                     <div className="flex gap-2">
                       <ActionIcon
                         label={"View supplies for " + text(supplier.company_name)}
@@ -12697,7 +12594,7 @@ function SupplierList({
                         </ActionIcon>
                       )}
                     </div>
-                  </td>
+                  </TableActions></td>
                   <td className="px-5 py-3 align-middle">{text(supplier.contact_name, "—")}</td>
                   <td className="px-5 py-3 align-middle font-semibold text-[#202938]">
                     <button
@@ -13874,7 +13771,7 @@ function InvoiceDocument({
     <div className="fixed inset-0 z-50 overflow-y-auto bg-white p-5">
       <div className="mx-auto max-w-4xl">
         <div className="mb-5 flex justify-between print:hidden">
-          <Button secondary onClick={close}>
+          <Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />
             Close
           </Button>
           <Button onClick={() => window.print()}>
@@ -14740,7 +14637,7 @@ function Quotations({
                   <td className="px-5 py-3 text-center text-[12px]">
                     {day(q.approved_at)}
                   </td>
-                  <td className="px-5 py-3 text-center">
+                  <td className="px-5 py-3 text-center"><TableActions>
                     <div className="flex items-center justify-center gap-1">
                       {isCosting ? (
                         canGenerateCostingPdf && text(q.status) === "approved" ? (
@@ -14881,7 +14778,7 @@ function Quotations({
                         </ActionIcon>
                       )}
                     </div>
-                  </td>
+                  </TableActions></td>
                 </tr>
                 );
               })}
@@ -15315,7 +15212,7 @@ function Quotations({
                                 <td className="px-4 py-3 text-center align-middle font-semibold tabular-nums">
                                   {peso.format(n(line.line_total))}
                                 </td>
-                                <td className="px-4 py-3 text-center align-middle">
+                                <td className="px-4 py-3 text-center align-middle"><TableActions>
                                   <div className="flex items-center justify-center gap-2">
                                     <ActionIcon
                                       label={`Edit ${text(line.description)}`}
@@ -15331,7 +15228,7 @@ function Quotations({
                                       <Trash2 size={15} />
                                     </ActionIcon>
                                   </div>
-                                </td>
+                                </TableActions></td>
                               </tr>
                             ))}
                           </Table>
@@ -15867,7 +15764,7 @@ function PriceQuotationSubmissions({
         <label className="min-w-[190px] flex-1 text-[11px] font-medium text-[#687386]">Search<span className="relative mt-1 block"><Search className="search-icon pointer-events-none absolute left-3 text-[#8b92a1]" size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Quotation, client, or project" className="input mt-0 w-full search-input" /></span></label>
         <label className="text-[11px] font-medium text-[#687386]">Month<input type="month" value={month} onClick={(event) => event.currentTarget.showPicker?.()} onChange={(event) => setMonth(event.target.value)} className="input mt-1 w-[155px]" /></label>
         <label className="text-[11px] font-medium text-[#687386]">Submission<select value={submissionType} onChange={(event) => setSubmissionType(event.target.value as "all" | "new" | "revised")} className="input mt-1 w-[130px]"><option value="all">All</option><option value="new">New</option><option value="revised">Revised</option></select></label>
-        {(search || month || submissionType !== "all") && <Button secondary onClick={() => { setSearch(""); setMonth(""); setSubmissionType("all"); }}>Clear filters</Button>}
+        {(search || month || submissionType !== "all") && <Button secondary onClick={() => { setSearch(""); setMonth(""); setSubmissionType("all"); }}><Eraser size={14} className="button-icon" aria-hidden="true" />Clear filters</Button>}
       </div>
       {queueIdentityLoading ? (
         <LoadingState variant="section" label="Loading your review assignments..." />
@@ -15896,9 +15793,9 @@ function PriceQuotationSubmissions({
                     <span className="text-[11px] text-[#8b92a1]">—</span>
                   )}
                 </td>
-                <td className="px-5 py-3">
+                <td className="px-5 py-3"><TableActions>
                   <ActionIcon label="Review Price Quotation" confirm={false} onClick={() => setSelectedPriceQuotation(quotation)}><FileText size={15} /></ActionIcon>
-                </td>
+                </TableActions></td>
               </tr>
             );
           })}
@@ -16318,7 +16215,7 @@ function PriceQuotationWorkspace({
             pricingProjectTypeKey(assignment.project_type) === pricingProjectTypeKey(projectType),
         );
       if (!originAssigned) {
-        return notice("The selected Sales Origin is not assigned to the selected project type, so this quotation must be shared with an assigned Pricing Officer.");
+        return notice("This sales person doesn't handle this project type. Please share the quotation with a Pricing Officer.");
       }
     }
     if (effectiveHandlingMode === "shared" && !effectiveCoWorkerId) {
@@ -16589,7 +16486,7 @@ function PriceQuotationWorkspace({
           <label className="flex items-center gap-2 text-[12px] text-[#687386]"><span className="whitespace-nowrap">Month</span><input type="month" value={quotationMonth} onClick={(event) => event.currentTarget.showPicker?.()} onChange={(event) => setQuotationMonth(event.target.value)} className="min-h-9 rounded-lg border border-[#d9e0e9] bg-white px-2 text-[12px] text-[#202938] outline-none focus:border-[#c43b43]" /></label>
           {!isProjectOfficerRole(role) && <><label className="sr-only" htmlFor="price-quotation-officer">Sales Officer</label><select id="price-quotation-officer" value={preparedByFilter} onChange={(event) => setPreparedByFilter(event.target.value)} className={`min-h-9 rounded-lg border border-[#d9e0e9] bg-white px-3 text-[12px] font-medium outline-none focus:border-[#c43b43] ${preparedByFilter === "all" ? "text-[#8b92a1]" : "text-[#202938]"}`}><option value="all">All Sales Officers</option>{quotationPreparers.map((officer) => <option key={officer.id} value={officer.id}>{officer.name}</option>)}</select></>}
           {!quotationMonth && <span className="text-[11px] text-[#8b92a1]">All months</span>}
-          {(quotationQuery || quotationMonth !== quotationDefaultMonth || preparedByFilter !== "all") && <Button secondary onClick={() => { setQuotationQuery(""); setQuotationMonth(quotationDefaultMonth); setPreparedByFilter("all"); }}>Clear filters</Button>}
+          {(quotationQuery || quotationMonth !== quotationDefaultMonth || preparedByFilter !== "all") && <Button secondary onClick={() => { setQuotationQuery(""); setQuotationMonth(quotationDefaultMonth); setPreparedByFilter("all"); }}><Eraser size={14} className="button-icon" aria-hidden="true" />Clear filters</Button>}
         </div>
       </div>
       {filteredQuotations.length ? (
@@ -16630,7 +16527,7 @@ function PriceQuotationWorkspace({
                 <td className="px-5 py-3">{priceRevisionRequest ? "Requested" : "—"}</td>
                 <td className="px-5 py-3">{text(quote.status) === "needs_revision" ? <NoteAction label="View revision note" tone="amber" onClick={() => setRevisionNoteQuote(quote)} /> : "—"}</td>
                 <td className="px-5 py-3">{text(quote.status) === "approved" ? day(quote.approved_at) : day(quote.submitted_at)}</td>
-                <td className="px-5 py-3"><div className="flex items-center gap-1">
+                <td className="px-5 py-3"><TableActions><div className="flex items-center gap-1">
                   {editable && canPrepare && (
                     <ActionIcon label="Edit Price Quotation" onClick={() => openEdit(quote)}><Pencil size={15} /></ActionIcon>
                   )}
@@ -16663,8 +16560,8 @@ function PriceQuotationWorkspace({
                       disabled={saving}
                       confirm
                       confirmationDescription={quote.costing_source_id
-                        ? "This permanently deletes the historical Price Quotation, its Costing Breakdown, any derived Price Quotations, linked Mockup Quotations, and all linked invoices, payments, production jobs, stock-ins, schedules, and related requests. This cannot be undone."
-                        : "This permanently deletes the Price Quotation, any linked Mockup Quotations, and their linked invoices, payments, production jobs, stock-ins, schedules, and related requests. This cannot be undone."}
+                        ? "Delete this old quotation? Its costing, copies, mockups, invoices, payments, production jobs, schedules and requests will also be deleted. This cannot be undone."
+                        : "Delete this quotation? Its mockups, invoices, payments, production jobs, schedules and requests will also be deleted. This cannot be undone."}
                       onClick={() => void deletePriceQuotation(quote)}
                     >
                       <Trash2 size={15} />
@@ -16673,7 +16570,7 @@ function PriceQuotationWorkspace({
                   {illustrationCount > 0 && <ActionIcon label="View quotation illustrations" confirm={false} onClick={() => setIllustrationQuote(quote)}><ImageIcon size={15} /></ActionIcon>}
                   {text(quote.status) === "approved" && <ActionIcon label={isGeneralManager ? "View Internal Costing PDF" : "View Price Quotation PDF"} confirm={false} onClick={() => openPdf(quote)}><FileText size={15} /></ActionIcon>}
                   {text(quote.status) === "approved" && <ActionIcon label={isGeneralManager ? "Print Internal Costing" : "Print Price Quotation"} confirm={false} onClick={() => openPdf(quote, true)}><Printer size={15} /></ActionIcon>}
-                </div></td>
+                </div></TableActions></td>
               </tr>
             );
           })}
@@ -16784,12 +16681,12 @@ function PriceQuotationWorkspace({
                   <td className="px-3 py-2 text-center font-medium">{index + 1}</td>
                   <td className="px-3 py-2"><textarea rows={2} aria-label={`Item ${index + 1} description`} value={item.description} onChange={(event) => setItems((current) => current.map((value) => value.key === item.key ? { ...value, description: event.target.value } : value))} onBlur={(event) => { const nextDescription = titleCase(event.currentTarget.value); setItems((current) => current.map((value) => value.key === item.key ? { ...value, description: nextDescription } : value)); }} className="input mt-0 min-h-[58px] resize-y" placeholder="Finished product description" /></td>
                   <td className="px-3 py-2"><NumberInput aria-label={`Item ${index + 1} quantity`} min="0.001" step="any" value={item.quantity} onChange={(value) => setItems((current) => current.map((itemValue) => itemValue.key === item.key ? { ...itemValue, quantity: value } : itemValue))} className="input mt-0 text-center" style={{ width: "6rem", marginInline: "auto" }} /></td>
-                  <td className="px-3 py-2 text-center"><ActionIcon label={`Remove item ${index + 1}`} tone="red" disabled={items.length === 1} onClick={() => setItems((current) => current.filter((value) => value.key !== item.key))}><Trash2 size={15} /></ActionIcon></td>
+                  <td className="px-3 py-2 text-center"><TableActions><ActionIcon label={`Remove item ${index + 1}`} tone="red" disabled={items.length === 1} onClick={() => setItems((current) => current.filter((value) => value.key !== item.key))}><Trash2 size={15} /></ActionIcon></TableActions></td>
                 </tr>)}
               </Table>
               <div className="mt-3 flex justify-end"><Button onClick={() => setItems((current) => [...current, { key: `item-${Date.now()}`, description: "", quantity: "1" }])}><Plus size={14} /> Add Item</Button></div>
             </div>
-            <div className="mt-6 flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary disabled={saving} onClick={resetEditor}>Cancel</Button><Button secondary loading={saving} disabled={saving} onClick={() => void saveDraft(false)}>{saving ? "Saving…" : "Save draft"}</Button><Button loading={saving} disabled={saving} onClick={() => void saveDraft(true)}>{saving ? "Submitting…" : "Submit Request"}</Button></div>
+            <div className="mt-6 flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary disabled={saving} onClick={resetEditor}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button><Button secondary loading={saving} disabled={saving} onClick={() => void saveDraft(false)}><Save size={14} className="button-icon" aria-hidden="true" />{saving ? "Saving…" : "Save draft"}</Button><Button loading={saving} disabled={saving} onClick={() => void saveDraft(true)}><Send size={14} className="button-icon" aria-hidden="true" />{saving ? "Submitting…" : "Submit Request"}</Button></div>
           </section>
         </div>
       )}
@@ -16814,7 +16711,7 @@ function PriceQuotationWorkspace({
                 .filter((item) => item.quotation_id === illustrationQuote.id && Boolean(text(item.image_url, "")))
                 .map((item) => ({ id: text(item.id), imageUrl: text(item.image_url, ""), fileName: undefined, contentType: undefined, description: text(item.description, "Quotation illustration") })),
             ].map((illustration) => <a key={illustration.id} href={illustration.imageUrl} target="_blank" rel="noreferrer" className="overflow-hidden rounded-lg border border-[#d9e0e9] bg-[#fafbfc] p-2 hover:border-[#c4ccd8]"><AttachmentPreview url={illustration.imageUrl} contentType={illustration.contentType} fileName={illustration.fileName} alt={illustration.description} className="aspect-square w-full rounded-md object-cover" /><p className="mt-2 text-[12px] font-medium text-[#344054]">{illustration.description}</p></a>)}</div>
-            <div className="mt-5 flex justify-end"><Button secondary onClick={() => setIllustrationQuote(null)}>Close</Button></div>
+            <div className="mt-5 flex justify-end"><Button secondary onClick={() => setIllustrationQuote(null)}><X size={14} className="button-icon" aria-hidden="true" />Close</Button></div>
           </section>
         </div>
       )}
@@ -16827,7 +16724,7 @@ function PriceQuotationWorkspace({
 function PriceQuotationReviewContentLegacy({ lines, prices, setPrices, subtotal, vatRate, setVatRate, tax, shipping, setShipping, total, terms, setTerms, bankDetails, setBankDetails, revisionNote, setRevisionNote, close, saving, working, review }: {
   lines: Row[]; prices: Record<string, string>; setPrices: (next: Record<string, string> | ((current: Record<string, string>) => Record<string, string>)) => void; subtotal: number; vatRate: string; setVatRate: (value: string) => void; tax: number; shipping: string; setShipping: (value: string) => void; total: number; terms: string[]; setTerms: (next: string[] | ((current: string[]) => string[])) => void; bankDetails: BankDetail[]; setBankDetails: (next: BankDetail[] | ((current: BankDetail[]) => BankDetail[])) => void; revisionNote: string; setRevisionNote: (value: string) => void; close: () => void; saving: boolean; working: boolean; review: (decision: "approved" | "needs_revision") => Promise<void>;
 }) {
-  return <div className="mt-5 space-y-5"><section className="overflow-hidden rounded-xl border border-[#e1e6ee]"><Table labels={["Item", "Description", "Quantity", "Selling Price / Unit", "Amount"]} minWidth={0}>{lines.map((line, index) => { const price = n(prices[text(line.id)]); return <tr key={text(line.id)}><td className="px-4 py-3 text-center">{index + 1}</td><td className="px-4 py-3 font-medium">{text(line.description)}</td><td className="px-4 py-3 text-center">{n(line.quantity)}</td><td className="px-4 py-2"><input aria-label={`Selling price for ${text(line.description)}`} type="number" min="0" step="any" value={prices[text(line.id)] ?? ""} onChange={(event) => setPrices((current) => ({ ...current, [text(line.id)]: event.target.value }))} className="input mt-0 text-right" /></td><td className="px-4 py-3 text-right font-semibold">{peso.format(n(line.quantity) * price)}</td></tr>; })}</Table><Table labels={["Quotation Total", "Amount"]} minWidth={0}><tr><td className="px-4 py-3">Subtotal</td><td className="px-4 py-3 text-right font-medium">{peso.format(subtotal)}</td></tr><tr><td className="px-4 py-2">Tax <input aria-label="Tax percentage" type="number" min="0" step="any" value={vatRate} onChange={(event) => setVatRate(event.target.value)} className="input ml-2 mt-0 w-20 px-2 py-1 text-right" />%</td><td className="px-4 py-3 text-right">{peso.format(tax)}</td></tr><tr><td className="px-4 py-2">Shipping / Handling</td><td className="px-4 py-2"><input aria-label="Shipping and handling" type="number" min="0" step="any" value={shipping} onChange={(event) => setShipping(event.target.value)} className="input mt-0 text-right" /></td></tr><tr className="bg-[#eff7f1] text-[15px] font-bold text-[#176b40]"><td className="px-4 py-3">Total</td><td className="px-4 py-3 text-right">{peso.format(total)}</td></tr></Table></section><section className="rounded-xl border border-[#e1e6ee] p-4"><div className="flex items-center justify-between"><h3 className="text-[14px] font-semibold">Terms and Conditions</h3><Button secondary onClick={() => setTerms((current) => [...current, ""])}><Plus size={13} /> Add term</Button></div><div className="mt-3 space-y-2">{terms.map((term, index) => <div key={`${index}-${term}`} className="flex gap-2"><span className="pt-2 text-[12px] text-[#7d8797]">{index + 1}.</span><input value={term} onChange={(event) => setTerms((current) => current.map((value, itemIndex) => itemIndex === index ? titleCaseEntry(event.target.value, "term") : value))} className="input mt-0 flex-1" /><button type="button" aria-label={`Remove term ${index + 1}`} onClick={() => setTerms((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="grid size-9 place-items-center rounded text-[#8a95a6] hover:bg-[#fff1f1] hover:text-[#b42318]"><Trash2 size={15} /></button></div>)}</div></section><section className="rounded-xl border border-[#e1e6ee] p-4"><div className="flex items-center justify-between"><h3 className="text-[14px] font-semibold">Bank Details</h3><Button secondary onClick={() => setBankDetails((current) => [...current, { bank_name: "", account_name: "", account_number: "" }])}><Plus size={13} /> Add bank</Button></div><div className="mt-3 space-y-2">{bankDetails.map((bank, index) => <div key={index} className="grid gap-2 sm:grid-cols-[.8fr_1fr_1fr_auto]"><input aria-label={`Bank ${index + 1} name`} value={bank.bank_name} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, bank_name: event.target.value } : value))} placeholder="Bank" className="input mt-0" /><input aria-label={`Bank ${index + 1} account name`} value={bank.account_name} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, account_name: event.target.value } : value))} placeholder="Account name" className="input mt-0" /><input aria-label={`Bank ${index + 1} account number`} value={bank.account_number} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, account_number: event.target.value } : value))} placeholder="Account number" className="input mt-0" /><button type="button" aria-label={`Remove bank ${index + 1}`} onClick={() => setBankDetails((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="grid size-9 place-items-center rounded text-[#8a95a6] hover:bg-[#fff1f1] hover:text-[#b42318]"><Trash2 size={15} /></button></div>)}</div></section><label className="block text-[12px] font-medium text-[#202938]">Revision note<textarea rows={3} value={revisionNote} onChange={(event) => setRevisionNote(titleCaseEntry(event.target.value, "revision_note"))} placeholder="Required only when returning for revision" className="input mt-1 min-h-[78px] resize-y" /></label><div className="flex justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary onClick={close}>Close</Button><Button secondary loading={saving || working} disabled={saving || working} onClick={() => void review("needs_revision")}><RotateCcw size={14} /> Return for revision</Button><Button tone="green" loading={saving || working} disabled={saving || working} onClick={() => void review("approved")}><Check size={14} /> Approve Price Quotation</Button></div></div>;
+  return <div className="mt-5 space-y-5"><section className="overflow-hidden rounded-xl border border-[#e1e6ee]"><Table labels={["Item", "Description", "Quantity", "Selling Price / Unit", "Amount"]} minWidth={0}>{lines.map((line, index) => { const price = n(prices[text(line.id)]); return <tr key={text(line.id)}><td className="px-4 py-3 text-center">{index + 1}</td><td className="px-4 py-3 font-medium">{text(line.description)}</td><td className="px-4 py-3 text-center">{n(line.quantity)}</td><td className="px-4 py-2"><input aria-label={`Selling price for ${text(line.description)}`} type="number" min="0" step="any" value={prices[text(line.id)] ?? ""} onChange={(event) => setPrices((current) => ({ ...current, [text(line.id)]: event.target.value }))} className="input mt-0 text-right" /></td><td className="px-4 py-3 text-right font-semibold">{peso.format(n(line.quantity) * price)}</td></tr>; })}</Table><Table labels={["Quotation Total", "Amount"]} minWidth={0}><tr><td className="px-4 py-3">Subtotal</td><td className="px-4 py-3 text-right font-medium">{peso.format(subtotal)}</td></tr><tr><td className="px-4 py-2">Tax <input aria-label="Tax percentage" type="number" min="0" step="any" value={vatRate} onChange={(event) => setVatRate(event.target.value)} className="input ml-2 mt-0 w-20 px-2 py-1 text-right" />%</td><td className="px-4 py-3 text-right">{peso.format(tax)}</td></tr><tr><td className="px-4 py-2">Shipping / Handling</td><td className="px-4 py-2"><input aria-label="Shipping and handling" type="number" min="0" step="any" value={shipping} onChange={(event) => setShipping(event.target.value)} className="input mt-0 text-right" /></td></tr><tr className="bg-[#eff7f1] text-[15px] font-bold text-[#176b40]"><td className="px-4 py-3">Total</td><td className="px-4 py-3 text-right">{peso.format(total)}</td></tr></Table></section><section className="rounded-xl border border-[#e1e6ee] p-4"><div className="flex items-center justify-between"><h3 className="text-[14px] font-semibold">Terms and Conditions</h3><Button secondary onClick={() => setTerms((current) => [...current, ""])}><Plus size={13} /> Add term</Button></div><div className="mt-3 space-y-2">{terms.map((term, index) => <div key={`${index}-${term}`} className="flex gap-2"><span className="pt-2 text-[12px] text-[#7d8797]">{index + 1}.</span><input value={term} onChange={(event) => setTerms((current) => current.map((value, itemIndex) => itemIndex === index ? titleCaseEntry(event.target.value, "term") : value))} className="input mt-0 flex-1" /><button type="button" aria-label={`Remove term ${index + 1}`} onClick={() => setTerms((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="grid size-9 place-items-center rounded text-[#8a95a6] hover:bg-[#fff1f1] hover:text-[#b42318]"><Trash2 size={15} /></button></div>)}</div></section><section className="rounded-xl border border-[#e1e6ee] p-4"><div className="flex items-center justify-between"><h3 className="text-[14px] font-semibold">Bank Details</h3><Button secondary onClick={() => setBankDetails((current) => [...current, { bank_name: "", account_name: "", account_number: "" }])}><Plus size={13} /> Add bank</Button></div><div className="mt-3 space-y-2">{bankDetails.map((bank, index) => <div key={index} className="grid gap-2 sm:grid-cols-[.8fr_1fr_1fr_auto]"><input aria-label={`Bank ${index + 1} name`} value={bank.bank_name} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, bank_name: event.target.value } : value))} placeholder="Bank" className="input mt-0" /><input aria-label={`Bank ${index + 1} account name`} value={bank.account_name} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, account_name: event.target.value } : value))} placeholder="Account name" className="input mt-0" /><input aria-label={`Bank ${index + 1} account number`} value={bank.account_number} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, account_number: event.target.value } : value))} placeholder="Account number" className="input mt-0" /><button type="button" aria-label={`Remove bank ${index + 1}`} onClick={() => setBankDetails((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="grid size-9 place-items-center rounded text-[#8a95a6] hover:bg-[#fff1f1] hover:text-[#b42318]"><Trash2 size={15} /></button></div>)}</div></section><label className="block text-[12px] font-medium text-[#202938]">Revision note<textarea rows={3} value={revisionNote} onChange={(event) => setRevisionNote(titleCaseEntry(event.target.value, "revision_note"))} placeholder="Required only when returning for revision" className="input mt-1 min-h-[78px] resize-y" /></label><div className="flex justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Close</Button><Button secondary loading={saving || working} disabled={saving || working} onClick={() => void review("needs_revision")}><RotateCcw size={14} /> Return for revision</Button><Button tone="green" loading={saving || working} disabled={saving || working} onClick={() => void review("approved")}><Check size={14} /> Approve Price Quotation</Button></div></div>;
 }
 
 /*
@@ -17231,12 +17128,12 @@ function RevisionRequestDialog({
           />
         </label>
         <div className="mt-5 flex justify-end gap-2 border-t border-[var(--color-border)] pt-4">
-          <Button secondary onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button secondary onClick={onClose} disabled={saving}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
           <button
             type="submit"
             disabled={saving || !note.trim()}
             className="inline-flex min-h-8 items-center gap-1.5 rounded-[var(--radius-control)] bg-[var(--color-accent)] px-3 text-[13px] font-medium text-[var(--color-on-accent)] transition-colors hover:bg-[var(--color-accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
-          >
+          ><Send size={14} className="button-icon" aria-hidden="true" />
             {saving && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
             Request Revision
           </button>
@@ -17447,7 +17344,7 @@ function ProductCostingsSectionWithPricing({
                       </label>}
                     </div>
                   </div>
-                  {printingComputationsError && !readOnly && <p className="mb-3 rounded-md border border-[#f0c7c7] bg-[#fff7f7] px-3 py-2 text-[11px] text-[#8f1d1d]">Saved print computations are unavailable: {printingComputationsError}</p>}
+                  {printingComputationsError && !readOnly && <p className="mb-3 rounded-md border border-[#f0c7c7] bg-[#fff7f7] px-3 py-2 text-[11px] text-[#8f1d1d]">Saved print computations are unavailable: {friendlyMessage(printingComputationsError)}</p>}
                   <Table labels={["Mode", "Description", "Quantity", "Unit Cost", "Amount", ""]} minWidth={940} className="table-fixed" compact columnWidths={["10%", "48%", "12%", "12%", "12%", "6%"]} alignRightLabels={["Quantity", "Unit Cost", "Amount"]}>
                     {costing.costLines.map((line, lineIndex) => {
                       const isFixedAmount = line.calculationType === "fixed_amount";
@@ -17479,7 +17376,7 @@ function ProductCostingsSectionWithPricing({
                           <td className="min-w-0 px-2 py-2">{isFixedAmount ? <span className="flex min-h-9 items-center justify-end text-[#8b92a1]">—</span> : <input aria-label={`Cost ${lineIndex + 1} quantity`} type="number" min="0.001" step="any" value={line.quantity} onChange={(event) => updateLine({ quantity: event.target.value })} className="input mt-0 px-1" style={{ width: "7rem", minWidth: "7rem", maxWidth: "7rem", textAlign: "center" }} />}</td>
                           <td className="min-w-0 px-2 py-2">{isFixedAmount ? <span className="flex min-h-9 items-center justify-end text-[#8b92a1]">—</span> : <input aria-label={`Cost ${lineIndex + 1} unit cost`} type="number" min="0" step="any" value={line.unitCost} onChange={(event) => updateLine({ unitCost: event.target.value })} className="input mt-0 px-1" style={{ width: "7rem", minWidth: "7rem", maxWidth: "7rem", textAlign: "center" }} />}</td>
                           <td className="min-w-0 px-2 py-2">{isFixedAmount ? <input aria-label={`Cost ${lineIndex + 1} fixed amount`} type="number" min="0" step="any" value={line.amount} onChange={(event) => updateLine({ amount: event.target.value })} className="input mt-0 px-1" style={{ width: "7rem", minWidth: "7rem", maxWidth: "7rem", textAlign: "center" }} /> : <span className="flex min-h-9 items-center justify-end whitespace-nowrap font-medium">{peso.format(lineAmount)}</span>}</td>
-                          <td className="px-1 py-2 text-left"><ActionIcon label={`Remove cost ${lineIndex + 1}`} tone="red" disabled={costing.costLines.length === 1} onClick={() => updateCosting(costing.key, (current) => ({ ...current, costLines: current.costLines.filter((item) => item.key !== line.key) }))}><Trash2 size={14} /></ActionIcon></td>
+                          <td className="px-1 py-2 text-left"><TableActions><ActionIcon label={`Remove cost ${lineIndex + 1}`} tone="red" disabled={costing.costLines.length === 1} onClick={() => updateCosting(costing.key, (current) => ({ ...current, costLines: current.costLines.filter((item) => item.key !== line.key) }))}><Trash2 size={14} /></ActionIcon></TableActions></td>
                         </tr>
                       );
                     })}
@@ -17796,7 +17693,7 @@ function PriceQuotationReviewContent({
       </section>
       {!finalApproval && <label className="block text-[12px] font-medium text-[#202938]">Note to General Manager (optional)<textarea rows={4} value={submissionNote} onChange={(event) => setSubmissionNote(event.target.value)} placeholder="Add explanations or exceptions. Enter prices in the Approved Selling Price / Unit fields above." className="input mt-1 min-h-[96px] resize-y" /></label>}
       </fieldset>
-      <div className="flex justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary onClick={close}>Close</Button>{!readOnly && !pricingRevision && <Button secondary loading={saving || working || costingsLoading} disabled={saving || working || costingsLoading} onClick={() => setRevisionDialogOpen(true)}><RotateCcw size={14} /> Request Revision</Button>}{!readOnly && <Button tone="green" loading={saving || working || costingsLoading} disabled={saving || working || costingsLoading} onClick={() => void review("approved")}><Check size={14} /> {pricingRevision ? `Resubmit ${documentLabel} to General Manager` : finalApproval ? `Approve ${documentLabel}` : `Submit ${documentLabel} to General Manager`}</Button>}</div>
+      <div className="flex justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Close</Button>{!readOnly && !pricingRevision && <Button secondary loading={saving || working || costingsLoading} disabled={saving || working || costingsLoading} onClick={() => setRevisionDialogOpen(true)}><RotateCcw size={14} /> Request Revision</Button>}{!readOnly && <Button tone="green" loading={saving || working || costingsLoading} disabled={saving || working || costingsLoading} onClick={() => void review("approved")}><Check size={14} /> {pricingRevision ? `Resubmit ${documentLabel} to General Manager` : finalApproval ? `Approve ${documentLabel}` : `Submit ${documentLabel} to General Manager`}</Button>}</div>
       <RevisionRequestDialog
         open={revisionDialogOpen}
         documentLabel={documentLabel}
@@ -18472,9 +18369,9 @@ function PriceQuotationReview({
           <LoadingState variant="section" label="Loading quotation costing data..." className="mt-5" />
         ) : productCostingsError ? (
           <div role="alert" className="mt-5 rounded-lg border border-[#f0c7c7] bg-[#fff7f7] px-4 py-4 text-[12px] text-[#8f1d1d]">
-            <p className="font-medium">{productCostingsError}</p>
+            <p className="font-medium">{friendlyMessage(productCostingsError)}</p>
             <div className="mt-3 flex justify-end">
-              <Button secondary onClick={() => setProductCostingsLoadAttempt((current) => current + 1)}>Retry loading</Button>
+              <Button secondary onClick={() => setProductCostingsLoadAttempt((current) => current + 1)}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry loading</Button>
             </div>
           </div>
         ) : <PriceQuotationReviewContent
@@ -18806,7 +18703,7 @@ function GeneralManagerCostingReview({
           </aside>
         </div>
         <div className="mt-6 flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4">
-          <Button secondary onClick={close}>Close</Button>
+          <Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Close</Button>
           <Button secondary loading={saving} disabled={saving} onClick={() => decide("needs_revision", changes, revisionNote)}><RotateCcw size={14} /> Return for revision</Button>
           <Button tone="green" loading={saving} disabled={saving} onClick={() => decide("approved", changes)}><Check size={14} /> Approve & Create Price Quotation</Button>
         </div>
@@ -18965,7 +18862,7 @@ function SubmissionReview({
         )}
 
         <div className="mt-6 flex justify-end gap-2 border-t border-[#edf0f5] pt-4">
-          <Button secondary onClick={close}>
+          <Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />
             Close
           </Button>
           <Button
@@ -19052,7 +18949,7 @@ function ProjectEditRequestReview({
           <textarea rows={3} value={note} onChange={(event) => setNote(titleCaseEntry(event.target.value, "note"))} className="input mt-1 min-h-[76px] resize-y" placeholder="Required when returning for revision" />
         </label>
         <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4">
-          <Button secondary onClick={close}>Close</Button>
+          <Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Close</Button>
           <Button secondary loading={saving} disabled={saving || !note.trim()} onClick={() => decide("needs_revision", note)}><RotateCcw size={14} /> Return for revision</Button>
           <Button tone="green" loading={saving} disabled={saving} onClick={() => decide("approved", note)}><Check size={14} /> Approve edit</Button>
         </div>
@@ -19164,7 +19061,7 @@ function LeadChangeRequestReview({
           <textarea rows={3} value={note} onChange={(event) => setNote(titleCaseEntry(event.target.value, "note"))} className="input mt-1 min-h-[76px] resize-y" placeholder={isDeletion ? "Optional note for the Sales Executive" : "Required when returning for revision"} />
         </label>
         <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4">
-          <Button secondary onClick={close}>Close</Button>
+          <Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Close</Button>
           {isDeletion ? (
             <Button secondary loading={saving} disabled={saving} onClick={() => decide("rejected", note)}><X size={14} /> Reject deletion</Button>
           ) : (
@@ -19388,7 +19285,7 @@ function ProductionBoxEditReview({
           <textarea rows={3} maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} className="input mt-1 min-h-[76px] resize-y" placeholder="Required when rejecting or requesting revision; optional when approving" />
         </label>
         <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4">
-          <Button secondary onClick={close}>Close</Button>
+          <Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Close</Button>
           <Button secondary loading={saving} disabled={saving || !note.trim()} onClick={() => decide("rejected", note.trim())}><X size={14} /> Reject</Button>
           <Button secondary loading={saving} disabled={saving || !note.trim()} onClick={() => decide("needs_revision", note.trim())}><RotateCcw size={14} /> Request revision</Button>
           <Button tone="green" loading={saving} disabled={saving || (isTransferRequest && !transferLaborCostValid)} onClick={() => decide("approved", note.trim(), isTransferRequest ? parsedTransferLaborCost : undefined)}><Check size={14} /> {isTransferRequest ? "Approve transfer" : "Approve edit"}</Button>
@@ -20472,7 +20369,7 @@ function Submissions({
                 secondary
                 disabled={bulkSaving}
                 onClick={() => setSelectedApprovalKeys(new Set())}
-              >
+              ><Eraser size={14} className="button-icon" aria-hidden="true" />
                 Clear selection
               </Button>
             )}
@@ -20504,7 +20401,7 @@ function Submissions({
           {visiblePendingPriceQuotations.map((quotation) => {
             const party = quotationParty(quotation, store);
             const note = text(quotation.pricing_submission_note, "").trim();
-            return <tr key={text(quotation.id)}>{renderSelectionCell(`price-${text(quotation.id)}`)}<td className="px-5 py-3">{text(quotation.quotation_no, "—")}</td><td className="px-5 py-3"><ProjectIdentity projectName={quotation.project_name} clientName={party.clientName} companyName={party.companyName} className="block" projectClassName="font-medium" partyClassName="text-[10px] text-[var(--color-text-secondary)]" /></td><td className="px-5 py-3">{officerName(quotation)}</td><td className="px-5 py-3">{day(quotation.submitted_at)}</td><td className="px-5 py-3">{note ? <NoteAction label="View Pricing Officer note" tone="amber" onClick={() => setSubmissionNoteQuotation(quotation)} /> : <span className="text-[11px] text-[#8b92a1]">â€”</span>}</td><td className="px-5 py-3"><ActionIcon label="Review Price Quotation" confirm={false} onClick={() => setSelectedPriceQuotation(quotation)}><FileText size={15} /></ActionIcon></td></tr>;
+            return <tr key={text(quotation.id)}>{renderSelectionCell(`price-${text(quotation.id)}`)}<td className="px-5 py-3">{text(quotation.quotation_no, "—")}</td><td className="px-5 py-3"><ProjectIdentity projectName={quotation.project_name} clientName={party.clientName} companyName={party.companyName} className="block" projectClassName="font-medium" partyClassName="text-[10px] text-[var(--color-text-secondary)]" /></td><td className="px-5 py-3">{officerName(quotation)}</td><td className="px-5 py-3">{day(quotation.submitted_at)}</td><td className="px-5 py-3">{note ? <NoteAction label="View Pricing Officer note" tone="amber" onClick={() => setSubmissionNoteQuotation(quotation)} /> : <span className="text-[11px] text-[#8b92a1]">â€”</span>}</td><td className="px-5 py-3"><TableActions><ActionIcon label="Review Price Quotation" confirm={false} onClick={() => setSelectedPriceQuotation(quotation)}><FileText size={15} /></ActionIcon></TableActions></td></tr>;
           })}
         </Table>
       ) : <Empty>No Price Quotations are awaiting review.</Empty>)}
@@ -20513,7 +20410,7 @@ function Submissions({
           {visiblePendingPriceQuotationRevisions.map((request) => {
             const quotation = store.quotations.find((item) => item.id === request.quotation_id);
             const party = quotation ? quotationParty(quotation, store) : { clientName: "-", companyName: "-" };
-            return <tr key={text(request.id)}>{renderSelectionCell(`price-revision-${text(request.id)}`)}<td className="px-5 py-3">{text(quotation?.quotation_no, "Price Quotation")}</td><td className="px-5 py-3"><ProjectIdentity projectName={quotation?.project_name} clientName={party.clientName} companyName={party.companyName} className="block" projectClassName="font-medium" partyClassName="text-[10px] text-[var(--color-text-secondary)]" /></td><td className="px-5 py-3">{projectOfficerName(request)}</td><td className="px-5 py-3">{day(request.submitted_at)}</td><td className="px-5 py-3"><div className="flex items-center gap-1"><ActionIcon label="Approve Price Quotation revision" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decidePriceQuotationRevision(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject Price Quotation revision" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decidePriceQuotationRevision(request, "rejected")}><X size={15} /></ActionIcon></div></td></tr>;
+            return <tr key={text(request.id)}>{renderSelectionCell(`price-revision-${text(request.id)}`)}<td className="px-5 py-3">{text(quotation?.quotation_no, "Price Quotation")}</td><td className="px-5 py-3"><ProjectIdentity projectName={quotation?.project_name} clientName={party.clientName} companyName={party.companyName} className="block" projectClassName="font-medium" partyClassName="text-[10px] text-[var(--color-text-secondary)]" /></td><td className="px-5 py-3">{projectOfficerName(request)}</td><td className="px-5 py-3">{day(request.submitted_at)}</td><td className="px-5 py-3"><TableActions><div className="flex items-center gap-1"><ActionIcon label="Approve Price Quotation revision" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decidePriceQuotationRevision(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject Price Quotation revision" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decidePriceQuotationRevision(request, "rejected")}><X size={15} /></ActionIcon></div></TableActions></td></tr>;
           })}
         </Table>
       ) : <Empty>No Price Quotation revisions are awaiting review.</Empty>)}
@@ -20543,7 +20440,7 @@ function Submissions({
                 <td className="px-5 py-3 font-semibold">
                   {peso.format(n(quotation.total_cost))}
                 </td>
-                <td className="px-5 py-3">
+                <td className="px-5 py-3"><TableActions>
                   <div className="flex items-center gap-1">
                     <ActionIcon
                       label="Review"
@@ -20555,7 +20452,7 @@ function Submissions({
                       <FileText size={15} />
                     </ActionIcon>
                   </div>
-                </td>
+                </TableActions></td>
               </tr>
             );
           })}
@@ -20571,7 +20468,7 @@ function Submissions({
               <td className="px-5 py-3">{text(costing?.project_name, "—")}</td>
               <td className="px-5 py-3">{projectOfficerName(request)}</td>
               <td className="px-5 py-3">{day(request.submitted_at)}</td>
-              <td className="px-5 py-3"><div className="flex items-center gap-1"><ActionIcon label="Approve costing revision" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideQuotationRevision(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject costing revision" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideQuotationRevision(request, "rejected")}><X size={15} /></ActionIcon></div></td>
+              <td className="px-5 py-3"><TableActions><div className="flex items-center gap-1"><ActionIcon label="Approve costing revision" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideQuotationRevision(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject costing revision" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideQuotationRevision(request, "rejected")}><X size={15} /></ActionIcon></div></TableActions></td>
             </tr>;
           })}
         </Table>
@@ -20594,7 +20491,7 @@ function Submissions({
               <td className="px-5 py-3">{day(schedule.start_date)}</td>
               <td className="px-5 py-3">{day(schedule.due_date)}</td>
               <td className="px-5 py-3"><Status value={schedule.status} /></td>
-              <td className="px-5 py-3"><div className="flex items-center gap-1"><ActionIcon label="View Price Quotation PDF" confirm={false} disabled={bulkSaving} onClick={() => openQuotationPdf(quotation)}><FileText size={15} /></ActionIcon><ActionIcon label="Print Price Quotation" confirm={false} disabled={bulkSaving} onClick={() => openQuotationPdf(quotation, true)}><Printer size={15} /></ActionIcon><ActionIcon label="Approve project schedule" tone="green" loading={savingId === schedule.id} disabled={savingId === schedule.id || bulkSaving} onClick={() => void decideProjectSchedule(schedule, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject project schedule" tone="red" loading={savingId === schedule.id} disabled={savingId === schedule.id || bulkSaving} onClick={() => void decideProjectSchedule(schedule, "rejected")}><X size={15} /></ActionIcon></div></td>
+              <td className="px-5 py-3"><TableActions><div className="flex items-center gap-1"><ActionIcon label="View Price Quotation PDF" confirm={false} disabled={bulkSaving} onClick={() => openQuotationPdf(quotation)}><FileText size={15} /></ActionIcon><ActionIcon label="Print Price Quotation" confirm={false} disabled={bulkSaving} onClick={() => openQuotationPdf(quotation, true)}><Printer size={15} /></ActionIcon><ActionIcon label="Approve project schedule" tone="green" loading={savingId === schedule.id} disabled={savingId === schedule.id || bulkSaving} onClick={() => void decideProjectSchedule(schedule, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject project schedule" tone="red" loading={savingId === schedule.id} disabled={savingId === schedule.id || bulkSaving} onClick={() => void decideProjectSchedule(schedule, "rejected")}><X size={15} /></ActionIcon></div></TableActions></td>
             </tr>
             );
           })}
@@ -20621,7 +20518,7 @@ function Submissions({
                 <td className="px-5 py-3">{day(request.proposed_due_date)}</td>
                 <td className="px-5 py-3">{day(schedule?.due_date)}</td>
                 <td className="px-5 py-3"><Status value="revision pending" /></td>
-                <td className="px-5 py-3"><div className="flex items-center gap-1"><ActionIcon label="Approve project schedule revision" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideProjectScheduleRevision(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject project schedule revision" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideProjectScheduleRevision(request, "rejected")}><X size={15} /></ActionIcon></div></td>
+                <td className="px-5 py-3"><TableActions><div className="flex items-center gap-1"><ActionIcon label="Approve project schedule revision" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideProjectScheduleRevision(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject project schedule revision" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideProjectScheduleRevision(request, "rejected")}><X size={15} /></ActionIcon></div></TableActions></td>
               </tr>
             );
           })}
@@ -20646,7 +20543,7 @@ function Submissions({
                 <td className="px-5 py-3">{day(schedule?.start_date)}</td>
                 <td className="px-5 py-3">{day(schedule?.due_date)}</td>
                 <td className="px-5 py-3"><Status value="completion pending" /></td>
-                <td className="px-5 py-3"><div className="flex items-center gap-1"><ActionIcon label="Approve project completion" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideProjectScheduleCompletion(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject project completion" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideProjectScheduleCompletion(request, "rejected")}><X size={15} /></ActionIcon></div></td>
+                <td className="px-5 py-3"><TableActions><div className="flex items-center gap-1"><ActionIcon label="Approve project completion" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideProjectScheduleCompletion(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject project completion" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideProjectScheduleCompletion(request, "rejected")}><X size={15} /></ActionIcon></div></TableActions></td>
               </tr>
             );
           })}
@@ -20667,11 +20564,11 @@ function Submissions({
               <td className="px-5 py-3 text-right tabular-nums">{request.request_kind === "transfer" ? text(request.transfer_quantity, "-") : `${text(request.proposed_quantity, "-")} planned`}</td>
               <td className="px-5 py-3">{text(request.requester_name, "Team member")}</td>
               <td className="px-5 py-3 whitespace-nowrap text-[var(--color-text-secondary)]">{day(request.requested_at)}</td>
-              <td className="px-5 py-3">
+              <td className="px-5 py-3"><TableActions>
                 <ActionIcon label="Review Production box edit" confirm={false} onClick={() => setBoxEditReview(request)}>
                   <FileText size={15} />
                 </ActionIcon>
-              </td>
+              </TableActions></td>
             </tr>
           ))}
         </Table>
@@ -20686,7 +20583,7 @@ function Submissions({
               <td className="px-5 py-3">{projectOfficerName(request)}</td>
               <td className="px-5 py-3">{day(request.submitted_at)}</td>
               <td className="px-5 py-3">{changes.map((change) => change.replaceAll("_", " ")).join(", ")}</td>
-              <td className="px-5 py-3"><ActionIcon label="Review project edit" confirm={false} onClick={() => setSelectedProjectEdit(request)}><FileText size={15} /></ActionIcon></td>
+              <td className="px-5 py-3"><TableActions><ActionIcon label="Review project edit" confirm={false} onClick={() => setSelectedProjectEdit(request)}><FileText size={15} /></ActionIcon></TableActions></td>
             </tr>;
           })}
         </Table>
@@ -20709,7 +20606,7 @@ function Submissions({
               <td className="px-5 py-3">{projectOfficerName(request)}</td>
               <td className="px-5 py-3">{day(request.submitted_at)}</td>
               <td className="px-5 py-3">{changeSummary || "-"}</td>
-              <td className="px-5 py-3"><ActionIcon label="Review lead change" confirm={false} onClick={() => setSelectedLeadChange(request)}><FileText size={15} /></ActionIcon></td>
+              <td className="px-5 py-3"><TableActions><ActionIcon label="Review lead change" confirm={false} onClick={() => setSelectedLeadChange(request)}><FileText size={15} /></ActionIcon></TableActions></td>
             </tr>;
           })}
         </Table>
@@ -20725,14 +20622,14 @@ function Submissions({
               <td className="px-5 py-3">{approvalStaffName(request.requested_by)}</td>
               <td className="px-5 py-3">{approvalStaffName(request.endorsed_to)}</td>
               <td className="px-5 py-3">{day(request.requested_at ?? request.created_at)}</td>
-              <td className="px-5 py-3"><div className="flex items-center gap-1"><ActionIcon label="Approve lead unendorsement" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideLeadUnendorsement(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject lead unendorsement" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideLeadUnendorsement(request, "rejected")}><X size={15} /></ActionIcon></div></td>
+              <td className="px-5 py-3"><TableActions><div className="flex items-center gap-1"><ActionIcon label="Approve lead unendorsement" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideLeadUnendorsement(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject lead unendorsement" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideLeadUnendorsement(request, "rejected")}><X size={15} /></ActionIcon></div></TableActions></td>
             </tr>;
           })}
         </Table>
       ) : <Empty>No lead unendorsement requests are awaiting review.</Empty>)}
       {tab === "other" && (visiblePendingApprovalRequests.length ? (
         <Table labels={["Select", "Request", "Request ID", "Submitted by", "Submitted", "Review"]} minWidth={900}>
-          {visiblePendingApprovalRequests.map((request) => <tr key={text(request.id)}>{renderSelectionCell(`approval-${text(request.id)}`)}<td className="px-5 py-3"><span className="capitalize">{text(request.resource_type, "Approval request").replaceAll("_", " ")}</span></td><td className="px-5 py-3">{text(request.resource_id, "—")}</td><td className="px-5 py-3">{text(store.profiles.find((profile) => profile.id === request.submitted_by)?.full_name, "Team member")}</td><td className="px-5 py-3">{day(request.submitted_at)}</td><td className="px-5 py-3"><div className="flex items-center gap-1"><ActionIcon label="Approve request" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideApprovalRequest(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject request" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideApprovalRequest(request, "rejected")}><X size={15} /></ActionIcon></div></td></tr>)}
+          {visiblePendingApprovalRequests.map((request) => <tr key={text(request.id)}>{renderSelectionCell(`approval-${text(request.id)}`)}<td className="px-5 py-3"><span className="capitalize">{text(request.resource_type, "Approval request").replaceAll("_", " ")}</span></td><td className="px-5 py-3">{text(request.resource_id, "—")}</td><td className="px-5 py-3">{text(store.profiles.find((profile) => profile.id === request.submitted_by)?.full_name, "Team member")}</td><td className="px-5 py-3">{day(request.submitted_at)}</td><td className="px-5 py-3"><TableActions><div className="flex items-center gap-1"><ActionIcon label="Approve request" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideApprovalRequest(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject request" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideApprovalRequest(request, "rejected")}><X size={15} /></ActionIcon></div></TableActions></td></tr>)}
         </Table>
       ) : <Empty>No other approval requests are awaiting review.</Empty>)}
       </div>
@@ -20749,7 +20646,7 @@ function Submissions({
         <ConfirmationDialog
           open
           title={`${bulkDecision === "approved" ? "Approve" : "Reject"} selected approvals?`}
-          description={`This will ${bulkDecision === "approved" ? "approve" : "reject"} ${selectedCurrentApprovalItems.length} selected approval${selectedCurrentApprovalItems.length === 1 ? "" : "s"}. Each record will still be checked by its existing approval workflow.`}
+          description={`This will ${bulkDecision === "approved" ? "approve" : "reject"} ${selectedCurrentApprovalItems.length} selected approval${selectedCurrentApprovalItems.length === 1 ? "" : "s"}. Each one is still checked before it is saved.`}
           onCancel={() => setBulkDecision(null)}
           onConfirm={() => {
             const decision = bulkDecision;
@@ -21638,6 +21535,8 @@ function ProductionOperator({
     useState<ProductionOperatorAssignment | null>(null);
   const [boxDrafts, setBoxDrafts] = useState<ProductionBoxDraft[]>([]);
   const [discardBoxDraftsOpen, setDiscardBoxDraftsOpen] = useState(false);
+  const [boxPendingDelete, setBoxPendingDelete] =
+    useState<ProductionOperatorBox | null>(null);
   const [boxProgressEditor, setBoxProgressEditor] = useState<{
     box: ProductionOperatorBox;
     completed_quantity: string;
@@ -22345,6 +22244,89 @@ function ProductionOperator({
     setBoxProgressEditor(null);
     notice("Box progress updated.");
     await refreshProductionDetails();
+  };
+
+  const boxDeleteBlockReason = (box: ProductionOperatorBox) => {
+    if (n(box.completed_quantity) > 0 || n(box.delivered_quantity) > 0) return "Work already recorded";
+    if (n(box.paid_amount) > 0 || n(box.pending_amount) > 0) return "Has a payment or advance";
+    if (box.transfer_pending) return "Waiting for transfer approval";
+    return undefined;
+  };
+
+  const deleteBox = async (box: ProductionOperatorBox) => {
+    if (!requireManageableProductionDetails()) return;
+    setDetailsSaving(true);
+    const { error } = await createClient().rpc("delete_production_box_maker_box", {
+      p_organization_id: orgId,
+      p_box_id: box.id,
+    });
+    if (error) {
+      // P0001 is a rule written for users in the database; anything else is technical.
+      const message = productionErrorMessage(error, "");
+      notice(
+        error.code === "P0001" || message === "Please log in again to continue."
+          ? message
+          : "The box couldn't be deleted. Please check your connection and try again.",
+      );
+    } else {
+      notice(`"${box.box_name}" was deleted.`);
+    }
+    // Refresh on failure too: the refusal usually means the screen is out of date.
+    await refreshProductionDetails();
+    setDetailsSaving(false);
+  };
+
+  // One list for a box row: icons on wide screens, a named menu on phones.
+  const boxRowActions = (box: ProductionOperatorBox) => {
+    const closedReason = box.quantity <= 0
+      ? "All transferred"
+      : box.transfer_pending
+        ? "Waiting for transfer approval"
+        : undefined;
+    const editReason = closedReason ?? (n(box.pending_amount) > 0 ? "Has a pending payment" : undefined);
+    const transferReason = box.transfer_pending
+      ? "Waiting for transfer approval"
+      : box.remaining_quantity <= 0
+        ? "Nothing left to transfer"
+        : undefined;
+    const deleteReason = boxDeleteBlockReason(box);
+    return [
+      {
+        label: "Update progress",
+        icon: ClipboardCheck,
+        tone: "amber" as const,
+        disabled: detailsSaving || Boolean(closedReason),
+        disabledReason: closedReason,
+        onSelect: () => setBoxProgressEditor({
+          box,
+          completed_quantity: String(box.completed_quantity),
+        }),
+      },
+      {
+        label: "Edit box",
+        icon: Pencil,
+        tone: "amber" as const,
+        disabled: detailsSaving || Boolean(editReason),
+        disabledReason: editReason,
+        onSelect: () => openBoxEditRequest(box),
+      },
+      {
+        label: "Transfer",
+        icon: ArrowRightLeft,
+        tone: "blue" as const,
+        disabled: detailsSaving || Boolean(transferReason),
+        disabledReason: transferReason,
+        onSelect: () => openBoxTransferRequest(box),
+      },
+      {
+        label: "Delete",
+        icon: Trash2,
+        danger: true,
+        disabled: detailsSaving || Boolean(deleteReason),
+        disabledReason: deleteReason,
+        onSelect: () => setBoxPendingDelete(box),
+      },
+    ];
   };
 
   const openBoxEditRequest = (box: ProductionOperatorBox) => {
@@ -23059,7 +23041,7 @@ function ProductionOperator({
                         "-"
                       )}
                     </td>
-                    <td className="px-5 py-3">
+                    <td className="px-5 py-3"><TableActions>
                       <div className="flex min-w-max flex-nowrap items-center justify-center gap-2 whitespace-nowrap">
                         <ActionIcon
                           label={project.pdf_available === false ? "Price Quotation PDF unavailable" : "View Price Quotation PDF"}
@@ -23070,18 +23052,9 @@ function ProductionOperator({
                         >
                           <FileText size={15} />
                         </ActionIcon>
-                        <Button
-                          secondary
-                          compact
-                          small
-                          loading={detailsLoading && detailsProject?.production_job_id === project.production_job_id}
-                          disabled={!project.production_job_id || Boolean(detailsSaving)}
-                          onClick={() => void openProductionDetails(project)}
-                        >
-                          Manage
-                        </Button>
+                        <ActionIcon label="Manage" confirm={false} disabled={!project.production_job_id || Boolean(detailsSaving)} loading={detailsLoading && detailsProject?.production_job_id === project.production_job_id} onClick={() => void openProductionDetails(project)}><Settings size={15} aria-hidden="true" /></ActionIcon>
                       </div>
-                    </td>
+                    </TableActions></td>
                   </tr>
                 );
               })}
@@ -23132,7 +23105,7 @@ function ProductionOperator({
                     compact
                     small
                     confirm
-                    confirmationText="Mark Production complete? All assigned box quantities must already be complete. The project will stay Active until all quantities are delivered."
+                    confirmationText="Mark Production as complete? All boxes must be finished. The project stays Active until everything is delivered."
                     loading={savingId === detailsProject.production_job_id}
                     disabled={Boolean(savingId) || detailsSaving || !productionCanBeCompleted}
                     onClick={() => void completeProductionProject(detailsProject)}
@@ -23271,32 +23244,14 @@ function ProductionOperator({
                                 {assignment.status || "Not Started"}
                               </span>
                             </td>
-                            <td className="px-4 py-3 text-center">
+                            <td className="px-4 py-3 text-center"><TableActions>
                               <div className="flex min-w-max justify-center gap-2">
-                                <Button
-                                  secondary
-                                  compact
-                                  small
-                                  disabled={detailsSaving}
-                                  onClick={() => openBoxMakerDetail(assignment)}
-                                >
-                                  Open
-                                </Button>
+                                <ActionIcon label="Open" confirm={false} disabled={detailsSaving} onClick={() => openBoxMakerDetail(assignment)}><Eye size={15} aria-hidden="true" /></ActionIcon>
                                 {detailsCanEdit && assignment.is_active && !assignment.boxes.length && !(assignment.total_requested_advances > 0) && (
-                                  <Button
-                                    secondary
-                                    compact
-                                    small
-                                    confirm
-                                    confirmationText={`Remove ${assignment.box_maker_name} from this project? No boxes are assigned to them.`}
-                                    disabled={detailsSaving}
-                                    onClick={() => void removeAssignment(assignment)}
-                                  >
-                                    <Trash2 size={13} /> Remove
-                                  </Button>
+                                  <ActionIcon label="Remove" confirmationDescription={`Remove ${assignment.box_maker_name} from this project? No boxes are assigned to them.`} disabled={detailsSaving} onClick={() => void removeAssignment(assignment)}><Trash2 size={15} aria-hidden="true" /></ActionIcon>
                                 )}
                               </div>
-                            </td>
+                            </TableActions></td>
                           </tr>
                         ))
                       ) : (
@@ -23387,27 +23342,17 @@ function ProductionOperator({
                               <td className="px-4 py-3">{record.recipient}</td>
                               <td className="px-4 py-3 text-right font-medium tabular-nums">{deliveredQuantity}</td>
                               <td className="px-4 py-3"><Status value={record.status === "voided" ? "Voided" : "Confirmed"} /></td>
-                              <td className="px-4 py-3">
+                              <td className="px-4 py-3"><TableActions>
                                 <div className="flex min-w-max gap-1.5">
-                                  <Button secondary compact small onClick={() => void openProductionDeliveryProof(record)}>
-                                    <Eye size={13} /> Open
-                                  </Button>
+                                  <ActionIcon label="Open" confirm={false} onClick={() => void openProductionDeliveryProof(record)}><Eye size={15} aria-hidden="true" /></ActionIcon>
                                   {detailsCanManageDelivery && record.status === "confirmed" && (
-                                    <Button
-                                      secondary
-                                      compact
-                                      small
-                                      disabled={deliverySaving}
-                                      onClick={() => {
+                                    <ActionIcon label="Correct" confirm={false} disabled={deliverySaving} onClick={() => {
                                         setDeliveryCorrectionRecord(record);
                                         setDeliveryCorrectionNote("");
-                                      }}
-                                    >
-                                      <Pencil size={13} /> Correct
-                                    </Button>
+                                      }}><Pencil size={15} aria-hidden="true" /></ActionIcon>
                                   )}
                                 </div>
-                              </td>
+                              </TableActions></td>
                             </tr>
                           );
                         })}
@@ -23459,7 +23404,7 @@ function ProductionOperator({
               />
             </label>
             <div className="mt-5 flex justify-end gap-2">
-              <Button secondary disabled={detailsSaving} onClick={() => setProductionReopenNote(null)}>Cancel</Button>
+              <Button secondary disabled={detailsSaving} onClick={() => setProductionReopenNote(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
               <Button loading={detailsSaving} disabled={detailsSaving || !productionReopenNote.trim()} onClick={() => void reopenProductionProject()}>
                 <RotateCcw size={14} /> Reopen Production
               </Button>
@@ -23571,7 +23516,7 @@ function ProductionOperator({
               </label>
             </div>
             <div className="mt-5 flex justify-end gap-2">
-              <Button secondary disabled={deliverySaving} onClick={closeProductionDeliveryEditor}>Cancel</Button>
+              <Button secondary disabled={deliverySaving} onClick={closeProductionDeliveryEditor}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
               <Button loading={deliverySaving} onClick={() => void submitProductionDelivery()}>
                 <Check size={14} /> Confirm Delivery
               </Button>
@@ -23613,7 +23558,7 @@ function ProductionOperator({
               />
             </label>
             <div className="mt-5 flex justify-end gap-2">
-              <Button secondary disabled={deliverySaving} onClick={() => setDeliveryCorrectionRecord(null)}>Cancel</Button>
+              <Button secondary disabled={deliverySaving} onClick={() => setDeliveryCorrectionRecord(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
               <Button loading={deliverySaving} onClick={() => void voidProductionDelivery()}>
                 <Undo2 size={14} /> Void for correction
               </Button>
@@ -23724,11 +23669,11 @@ function ProductionOperator({
                   </Button>
                 )}
               </div>
-              <Table labels={["Box", "Production", "Delivered", "Status", "Total Labor Cost", "Paid", "Remaining", "Action"]} minWidth={1180}>
+              <Table className="table-sticky-first" labels={["Box", "Production", "Delivered", "Status", "Total Labor Cost", "Paid", "Remaining", "Action"]} minWidth={1180}>
                 {activeBoxMakerAssignment.boxes?.length ? (
                   activeBoxMakerAssignment.boxes.map((box) => (
                     <tr key={box.id}>
-                      <td className="px-4 py-3 font-medium">{box.box_name}</td>
+                      <td className="px-4 py-3 font-medium"><span>{box.box_name}</span></td>
                       <td className="px-4 py-3 tabular-nums">
                         {box.completed_quantity}/{box.quantity}
                         <span className="block text-[10px] text-[var(--color-text-secondary)]">
@@ -23753,39 +23698,35 @@ function ProductionOperator({
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex min-w-max justify-center gap-2">
+                        <div className="flex min-w-max items-center justify-center gap-1">
                           {selectedBoxMakerCanEdit ? (
                             <>
-                              <Button
-                                secondary
-                                compact
-                                small
-                                disabled={detailsSaving || box.transfer_pending || box.quantity <= 0}
-                                onClick={() => setBoxProgressEditor({
-                                  box,
-                                  completed_quantity: String(box.completed_quantity),
-                                })}
-                              >
-                                Update progress
-                              </Button>
-                              <Button
-                                secondary
-                                compact
-                                small
-                                disabled={detailsSaving || box.transfer_pending || box.quantity <= 0 || n(box.pending_amount) > 0}
-                                onClick={() => openBoxEditRequest(box)}
-                              >
-                                <Pencil size={13} /> Edit
-                              </Button>
-                              <Button
-                                secondary
-                                compact
-                                small
-                                disabled={detailsSaving || box.transfer_pending || box.remaining_quantity <= 0}
-                                onClick={() => openBoxTransferRequest(box)}
-                              >
-                                <ArrowRightLeft size={13} /> Transfer
-                              </Button>
+                              <span className="hidden sm:contents">
+                                {boxRowActions(box).slice(0, 3).map(({ label, icon: Icon, tone, disabled, disabledReason, onSelect }) => (
+                                  <ActionIcon
+                                    key={label}
+                                    label={disabledReason ?? label}
+                                    tone={tone}
+                                    confirm={false}
+                                    disabled={disabled}
+                                    onClick={onSelect}
+                                  >
+                                    <Icon size={15} aria-hidden="true" />
+                                  </ActionIcon>
+                                ))}
+                                <RowActionsMenu
+                                  heading="Box"
+                                  label={`More actions for ${box.box_name}`}
+                                  actions={boxRowActions(box).slice(3)}
+                                />
+                              </span>
+                              <span className="sm:hidden">
+                                <RowActionsMenu
+                                  heading="Box"
+                                  label={`Actions for ${box.box_name}`}
+                                  actions={boxRowActions(box)}
+                                />
+                              </span>
                               {box.transfer_pending && (
                                 <span className="self-center text-[10px] text-[var(--color-warning-text)]">Transfer pending</span>
                               )}
@@ -23835,7 +23776,7 @@ function ProductionOperator({
                           <td className="px-4 py-3">{text(payment.box_name, "Project advance")}</td>
                           <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(payment.requested_amount))}</td>
                           <td className="px-4 py-3 text-right tabular-nums">{payment.approved_amount == null ? "—" : peso.format(n(payment.approved_amount))}</td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3"><TableActions>
                             <Status value={paymentStatus} />
                             {returnedByFinance && payment.decision_note && (
                               <span className="mt-1 block max-w-56 whitespace-normal text-[10px] text-[var(--color-text-secondary)]">
@@ -23844,20 +23785,10 @@ function ProductionOperator({
                             )}
                             {unfinished && payment.payment_form_id && discardableFormIds.includes(payment.payment_form_id) && (
                               <div className="mt-1">
-                                <Button
-                                  secondary
-                                  compact
-                                  small
-                                  confirm
-                                  confirmationText="Discard this unfinished request? Every box on the same payment form is released so you can submit it again."
-                                  disabled={detailsSaving}
-                                  onClick={() => void discardUnfinishedPaymentForm(payment.payment_form_id!, payment.assignment_id)}
-                                >
-                                  Discard
-                                </Button>
+                                <ActionIcon label="Discard" confirmationDescription="Discard this unfinished request? Every box on the same payment form is released so you can submit it again." disabled={detailsSaving} onClick={() => void discardUnfinishedPaymentForm(payment.payment_form_id!, payment.assignment_id)}><Trash2 size={15} aria-hidden="true" /></ActionIcon>
                               </div>
                             )}
-                          </td>
+                          </TableActions></td>
                           <td className="px-4 py-3">
                             <span className="whitespace-nowrap">{payment.payment_date ? day(payment.payment_date) : "—"}</span>
                           </td>
@@ -23899,7 +23830,7 @@ function ProductionOperator({
                   setBoxMakerAssignment(null);
                   setBoxDrafts([]);
                 }}
-              >
+              ><X size={14} className="button-icon" aria-hidden="true" />
                 Close
               </Button>
             </footer>
@@ -24010,8 +23941,8 @@ function ProductionOperator({
                 <Plus size={13} /> Add another box
               </Button>
               <div className="flex gap-2">
-                <Button secondary onClick={requestCloseBoxDrafts}>Cancel</Button>
-                <Button loading={detailsSaving} disabled={detailsSaving} onClick={() => void saveBoxes()}>
+                <Button secondary onClick={requestCloseBoxDrafts}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
+                <Button loading={detailsSaving} disabled={detailsSaving} onClick={() => void saveBoxes()}><Check size={14} className="button-icon" aria-hidden="true" />
                   Confirm {boxDrafts.length} box{boxDrafts.length === 1 ? "" : "es"}
                 </Button>
               </div>
@@ -24019,6 +23950,23 @@ function ProductionOperator({
           </form>
         </div>
       )}
+
+      <ConfirmationDialog
+        open={Boolean(boxPendingDelete)}
+        title="Delete this box?"
+        description={boxPendingDelete
+          ? `"${boxPendingDelete.box_name}" (${boxPendingDelete.quantity.toLocaleString()} pcs${canViewPaymentDetails ? `, ${peso.format(n(boxPendingDelete.total_labor_cost))}` : ""}) will be permanently removed from ${activeBoxMakerAssignment?.box_maker_name ?? "this Box Maker"}. This cannot be undone.`
+          : ""}
+        confirmLabel="Delete box"
+        destructive
+        zIndexClassName="z-[100]"
+        onCancel={() => setBoxPendingDelete(null)}
+        onConfirm={() => {
+          const box = boxPendingDelete;
+          setBoxPendingDelete(null);
+          if (box) void deleteBox(box);
+        }}
+      />
 
       <ConfirmationDialog
         open={discardBoxDraftsOpen}
@@ -24061,8 +24009,8 @@ function ProductionOperator({
               </span>
             </label>
             <div className="mt-5 flex justify-end gap-2">
-              <Button secondary onClick={() => setBoxProgressEditor(null)}>Cancel</Button>
-              <Button loading={detailsSaving} onClick={() => void saveBoxProgress()}>Save progress</Button>
+              <Button secondary onClick={() => setBoxProgressEditor(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
+              <Button loading={detailsSaving} onClick={() => void saveBoxProgress()}><Save size={14} className="button-icon" aria-hidden="true" />Save progress</Button>
             </div>
           </form>
         </div>
@@ -24109,8 +24057,8 @@ function ProductionOperator({
               </label>
             </div>
             <div className="mt-5 flex justify-end gap-2">
-              <Button secondary onClick={() => setBoxEditRequestEditor(null)}>Cancel</Button>
-              <Button loading={detailsSaving} onClick={() => void submitBoxEditRequest()}>Send for GM approval</Button>
+              <Button secondary onClick={() => setBoxEditRequestEditor(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
+              <Button loading={detailsSaving} onClick={() => void submitBoxEditRequest()}><Send size={14} className="button-icon" aria-hidden="true" />Send for GM approval</Button>
             </div>
           </form>
         </div>
@@ -24195,7 +24143,7 @@ function ProductionOperator({
               The original labor rate is preserved. Approval is blocked if this box has a pending or awaiting-cashout advance, or if the transfer would leave the original Box Maker overpaid.
             </div>
             <div className="mt-5 flex justify-end gap-2">
-              <Button secondary disabled={detailsSaving} onClick={() => setBoxTransferEditor(null)}>Cancel</Button>
+              <Button secondary disabled={detailsSaving} onClick={() => setBoxTransferEditor(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
               <Button loading={detailsSaving} disabled={detailsSaving} onClick={() => void submitBoxTransferRequest()}>
                 <ArrowRightLeft size={14} /> Send for GM approval
               </Button>
@@ -24266,8 +24214,8 @@ function ProductionOperator({
               </label>
             </div>
             <div className="mt-5 flex justify-end gap-2">
-              <Button secondary onClick={() => setAdvanceRequestOpen(false)}>Cancel</Button>
-              <Button loading={detailsSaving} disabled={detailsSaving || !productionAdvanceBoxes.length} onClick={() => void submitAdvanceRequest()}>Confirm requests</Button>
+              <Button secondary onClick={() => setAdvanceRequestOpen(false)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
+              <Button loading={detailsSaving} disabled={detailsSaving || !productionAdvanceBoxes.length} onClick={() => void submitAdvanceRequest()}><Check size={14} className="button-icon" aria-hidden="true" />Confirm requests</Button>
             </div>
           </form>
         </div>
@@ -24319,10 +24267,10 @@ function ProductionOperator({
                 </Button>
               ) : <span />}
               <div className="flex justify-end gap-2">
-              <Button secondary onClick={() => setBoxMakerEditor(null)}>
+              <Button secondary onClick={() => setBoxMakerEditor(null)}><X size={14} className="button-icon" aria-hidden="true" />
                 Cancel
               </Button>
-              <Button loading={detailsSaving} onClick={() => void saveBoxMaker()}>
+              <Button loading={detailsSaving} onClick={() => void saveBoxMaker()}><Save size={14} className="button-icon" aria-hidden="true" />
                 Save Box Maker
               </Button>
               </div>
@@ -24647,8 +24595,8 @@ function ProductionOperator({
               />
             </label>
             <div className="mt-5 flex justify-end gap-2">
-              <Button secondary onClick={() => setAssignmentEditor(null)}>Cancel</Button>
-              <Button loading={detailsSaving} disabled={!assignmentEditor.box_maker_id} onClick={() => void saveAssignment()}>Assign Box Maker</Button>
+              <Button secondary onClick={() => setAssignmentEditor(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
+              <Button loading={detailsSaving} disabled={!assignmentEditor.box_maker_id} onClick={() => void saveAssignment()}><UserPlus size={14} className="button-icon" aria-hidden="true" />Assign Box Maker</Button>
             </div>
           </form>
         </div>
@@ -24904,7 +24852,7 @@ function ProductionOperator({
                   setSelectedProjectId("");
                   setProjectDueDate("");
                 }}
-              >
+              ><X size={14} className="button-icon" aria-hidden="true" />
                 Cancel
               </Button>
               <Button
@@ -25657,15 +25605,15 @@ function BoxMakerPayroll({
         ) : projectsError && !projects.length ? (
           <div className="flex min-h-[160px] flex-col items-center justify-center gap-2 px-4 py-10 text-center" role="alert">
             <p className="text-[12px] font-medium text-[var(--color-text-primary)]">BM Payroll could not load.</p>
-            <p className="max-w-lg text-[11px] text-[var(--color-text-secondary)]">{projectsError}</p>
-            <Button secondary compact small onClick={() => void loadProjects()}>Retry</Button>
+            <p className="max-w-lg text-[11px] text-[var(--color-text-secondary)]">{friendlyMessage(projectsError)}</p>
+            <Button secondary compact small onClick={() => void loadProjects()}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry</Button>
           </div>
         ) : (
           <>
             {projectsError ? (
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 text-[11px]" role="alert">
-                <span className="text-[var(--color-text-secondary)]">BM Payroll could not refresh. {projectsError}</span>
-                <Button secondary compact small onClick={() => void loadProjects()}>Retry</Button>
+                <span className="text-[var(--color-text-secondary)]">BM Payroll could not refresh. {friendlyMessage(projectsError)}</span>
+                <Button secondary compact small onClick={() => void loadProjects()}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry</Button>
               </div>
             ) : null}
             {visibleProjects.length ? (
@@ -25695,7 +25643,7 @@ function BoxMakerPayroll({
                     <td className="px-4 py-3 text-right font-medium tabular-nums">{peso.format(project.total_paid)}</td>
                     <td className="px-4 py-3 text-[var(--color-text-secondary)]">{project.last_cashout_date ? day(project.last_cashout_date) : "-"}</td>
                     <td className="px-4 py-3"><Status value={statusLabel(project.status)} /></td>
-                    <td className="px-4 py-3 text-center"><Button secondary compact small onClick={() => void openProject(project)}>Open</Button></td>
+                    <td className="px-4 py-3 text-center"><TableActions><ActionIcon label="Open" confirm={false} onClick={() => void openProject(project)}><Eye size={15} aria-hidden="true" /></ActionIcon></TableActions></td>
                   </tr>
                 ))}
                 </Table>
@@ -25746,8 +25694,8 @@ function BoxMakerPayroll({
               ) : detailsError ? (
                 <div className="flex min-h-[160px] flex-col items-center justify-center gap-2 px-4 py-10 text-center" role="alert">
                   <p className="text-[12px] font-medium text-[var(--color-text-primary)]">Payment history could not load.</p>
-                  <p className="max-w-lg text-[11px] text-[var(--color-text-secondary)]">{detailsError}</p>
-                  <Button secondary compact small onClick={() => void openProject(selectedProject)}>Retry</Button>
+                  <p className="max-w-lg text-[11px] text-[var(--color-text-secondary)]">{friendlyMessage(detailsError)}</p>
+                  <Button secondary compact small onClick={() => void openProject(selectedProject)}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry</Button>
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -25770,15 +25718,15 @@ function BoxMakerPayroll({
                             <td className="px-4 py-3"><Status value={statusLabel(form.status)} /></td>
                             <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{form.cashout_date ? day(form.cashout_date) : "-"}</td>
                             <td className="px-4 py-3">{form.cashout_reference_number || "-"}</td>
-                            <td className="px-4 py-3">
+                            <td className="px-4 py-3"><TableActions>
                               {form.pdf_storage_path ? (
                                 <div className="flex min-w-max gap-1.5">
-                                  <Button secondary compact small disabled={pdfBusyId === form.id} onClick={() => void openFormPdf(form)}><Eye size={13} /> Open</Button>
-                                  <Button secondary compact small disabled={pdfBusyId === form.id} onClick={() => void openFormPdf(form, { download: true })}><Download size={13} /> Download</Button>
-                                  <Button secondary compact small disabled={pdfBusyId === form.id} onClick={() => void openFormPdf(form, { print: true })}><Printer size={13} /> Print</Button>
+                                  <ActionIcon label="Open" confirm={false} disabled={pdfBusyId === form.id} onClick={() => void openFormPdf(form)}><Eye size={15} aria-hidden="true" /></ActionIcon>
+                                  <ActionIcon label="Download" confirm={false} disabled={pdfBusyId === form.id} onClick={() => void openFormPdf(form, { download: true })}><Download size={15} aria-hidden="true" /></ActionIcon>
+                                  <ActionIcon label="Print" confirm={false} disabled={pdfBusyId === form.id} onClick={() => void openFormPdf(form, { print: true })}><Printer size={15} aria-hidden="true" /></ActionIcon>
                                 </div>
                               ) : <span className="text-[var(--color-text-secondary)]">Not available</span>}
-                            </td>
+                            </TableActions></td>
                           </tr>
                         ))}
                         </Table>
@@ -25814,7 +25762,7 @@ function BoxMakerPayroll({
               )}
             </div>
             <footer className="flex justify-end border-t border-[var(--color-border)] p-4">
-              <Button secondary onClick={closeSelectedProject}>Close</Button>
+              <Button secondary onClick={closeSelectedProject}><X size={14} className="button-icon" aria-hidden="true" />Close</Button>
             </footer>
           </section>
         </div>
@@ -26391,7 +26339,7 @@ function Sales({
                   <td className="px-5 py-3">
                     <Status value={invoice.status} />
                   </td>
-                  <td className="px-5 py-3">
+                  <td className="px-5 py-3"><TableActions>
                     {canUpdateInvoice && invoice.status === "draft" && (
                       <ActionIcon
                         label="Issue invoice"
@@ -26420,7 +26368,7 @@ function Sales({
                         <XCircle size={15} />
                       </ActionIcon>
                     )}
-                  </td>
+                  </TableActions></td>
                 </tr>
               ))}
             </Table>
@@ -26480,7 +26428,7 @@ function Sales({
                 <td className="px-5 py-3">{text(p.method)}</td>
                 <td className="px-5 py-3">{peso.format(n(p.amount))}</td>
                 <td className="px-5 py-3">{text(p.reference_no)}</td>
-                <td className="px-5 py-3">
+                <td className="px-5 py-3"><TableActions>
                   {p.reversed_at ? (
                     <Status value="reversed" />
                   ) : canRequestSalesApproval ? (
@@ -26492,7 +26440,7 @@ function Sales({
                       <XCircle size={15} />
                     </ActionIcon>
                   ) : null}
-                </td>
+                </TableActions></td>
               </tr>
             ))}
             </Table>
@@ -26632,7 +26580,7 @@ function PayslipDocument({
     <div className="fixed inset-0 z-50 overflow-y-auto bg-white p-5">
       <div className="mx-auto max-w-xl">
         <div className="mb-5 flex justify-between print:hidden">
-          <Button secondary onClick={close}>
+          <Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />
             Close
           </Button>
           <Button onClick={() => window.print()}>
@@ -26844,7 +26792,7 @@ function PayrollLeave({
                     ? day(period.approved_at)
                     : "Awaiting decision"}
                 </td>
-                <td className="px-5 py-3">
+                <td className="px-5 py-3"><TableActions>
                   {canManagePayroll && period.status === "draft" && (
                     <ActionIcon
                       label="Submit payroll period"
@@ -26871,7 +26819,7 @@ function PayrollLeave({
                       <Check size={15} />
                     </ActionIcon>
                   )}
-                </td>
+                </TableActions></td>
               </tr>
             ))}
           </Table>
@@ -26943,14 +26891,14 @@ function PayrollLeave({
                 <td className="px-5 py-3 font-semibold">
                   {peso.format(n(e.net_pay))}
                 </td>
-                <td className="px-5 py-3">
+                <td className="px-5 py-3"><TableActions>
                   <ActionIcon
                     label="View payslip"
                     onClick={() => setPayslip(e)}
                   >
                     <ReceiptText size={15} />
                   </ActionIcon>
-                </td>
+                </TableActions></td>
               </tr>
             ))}
           </Table>
@@ -26993,7 +26941,7 @@ function PayrollLeave({
                     {c.value(r, store)}
                   </td>
                 ))}
-                <td className="px-5 py-3">
+                <td className="px-5 py-3"><TableActions>
                   {memberRole(role) && r.status === "pending" && (
                     <>
                       <ActionIcon
@@ -27012,7 +26960,7 @@ function PayrollLeave({
                       </ActionIcon>
                     </>
                   )}
-                </td>
+                </TableActions></td>
               </tr>
             ))}
           </Table>
@@ -27805,7 +27753,7 @@ function Approvals({
               <td className="px-5 py-3">
                 <Status value={r.status} />
               </td>
-              <td className="px-5 py-3">
+              <td className="px-5 py-3"><TableActions>
                 {admin && r.status === "pending" ? r.resource_type === "quotation" ? (
                   <span className="text-[12px] text-[#687386]">
                     Review in the Management Approval Center
@@ -27837,7 +27785,7 @@ function Approvals({
                     <span className="text-[11px] text-[#8b92a1]">—</span>
                   )
                 )}
-              </td>
+              </TableActions></td>
             </tr>
           ))}
           </Table>
@@ -28061,7 +28009,7 @@ function CommissionSummaryView({
                 setCommissionMonth("");
                 setOfficerFilter("all");
               }}
-            >
+            ><Eraser size={14} className="button-icon" aria-hidden="true" />
               Clear filters
             </Button>
           )}
@@ -28564,7 +28512,7 @@ function SettingsView({
       </div>}
       <Panel title="Pricing defaults - Internal" detail="Assign each row as a Regular markup, VAT, or Sales Executive Commission. The purpose controls the calculation; the display name can be changed safely. Existing quotations and Commission Summary rows keep their saved values." action={memberRole(role) ? <div className="flex flex-wrap justify-end gap-2"><Button secondary disabled={settingsSensitiveValuesHidden} onClick={() => { const first = inactiveStandardMarkupDefinitions[0]; setCustomMarkupValues({ markup_key: first?.key ?? "__custom__", label: first?.label ?? "", value: first?.fallback ?? "" }); setCustomMarkupOpen(true); }}><Plus size={14} /> Add markup</Button></div> : undefined}>
         <Table labels={["Pricing default", "Purpose", "Default percentage", "Target price behavior", "Actions"]}>
-          {pricingDefaultEntries.map((definition) => <tr key={definition.key} className={settingsSensitiveValuesHidden ? "bg-[#fafbfc] text-[#8b92a1]" : undefined}><td className="px-4 py-3 font-medium">{settingsSensitiveValuesHidden ? "Hidden markup" : <>{definition.label}{definition.custom && <span className="ml-2 rounded-full bg-[#f1f4f8] px-2 py-0.5 text-[10px] font-medium text-[#687386]">Custom</span>}</>}</td><td className="px-4 py-3">{settingsSensitiveValuesHidden ? "Hidden" : pricingMarkupPurposeLabel(definition.purpose)}</td><td className="px-4 py-3 text-right">{settingsSensitiveValuesHidden ? "Hidden" : `${n(definition.value)}%`}</td><td className="px-4 py-3 text-center">{settingsSensitiveValuesHidden ? "Hidden" : <span title={definition.locked ? "Locked — unchanged during target-price recomputation" : "Unlocked — recalculated for target price"} aria-label={definition.locked ? "Locked" : "Unlocked"} className={`inline-grid size-7 place-items-center rounded-full ${definition.locked ? "bg-[#fff9e8] text-[#8a6500]" : "bg-[#eef7f1] text-[#176b40]"}`}>{definition.locked ? <Lock size={14} /> : <Unlock size={14} />}</span>}</td><td className="px-2 py-2 text-center"><div className="flex items-center justify-center gap-1"><ActionIcon label={`Edit ${definition.label}`} confirm={false} disabled={settingsSensitiveValuesHidden || savingPricingDefaults} onClick={() => openPricingMarkupEdit(definition)}><Pencil size={14} /></ActionIcon><ActionIcon label={`Remove ${definition.label}`} tone="red" disabled={settingsSensitiveValuesHidden || savingPricingDefaults} confirmationDescription={`Remove ${definition.label} from new quotation defaults? Existing quotations and commission assignments keep their saved values.`} onClick={() => void removePricingMarkupDefault(definition.key)}><Trash2 size={14} /></ActionIcon></div></td></tr>)}
+          {pricingDefaultEntries.map((definition) => <tr key={definition.key} className={settingsSensitiveValuesHidden ? "bg-[#fafbfc] text-[#8b92a1]" : undefined}><td className="px-4 py-3 font-medium">{settingsSensitiveValuesHidden ? "Hidden markup" : <>{definition.label}{definition.custom && <span className="ml-2 rounded-full bg-[#f1f4f8] px-2 py-0.5 text-[10px] font-medium text-[#687386]">Custom</span>}</>}</td><td className="px-4 py-3">{settingsSensitiveValuesHidden ? "Hidden" : pricingMarkupPurposeLabel(definition.purpose)}</td><td className="px-4 py-3 text-right">{settingsSensitiveValuesHidden ? "Hidden" : `${n(definition.value)}%`}</td><td className="px-4 py-3 text-center">{settingsSensitiveValuesHidden ? "Hidden" : <span title={definition.locked ? "Locked — unchanged during target-price recomputation" : "Unlocked — recalculated for target price"} aria-label={definition.locked ? "Locked" : "Unlocked"} className={`inline-grid size-7 place-items-center rounded-full ${definition.locked ? "bg-[#fff9e8] text-[#8a6500]" : "bg-[#eef7f1] text-[#176b40]"}`}>{definition.locked ? <Lock size={14} /> : <Unlock size={14} />}</span>}</td><td className="px-2 py-2 text-center"><TableActions><div className="flex items-center justify-center gap-1"><ActionIcon label={`Edit ${definition.label}`} confirm={false} disabled={settingsSensitiveValuesHidden || savingPricingDefaults} onClick={() => openPricingMarkupEdit(definition)}><Pencil size={14} /></ActionIcon><ActionIcon label={`Remove ${definition.label}`} tone="red" disabled={settingsSensitiveValuesHidden || savingPricingDefaults} confirmationDescription={`Remove ${definition.label} from new quotation defaults? Existing quotations and commission assignments keep their saved values.`} onClick={() => void removePricingMarkupDefault(definition.key)}><Trash2 size={14} /></ActionIcon></div></TableActions></td></tr>)}
         </Table>
       </Panel>
       <Panel title="Print Costing defaults" detail="These Excel-compatible values are copied into new Print Costings. Existing costings keep the saved values used when they were created." action={memberRole(role) ? <Button secondary disabled={settingsSensitiveValuesHidden} onClick={openPrintCostingDefaults}><Settings size={14} /> Edit Print Costing defaults</Button> : undefined}>
@@ -29884,7 +29832,7 @@ export function HuswellWorkspace({
       detail: "Maintain supplier contacts, product/service coverage, project types, countries, and social links.",
     },
     Quotations: {
-      title: "Quotation workflow moved",
+      title: "Quotation steps have moved",
       detail:
         "Use Price Quotations to prepare, submit, and manage client quotations.",
     },
@@ -30178,7 +30126,7 @@ export function HuswellWorkspace({
       />
     ) : active === "Quotations" ? (
       <Panel
-        title="Quotation workflow moved"
+        title="Quotation steps have moved"
         detail="Use Price Quotations to prepare, submit, and manage client quotations."
       >
         <Empty>Use Price Quotations to follow the current workflow.</Empty>
@@ -30593,7 +30541,7 @@ export function HuswellWorkspace({
                 secondary
                 disabled={signingOut}
                 onClick={() => setSignOutOpen(false)}
-              >
+              ><X size={14} className="button-icon" aria-hidden="true" />
                 Cancel
               </Button>
               <Button
@@ -30609,7 +30557,7 @@ export function HuswellWorkspace({
                   }
                   window.location.assign("/auth");
                 }}
-              >
+              ><LogOut size={14} className="button-icon" aria-hidden="true" />
                 {signingOut ? "Signing out…" : "Sign out"}
               </Button>
             </div>

@@ -172,7 +172,7 @@ test("Production separates active and completed projects while keeping historica
   );
   assert.match(workspace, /title="Projects"/);
   assert.doesNotMatch(workspace, /productionStageLabels/);
-  assert.match(workspace, /<Button\s+secondary\s+compact\s+small[\s\S]*>\s*Manage\s*<\/Button>/);
+  assert.match(workspace, /<ActionIcon label="Manage"[\s\S]{0,300}openProductionDetails\(project\)/);
   assert.match(workspace, /const detailsCanEdit = canManageProductionDetails\(\);/);
   assert.match(workspace, /\{detailsCanEdit && boxMakerEditor && \(/);
   assert.match(workspace, /const visibleActiveProductionProjects = activeProjects\.filter/);

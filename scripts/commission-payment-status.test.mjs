@@ -100,7 +100,7 @@ test("commission payables separate waiting projects from fully paid payout rows"
   assert.doesNotMatch(financeWorkspace, /<th>Payment readiness<\/th>/);
   assert.match(financeWorkspace, /commissionPayablesView === "ready_to_pay" && <th className="finance-action-column">Action<\/th>/);
   assert.match(financeWorkspace, /commissionPayablesView === "ready_to_pay" \? <StatusPill value=\{stringValue\(allocation, "status"\)\}/);
-  assert.match(financeWorkspace, /bg-\[#218b55\][^>]*>Pay commission<\/button>/);
+  assert.match(financeWorkspace, /<ActionIcon label=\{"Pay commission for "/);
 });
 
 test("Finance commission transactions no longer require Production", () => {

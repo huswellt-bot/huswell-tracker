@@ -52,7 +52,7 @@ export async function POST(request: Request) {
     return json(
       {
         error:
-          "User management is not configured. Add SUPABASE_SERVICE_ROLE_KEY to the server environment.",
+          "Managing users isn't set up yet. Please contact your administrator.",
       },
       500,
     );

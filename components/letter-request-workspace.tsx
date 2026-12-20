@@ -1,5 +1,6 @@
 "use client";
 
+import { TableActions, ActionIcon } from "@/components/ui/table-actions";
 import {
   useCallback,
   useEffect,
@@ -21,6 +22,7 @@ import {
   Send,
   X,
   XCircle,
+  ScrollText,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Badge } from "@/components/ui/badge";
@@ -619,7 +621,7 @@ export function LetterRequestWorkspace({
                 </div>
               </div>
               <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-4 py-3 sm:px-5">
-                <Button type="button" variant="outline" onClick={closeForm} disabled={saving}>
+                <Button type="button" variant="outline" onClick={closeForm} disabled={saving}><X size={14} className="button-icon" aria-hidden="true" />
                   Cancel
                 </Button>
                 <Button type="submit" disabled={saving}>
@@ -699,42 +701,27 @@ export function LetterRequestWorkspace({
                         <td className="max-w-[220px] px-4 py-3 text-[var(--color-text-secondary)]">
                           <span className="line-clamp-2">{value(request.decision_note, "—")}</span>
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-3"><TableActions>
                           <div className="flex justify-end gap-1">
-                            <Button type="button" variant="ghost" size="xs" onClick={() => setViewRequest(request)}>
-                              <Eye />
-                              View
-                            </Button>
-                            <Button type="button" variant="ghost" size="xs" onClick={() => setSelectedRequestId(isSelected ? null : requestId)}>
-                              {isSelected ? "Hide history" : "History"}
-                            </Button>
+                            <ActionIcon label="View" confirm={false} onClick={() => setViewRequest(request)}><Eye size={15} aria-hidden="true" /></ActionIcon>
+                            <ActionIcon label={isSelected ? "Hide history" : "History"} confirm={false} onClick={() => setSelectedRequestId(isSelected ? null : requestId)}><ScrollText size={15} aria-hidden="true" /></ActionIcon>
                             {value(request.attachment_storage_path) ? (
-                              <Button type="button" variant="ghost" size="icon-xs" onClick={() => void openAttachment(request)} aria-label="Open supporting file">
-                                <FileText />
-                              </Button>
+                              <ActionIcon label="Open supporting file" confirm={false} onClick={() => void openAttachment(request)}><FileText size={15} aria-hidden="true" /></ActionIcon>
                             ) : null}
                             {canEdit ? (
-                              <Button type="button" variant="ghost" size="icon-xs" onClick={() => startEdit(request)} aria-label="Edit Letter Request">
-                                <Pencil />
-                              </Button>
+                              <ActionIcon label="Edit Letter Request" confirm={false} onClick={() => startEdit(request)}><Pencil size={15} aria-hidden="true" /></ActionIcon>
                             ) : null}
                             {canWithdraw ? (
-                              <Button type="button" variant="ghost" size="icon-xs" onClick={() => setWithdrawId(requestId)} aria-label="Cancel Letter Request">
-                                <Ban />
-                              </Button>
+                              <ActionIcon label="Cancel Letter Request" confirm={false} onClick={() => setWithdrawId(requestId)}><Ban size={15} aria-hidden="true" /></ActionIcon>
                             ) : null}
                             {isReviewer && status === "pending" ? (
                               <>
-                                <Button type="button" variant="ghost" size="icon-xs" onClick={() => { setReviewNote(""); setReviewDialog({ request, decision: "approved" }); }} aria-label="Approve Letter Request">
-                                  <Check />
-                                </Button>
-                                <Button type="button" variant="ghost" size="icon-xs" onClick={() => { setReviewNote(""); setReviewDialog({ request, decision: "rejected" }); }} aria-label="Reject Letter Request">
-                                  <XCircle />
-                                </Button>
+                                <ActionIcon label="Approve Letter Request" confirm={false} onClick={() => { setReviewNote(""); setReviewDialog({ request, decision: "approved" }); }}><Check size={15} aria-hidden="true" /></ActionIcon>
+                                <ActionIcon label="Reject Letter Request" confirm={false} onClick={() => { setReviewNote(""); setReviewDialog({ request, decision: "rejected" }); }}><XCircle size={15} aria-hidden="true" /></ActionIcon>
                               </>
                             ) : null}
                           </div>
-                        </td>
+                        </TableActions></td>
                       </tr>
                     );
                   })}
@@ -858,7 +845,7 @@ export function LetterRequestWorkspace({
               ) : null}
             </div>
             <footer className="flex shrink-0 justify-end border-t border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-4 py-3 sm:px-5">
-              <Button type="button" variant="outline" onClick={() => setViewRequest(null)}>Close</Button>
+              <Button type="button" variant="outline" onClick={() => setViewRequest(null)}><X size={14} className="button-icon" aria-hidden="true" />Close</Button>
             </footer>
           </section>
         </div>
@@ -896,7 +883,7 @@ export function LetterRequestWorkspace({
               />
             </label>
             <div className="mt-4 flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setReviewDialog(null)} disabled={saving}>Cancel</Button>
+              <Button type="button" variant="outline" onClick={() => setReviewDialog(null)} disabled={saving}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
               <Button type="submit" variant={reviewDialog.decision === "approved" ? "default" : "destructive"} disabled={saving}>
                 {saving ? <LoaderCircle className="animate-spin" /> : reviewDialog.decision === "approved" ? <Check /> : <XCircle />}
                 {reviewDialog.decision === "approved" ? "Approve" : "Reject"}
@@ -912,7 +899,7 @@ export function LetterRequestWorkspace({
             <h2 id="withdraw-letter-request-title" className="text-[16px] font-semibold text-[var(--color-text-primary)]">Cancel Letter Request?</h2>
             <p className="mt-1.5 text-[13px] text-[var(--color-text-secondary)]">This request will be closed. You can create a new request later.</p>
             <div className="mt-4 flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setWithdrawId(null)} disabled={saving}>Keep request</Button>
+              <Button type="button" variant="outline" onClick={() => setWithdrawId(null)} disabled={saving}><Check size={14} className="button-icon" aria-hidden="true" />Keep request</Button>
               <Button type="button" variant="destructive" onClick={() => void withdrawRequest()} disabled={saving}>
                 {saving ? <LoaderCircle className="animate-spin" /> : <Ban />}
                 Cancel request

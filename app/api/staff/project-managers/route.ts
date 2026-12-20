@@ -39,7 +39,7 @@ export async function POST(request: Request) {
 
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!serviceRoleKey)
-    return json({ error: "Sales Executive account creation is not configured. Add SUPABASE_SERVICE_ROLE_KEY to the server environment." }, 500);
+    return json({ error: "Creating accounts isn't set up yet. Please contact your administrator." }, 500);
 
   const body = (await request.json().catch(() => null)) as CreateProjectManagerRequest | null;
   const fullName = typeof body?.full_name === "string" ? body.full_name.trim() : "";

@@ -3,7 +3,12 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
-import { Eye, EyeOff, LoaderCircle } from "lucide-react";
+import {
+  Eye,
+  EyeOff,
+  LoaderCircle,
+  LogIn,
+} from "lucide-react";
 import { ThemeToggle } from "@/components/theme-provider";
 import { NotificationDialog } from "@/components/ui/notification-dialog";
 import { createClient } from "@/lib/supabase/client";
@@ -114,7 +119,7 @@ export default function AuthPage() {
                 disabled={submitting}
                 aria-busy={submitting}
                 className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#c43b43] px-2.5 py-2 text-[13px] font-semibold text-white transition-colors hover:bg-[#ab3038] disabled:cursor-not-allowed disabled:opacity-60"
-              >
+              ><LogIn size={14} className="button-icon" aria-hidden="true" />
                 {submitting && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
                 {submitting ? "Signing in..." : "Sign in"}
               </button>

@@ -34,9 +34,12 @@ const compactTooltip = (label: string) => {
 export function FixedIconTooltip({
   label,
   children,
+  full = false,
 }: {
   label: string;
   children: ReactNode;
+  /** Show the whole label instead of its first action word. */
+  full?: boolean;
 }) {
   const anchorRef = useRef<HTMLSpanElement>(null);
   const [position, setPosition] = useState<TooltipPosition | null>(null);
@@ -77,7 +80,7 @@ export function FixedIconTooltip({
               : "translate(-50%, 0)",
           }}
         >
-          {compactTooltip(label)}
+          {full ? label : compactTooltip(label)}
         </span>
       )}
     </span>

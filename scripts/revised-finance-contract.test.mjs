@@ -416,7 +416,7 @@ test("Cash In and Cash Out use approve or request-revision decisions", () => {
   assert.match(revisionMigration, /replacement\.status not in \('rejected', 'voided'\)/);
   assert.match(revisionMigration, /commission_allocation_id/);
   assert.match(workspace, /Request revision/);
-  assert.match(workspace, /Correct &amp; resubmit/);
+  assert.match(workspace, /label="Correct & resubmit"/);
   assert.match(workspace, /Correct and resubmit commission payout/);
   assert.match(workspace, /GM revision note/);
   assert.doesNotMatch(workspace, /reviewTransactionDecision\("rejected"\)/);

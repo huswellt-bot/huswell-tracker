@@ -1,5 +1,6 @@
 "use client";
 
+import { TableActions, ActionIcon } from "@/components/ui/table-actions";
 import {
   Check,
   ChevronDown,
@@ -19,6 +20,7 @@ import {
   Upload,
   X,
   XCircle,
+  Search,
 } from "lucide-react";
 import {
   useCallback,
@@ -91,6 +93,7 @@ type ProductRow = {
 type RequestRow = {
   id: string;
   job_order_no: string | null;
+  receipt_no: string | null;
   requested_by: string | null;
   requester_name: string | null;
   lead_id: string | null;
@@ -500,6 +503,8 @@ export function PrintingWorkspace({
   const [reviewAttachments, setReviewAttachments] = useState<AttachmentRow[]>([]);
   const [reviewNote, setReviewNote] = useState("");
   const [reviewSaving, setReviewSaving] = useState(false);
+  const [tab, setTab] = useState<"orders" | "history">("orders");
+  const [historyQuery, setHistoryQuery] = useState("");
   const [unitEditorRowId, setUnitEditorRowId] = useState<string | null>(null);
   const [newUnitLabel, setNewUnitLabel] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1148,6 +1153,20 @@ export function PrintingWorkspace({
     (request) => request.status === "pending_review",
   ).length;
 
+  // Approved orders only, newest approval first.
+  const historyRequests = useMemo(() => {
+    const query = historyQuery.trim().toLowerCase();
+    return requests
+      .filter(
+        (request) =>
+          request.status === "approved" &&
+          (!query ||
+            [request.receipt_no, request.job_order_no, request.client_name, request.company_name]
+              .some((field) => value(field).toLowerCase().includes(query))),
+      )
+      .sort((left, right) => value(right.reviewed_at).localeCompare(value(left.reviewed_at)));
+  }, [historyQuery, requests]);
+
   const requestorCanEdit =
     !canReviewPrinting &&
     Boolean(formDraft) &&
@@ -1318,8 +1337,65 @@ export function PrintingWorkspace({
           </div>
         </CardHeader>
         <CardContent className="border-t border-[var(--color-border)] p-0">
+          <div className="app-tabs border-b border-[var(--color-border)] px-4 pt-2">
+            <button type="button" onClick={() => setTab("orders")} aria-current={tab === "orders" ? "page" : undefined} className="app-tab">Job Orders</button>
+            <button type="button" onClick={() => setTab("history")} aria-current={tab === "history" ? "page" : undefined} className="app-tab">History</button>
+          </div>
           {loading ? (
             <LoadingState variant="section" label="Loading Printing..." />
+          ) : tab === "history" ? (
+            <>
+              <div className="border-b border-[var(--color-border)] p-3">
+                <label className="relative block max-w-sm">
+                  <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-tertiary)]" aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={historyQuery}
+                    onChange={(event) => setHistoryQuery(event.target.value)}
+                    className="search-input w-full rounded-lg border border-[#d9e0e9] py-2 pl-9 pr-3 text-[12px] outline-none focus:border-[#c43b43]"
+                    placeholder="Search receipt, Job Order, client, or company"
+                    aria-label="Search receipt, Job Order, client, or company"
+                  />
+                </label>
+              </div>
+              {historyRequests.length ? (
+                <div className="table-shell overflow-x-auto">
+                  <table className="app-table w-full min-w-[640px] text-left text-[12px]">
+                    <thead>
+                      <tr className="border-b border-[var(--color-border)] text-[11px] uppercase tracking-[0.04em] text-[var(--color-text-tertiary)]">
+                        <th className="px-4 py-3">Receipt No.</th>
+                        <th className="px-4 py-3">Approved</th>
+                        <th className="px-4 py-3">Job Order</th>
+                        <th className="px-4 py-3">Client / Company</th>
+                        <th className="px-4 py-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {historyRequests.map((request) => (
+                        <tr key={request.id} className="group border-b border-[var(--color-border)] last:border-0 align-top">
+                          <td className="whitespace-nowrap px-4 py-3 font-medium text-[var(--color-text-primary)]">{request.receipt_no ?? "—"}</td>
+                          <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{formatDateTime(request.reviewed_at)}</td>
+                          <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-primary)]">{request.job_order_no ?? "—"}</td>
+                          <td className="px-4 py-3">
+                            <div className="font-medium text-[var(--color-text-primary)]">{request.client_name ?? "—"}</div>
+                            <div className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">{request.company_name ?? "—"}</div>
+                          </td>
+                          <td className="px-4 py-3"><TableActions>
+                            <div className="flex justify-end gap-1">
+                              <ActionIcon label="Open PDF" confirm={false} onClick={() => openPdf(request)}><FileText size={15} aria-hidden="true" /></ActionIcon>
+                            </div>
+                          </TableActions></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="px-4 py-10 text-center text-[12px] text-[var(--color-text-secondary)]">
+                  {historyQuery.trim() ? "No matching orders." : "No approved Job Orders yet."}
+                </div>
+              )}
+            </>
           ) : sortedRequests.length ? (
             <div className="table-shell overflow-x-auto">
               <table className="app-table w-full min-w-[960px] text-left text-[12px]">
@@ -1376,54 +1452,20 @@ export function PrintingWorkspace({
                           {formatDateTime(request.updated_at)}
                         </td>
                         <td className="px-4 py-3">
+                          <TableActions>
                           <div className="flex justify-end gap-1">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => void openDetails(request)}
-                            >
-                              <Eye />
-                              View
-                            </Button>
+                            <ActionIcon label="View" confirm={false} onClick={() => void openDetails(request)}><Eye size={15} aria-hidden="true" /></ActionIcon>
                             {editable ? (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-xs"
-                                onClick={() => void openEditForm(request)}
-                                aria-label="Edit Job Order"
-                                title="Edit Job Order"
-                              >
-                                <Pencil />
-                              </Button>
+                              <ActionIcon label="Edit Job Order" confirm={false} onClick={() => void openEditForm(request)}><Pencil size={15} aria-hidden="true" /></ActionIcon>
                             ) : null}
                             {editable && request.status === "draft" ? (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-xs"
-                                onClick={() => void cancelDraft(request)}
-                                disabled={saving}
-                                aria-label="Cancel draft"
-                                title="Cancel draft"
-                              >
-                                <XCircle />
-                              </Button>
+                              <ActionIcon label="Cancel draft" confirm={false} disabled={saving} onClick={() => void cancelDraft(request)}><XCircle size={15} aria-hidden="true" /></ActionIcon>
                             ) : null}
                             {canReviewPrinting && request.status === "pending_review" ? (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="xs"
-                                onClick={() => void openReview(request)}
-                              >
-                                <FileText />
-                                Review
-                              </Button>
+                              <ActionIcon label="Review" confirm={false} onClick={() => void openReview(request)}><FileText size={15} aria-hidden="true" /></ActionIcon>
                             ) : null}
                           </div>
-                        </td>
+                        </TableActions></td>
                       </tr>
                     );
                   })}
@@ -1514,7 +1556,7 @@ function JobOrderForm({
       wide
       footer={
         <>
-          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}><X size={14} className="button-icon" aria-hidden="true" />
             Close
           </Button>
           <Button type="button" variant="outline" onClick={onSaveDraft} disabled={saving}>
@@ -1810,16 +1852,9 @@ function JobOrderForm({
                     })}
                     {requestorCanEdit ? (
                       <td className="px-1 py-2 align-top">
-                        <button
-                          type="button"
-                          onClick={() => onRemoveRow(row.id)}
-                          disabled={saving || draft.rows.length <= 1}
-                          className="grid size-7 place-items-center rounded-[var(--radius-control)] text-[var(--color-text-tertiary)] opacity-0 transition-opacity hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger-text)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] disabled:opacity-0"
-                          aria-label="Remove product row"
-                          title="Remove row"
-                        >
-                          <X size={14} />
-                        </button>
+                        <TableActions>
+                          <ActionIcon label="Remove product row" confirm={false} disabled={saving || draft.rows.length <= 1} onClick={() => onRemoveRow(row.id)}><X size={15} aria-hidden="true" /></ActionIcon>
+                        </TableActions>
                       </td>
                     ) : null}
                   </tr>
@@ -1970,7 +2005,7 @@ function SchemaEditor({
       wide
       footer={
         <>
-          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}><X size={14} className="button-icon" aria-hidden="true" />
             Cancel
           </Button>
           <Button type="button" onClick={onSave} disabled={saving}>
@@ -2158,7 +2193,7 @@ function RequestDetails({
               Open PDF
             </Button>
           ) : null}
-          <Button type="button" variant="outline" onClick={onClose}>
+          <Button type="button" variant="outline" onClick={onClose}><X size={14} className="button-icon" aria-hidden="true" />
             Close
           </Button>
         </div>
@@ -2190,6 +2225,12 @@ function RequestDetails({
               <StatusBadge status={request.status} />
             </div>
           </div>
+          {request.receipt_no ? (
+            <div>
+              <span className="meta-label">Receipt No.</span>
+              <p className="mt-1 text-[13px] text-[var(--color-text-primary)]">{request.receipt_no}</p>
+            </div>
+          ) : null}
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
@@ -2300,7 +2341,7 @@ function ReviewDialog({
       wide
       footer={
         <>
-          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}><X size={14} className="button-icon" aria-hidden="true" />
             Cancel
           </Button>
           <Button

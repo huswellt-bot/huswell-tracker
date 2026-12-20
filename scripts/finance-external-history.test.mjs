@@ -159,7 +159,7 @@ test("eligible commission allocations have a pay action in their table row", () 
   assert.match(workspace, /<th className="finance-action-column">Action<\/th>/);
   assert.match(workspace, /eligibleCommissionAllocations\.some\(\(eligibleAllocation\)/);
   assert.match(workspace, /onClick=\{\(\) => openCommissionPayout\(String\(allocation\.id\)\)\}/);
-  assert.match(workspace, />Pay commission<\/button>/);
+  assert.match(workspace, /<ActionIcon label=\{"Pay commission for "/);
   assert.match(workspace, /Awaiting full payment/);
 });
 

@@ -75,7 +75,7 @@ export async function POST(request: Request) {
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
 
   if (!webhookSecret || !organizationId || !serviceRoleKey) {
-    return json({ error: "Chatbot lead intake is not configured." }, 503);
+    return json({ error: "The chatbot isn't set up yet." }, 503);
   }
   if (!hasValidSecret(request, webhookSecret)) {
     return json({ error: "Unauthorized" }, 401);
@@ -83,12 +83,12 @@ export async function POST(request: Request) {
 
   const contentLength = Number(request.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
-    return json({ error: "Payload is too large." }, 413);
+    return json({ error: "The information sent is too large." }, 413);
   }
 
   const rawBody = await request.text();
   if (Buffer.byteLength(rawBody) > MAX_BODY_BYTES) {
-    return json({ error: "Payload is too large." }, 413);
+    return json({ error: "The information sent is too large." }, 413);
   }
 
   const payload = (() => {
@@ -104,7 +104,7 @@ export async function POST(request: Request) {
   const fieldTypes = toStringRecord(payload?.fieldTypes) ?? {};
 
   if (!externalLeadId || externalLeadId.length > 160 || !fields) {
-    return json({ error: "Invalid lead payload." }, 400);
+    return json({ error: "The lead information is not complete or not correct." }, 400);
   }
 
   const contactName = findField(fields, fieldTypes, "name", [

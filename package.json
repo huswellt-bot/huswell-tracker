@@ -7,6 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "node --test \"scripts/*.test.mjs\"",
+    "typecheck": "tsc --noEmit",
+    "dev:staging": "node scripts/dev-staging.mjs",
     "cleanup:retired-quotation-storage": "node scripts/purge-retired-quotation-storage.mjs"
   },
   "dependencies": {

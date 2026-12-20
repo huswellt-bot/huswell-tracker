@@ -1,6 +1,7 @@
 "use client";
 /* eslint-disable react-hooks/set-state-in-effect */
 
+import { TableActions, ActionIcon } from "@/components/ui/table-actions";
 import Image from "next/image";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -16,10 +17,11 @@ import {
   UserRound,
   UsersRound,
   X,
+  Save,
+  Check,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { AccountProfileDialog } from "@/components/account-profile-dialog";
-import { FixedIconTooltip } from "@/components/fixed-icon-tooltip";
 import { ThemeToggle } from "@/components/theme-provider";
 import { FileUploadControl } from "@/components/ui/file-upload-control";
 import { LoadingState } from "@/components/ui/loading-state";
@@ -527,63 +529,23 @@ export function SuperAdminConsole({
                           </span>
                         )}
                       </td>
-                      <td className="px-5 py-4">
+                      <td className="px-5 py-4"><TableActions>
                         <div className="flex justify-center gap-2">
-                          <FixedIconTooltip label="Edit account">
-                            <button
-                              type="button"
-                              disabled={saving}
-                              onClick={() => openEdit(user)}
-                              aria-label={`Edit ${user.full_name}`}
-                              className="table-action disabled:opacity-50"
-                            >
-                              <Pencil size={16} />
-                            </button>
-                          </FixedIconTooltip>
+                          <ActionIcon label={`Edit ${user.full_name}`} confirm={false} disabled={saving} onClick={() => openEdit(user)}><Pencil size={15} aria-hidden="true" /></ActionIcon>
                           {user.banned ? (
-                            <FixedIconTooltip label="Unban account">
-                              <button
-                                type="button"
-                                disabled={saving}
-                                onClick={() =>
+                            <ActionIcon label={`Unban ${user.full_name}`} confirm={false} disabled={saving} onClick={() =>
                                   setPendingAction({ user, action: "unban" })
-                                }
-                                aria-label={`Unban ${user.full_name}`}
-                                className="table-action table-action--success disabled:opacity-50"
-                              >
-                                <CheckCircle2 size={16} />
-                              </button>
-                            </FixedIconTooltip>
+                                }><CheckCircle2 size={15} aria-hidden="true" /></ActionIcon>
                           ) : (
-                            <FixedIconTooltip label="Ban account">
-                              <button
-                                type="button"
-                                disabled={saving}
-                                onClick={() =>
+                            <ActionIcon label={`Ban ${user.full_name}`} confirm={false} disabled={saving} onClick={() =>
                                   setPendingAction({ user, action: "ban" })
-                                }
-                                aria-label={`Ban ${user.full_name}`}
-                                className="table-action table-action--warning disabled:opacity-50"
-                              >
-                                <Ban size={16} />
-                              </button>
-                            </FixedIconTooltip>
+                                }><Ban size={15} aria-hidden="true" /></ActionIcon>
                           )}
-                          <FixedIconTooltip label="Deactivate account">
-                            <button
-                              type="button"
-                              disabled={saving}
-                              onClick={() =>
+                          <ActionIcon label={`Deactivate ${user.full_name}`} confirm={false} disabled={saving} onClick={() =>
                                 setPendingAction({ user, action: "delete" })
-                              }
-                              aria-label={`Deactivate ${user.full_name}`}
-                              className="table-action table-action--danger disabled:opacity-50"
-                            >
-                              <Trash2 size={16} />
-                            </button>
-                          </FixedIconTooltip>
+                              }><Trash2 size={15} aria-hidden="true" /></ActionIcon>
                         </div>
-                      </td>
+                      </TableActions></td>
                     </tr>
                   ))
                 ) : (
@@ -904,14 +866,14 @@ export function SuperAdminConsole({
                 disabled={saving}
                 onClick={() => setEditingUser(null)}
                 className="min-h-9 rounded-lg border border-[#cfd8e3] px-3 text-[14px] font-semibold disabled:opacity-50"
-              >
+              ><X size={14} className="button-icon" aria-hidden="true" />
                 Cancel
               </button>
               <button
                 disabled={saving}
                 aria-busy={saving || undefined}
                 className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-[#c43b43] px-3 text-[14px] font-semibold text-white hover:bg-[#ab3038] disabled:opacity-50"
-              >
+              ><Save size={14} className="button-icon" aria-hidden="true" />
                 {saving && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
                 Save Changes
               </button>
@@ -1194,14 +1156,14 @@ export function SuperAdminConsole({
                   setShowTemporaryPassword(false);
                 }}
                 className="min-h-9 rounded-lg border border-[#cfd8e3] px-3 text-[14px] font-semibold"
-              >
+              ><X size={14} className="button-icon" aria-hidden="true" />
                 Cancel
               </button>
               <button
                 disabled={saving}
                 aria-busy={saving || undefined}
                 className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-[#c43b43] px-3 text-[14px] font-semibold text-white disabled:opacity-50"
-              >
+              ><Plus size={14} className="button-icon" aria-hidden="true" />
                 {saving && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
                 {saving ? "Creating…" : "Create User"}
               </button>
@@ -1227,14 +1189,14 @@ export function SuperAdminConsole({
                 type="button"
                 onClick={() => setConfirmCreate(false)}
                 className="min-h-9 rounded-lg border border-[#cfd8e3] px-3 text-[14px] font-semibold"
-              >
+              ><X size={14} className="button-icon" aria-hidden="true" />
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={() => void createUser()}
                 className="min-h-9 rounded-lg bg-[#c43b43] px-3 text-[14px] font-semibold text-white"
-              >
+              ><Check size={14} className="button-icon" aria-hidden="true" />
                 Confirm
               </button>
             </div>
@@ -1257,14 +1219,14 @@ export function SuperAdminConsole({
                 type="button"
                 onClick={() => setConfirmEdit(false)}
                 className="min-h-9 rounded-lg border border-[#cfd8e3] px-3 text-[14px] font-semibold"
-              >
+              ><X size={14} className="button-icon" aria-hidden="true" />
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={() => void updateUser()}
                 className="min-h-9 rounded-lg bg-[#c43b43] px-3 text-[14px] font-semibold text-white hover:bg-[#ab3038]"
-              >
+              ><Check size={14} className="button-icon" aria-hidden="true" />
                 Confirm
               </button>
             </div>
@@ -1294,7 +1256,7 @@ export function SuperAdminConsole({
                 disabled={signingOut}
                 onClick={() => setConfirmSignOut(false)}
                 className="min-h-9 rounded-lg border border-[#cfd8e3] px-3 text-[14px] font-semibold disabled:opacity-60"
-              >
+              ><X size={14} className="button-icon" aria-hidden="true" />
                 Cancel
               </button>
               <button
@@ -1302,7 +1264,7 @@ export function SuperAdminConsole({
                 disabled={signingOut}
                 onClick={() => void signOut()}
                 className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-[#c43b43] px-3 text-[14px] font-semibold text-white hover:bg-[#ab3038] disabled:opacity-60"
-              >
+              ><LogOut size={14} className="button-icon" aria-hidden="true" />
                 {signingOut && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
                 {signingOut ? "Signing out..." : "Sign Out"}
               </button>
@@ -1328,14 +1290,14 @@ export function SuperAdminConsole({
                 type="button"
                 onClick={() => setPendingAction(null)}
                 className="min-h-9 rounded-lg border border-[#cfd8e3] px-3 text-[14px] font-semibold"
-              >
+              ><X size={14} className="button-icon" aria-hidden="true" />
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={() => void manageUser()}
                 className={`min-h-9 rounded-lg px-3 text-[14px] font-semibold text-white ${pendingAction.action === "delete" ? "bg-[#b42318] hover:bg-[#8f1c13]" : pendingAction.action === "ban" ? "bg-[#b96c00] hover:bg-[#925500]" : "bg-[#218b55] hover:bg-[#176d42]"}`}
-              >
+              ><Check size={14} className="button-icon" aria-hidden="true" />
                 Confirm
               </button>
             </div>

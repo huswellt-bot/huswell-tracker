@@ -10,6 +10,7 @@ type PdfColumn = {
 
 export type PrintingJobOrderPdfInput = {
   job_order_no: unknown;
+  receipt_no?: unknown;
   requester_name: unknown;
   client_name: unknown;
   company_name: unknown;
@@ -154,6 +155,7 @@ export function renderPrintingJobOrderHtml(input: PrintingJobOrderPdfInput) {
     </header>
 
     <section class="summary">
+      ${input.receipt_no ? `<div class="summary-item"><div class="label">Receipt No.</div><div class="value">${escapeHtml(input.receipt_no)}</div></div>` : ""}
       <div class="summary-item"><div class="label">Requestor</div><div class="value">${escapeHtml(input.requester_name)}</div></div>
       <div class="summary-item"><div class="label">Date</div><div class="value">${escapeHtml(formatDate(input.submitted_at ?? input.created_at))}</div></div>
       <div class="summary-item"><div class="label">Client</div><div class="value">${escapeHtml(input.client_name)}</div></div>

@@ -231,7 +231,7 @@ export async function POST(request: Request) {
     return Response.json({ error: "The PDF or Word file must be between 1 byte and 15 MB." }, { status: 400 });
   }
   if (typeof organizationId !== "string" || !organizationId) {
-    return Response.json({ error: "Organization context is required." }, { status: 400 });
+    return Response.json({ error: "Please log in again to continue." }, { status: 400 });
   }
   if (typeof leadId !== "string" || !leadId) {
     return Response.json({ error: "Select a Lead before analyzing the costing document." }, { status: 400 });
@@ -248,7 +248,7 @@ export async function POST(request: Request) {
     .eq("user_id", user.id)
     .maybeSingle();
   if (membershipError || !membership || !allowedRoles.has(String(membership.role))) {
-    return Response.json({ error: "You are not authorized to analyze costing documents." }, { status: 403 });
+    return Response.json({ error: "You don't have permission to read costing documents." }, { status: 403 });
   }
   const { data: lead, error: leadError } = await supabase
     .from("leads")
@@ -263,7 +263,7 @@ export async function POST(request: Request) {
   if (!process.env.DEEPSEEK_API_KEY) {
     return Response.json(
       {
-        error: "Document extraction is not configured. You can continue with a blank editable draft.",
+        error: "Automatic reading isn't available. You can fill in the form yourself.",
         code: "AI_NOT_CONFIGURED",
       },
       { status: 503 },
@@ -285,7 +285,7 @@ export async function POST(request: Request) {
   if (!documentContext.text && documentContext.pageImages.length === 0) {
     return Response.json(
       {
-        error: "No readable text or page image could be extracted from this document. You can continue with a blank editable draft and enter the costing details manually.",
+        error: "We couldn't read this file. You can fill in the costing details yourself.",
         code: "DOCUMENT_TEXT_UNAVAILABLE",
       },
       { status: 422 },

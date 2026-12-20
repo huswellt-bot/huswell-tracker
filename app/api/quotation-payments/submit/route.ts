@@ -16,7 +16,7 @@ function isSameOrigin(request: Request) {
 
 export async function POST(request: Request) {
   if (!isSameOrigin(request)) {
-    return Response.json({ error: "Invalid request origin." }, { status: 403 });
+    return Response.json({ error: "Please refresh the page and try again." }, { status: 403 });
   }
 
   return Response.json(

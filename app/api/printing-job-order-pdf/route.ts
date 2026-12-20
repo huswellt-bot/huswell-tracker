@@ -85,7 +85,7 @@ export async function GET(request: Request) {
   const { data: jobOrder, error: jobOrderError } = await supabase
     .from("printing_job_requests")
     .select(
-      "job_order_no,requester_name,client_name,company_name,contact_number,delivery_address,product_rows,form_schema_snapshot,notes,status,created_at,submitted_at",
+      "job_order_no,receipt_no,requester_name,client_name,company_name,contact_number,delivery_address,product_rows,form_schema_snapshot,notes,status,created_at,submitted_at",
     )
     .eq("id", requestId)
     .maybeSingle();

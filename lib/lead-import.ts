@@ -162,7 +162,7 @@ const normalizeDate = (value: unknown) => {
   }
 
   if (value instanceof Date) {
-    if (Number.isNaN(value.getTime())) return { value: null, error: "Invalid date" };
+    if (Number.isNaN(value.getTime())) return { value: null, error: "This date is not correct." };
     const normalized = dateFromParts(
       value.getFullYear(),
       value.getMonth() + 1,
@@ -170,11 +170,11 @@ const normalizeDate = (value: unknown) => {
     );
     return normalized
       ? { value: normalized }
-      : { value: null, error: "Invalid date" };
+      : { value: null, error: "This date is not correct." };
   }
 
   if (typeof value === "number") {
-    if (!Number.isFinite(value) || value < 1) return { value: null, error: "Invalid date" };
+    if (!Number.isFinite(value) || value < 1) return { value: null, error: "This date is not correct." };
     const serialDate = new Date(Date.UTC(1899, 11, 30) + Math.round(value * 86_400_000));
     const normalized = dateFromParts(
       serialDate.getUTCFullYear(),
@@ -183,7 +183,7 @@ const normalizeDate = (value: unknown) => {
     );
     return normalized
       ? { value: normalized }
-      : { value: null, error: "Invalid date" };
+      : { value: null, error: "This date is not correct." };
   }
 
   const raw = textCell(value);
@@ -196,7 +196,7 @@ const normalizeDate = (value: unknown) => {
     );
     return normalized
       ? { value: normalized }
-      : { value: null, error: "Invalid date" };
+      : { value: null, error: "This date is not correct." };
   }
 
   const monthFirst = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(raw);
@@ -208,11 +208,11 @@ const normalizeDate = (value: unknown) => {
     );
     return normalized
       ? { value: normalized }
-      : { value: null, error: "Invalid date" };
+      : { value: null, error: "This date is not correct." };
   }
 
   const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) return { value: null, error: "Invalid date" };
+  if (Number.isNaN(parsed.getTime())) return { value: null, error: "This date is not correct." };
   const normalized = dateFromParts(
     parsed.getUTCFullYear(),
     parsed.getUTCMonth() + 1,
@@ -220,7 +220,7 @@ const normalizeDate = (value: unknown) => {
   );
   return normalized
     ? { value: normalized }
-    : { value: null, error: "Invalid date" };
+    : { value: null, error: "This date is not correct." };
 };
 
 const normalizeContactMethod = (value: unknown) => {

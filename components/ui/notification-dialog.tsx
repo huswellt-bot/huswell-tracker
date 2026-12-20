@@ -1,8 +1,17 @@
 "use client";
 
-import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Info,
+  X,
+  RotateCcw,
+  LoaderCircle,
+  Check,
+} from "lucide-react";
 import { useEffect, useId, useRef } from "react";
 import { Button } from "@/components/ui/button";
+import { friendlyMessage, messageTitle } from "@/lib/friendly-message";
 
 export type NotificationTone = "error" | "success" | "warning" | "info";
 
@@ -54,7 +63,7 @@ const toneStyles: Record<
 export function NotificationDialog({
   message,
   close,
-  title = "Notification",
+  title,
   tone = "info",
   primaryLabel = "Okay",
   retry,
@@ -125,10 +134,10 @@ export function NotificationDialog({
             </span>
             <div className="min-w-0">
               <h2 id={titleId} className="text-[16px] font-semibold text-[var(--color-text-primary)]">
-                {title}
+                {title ?? messageTitle(message, tone)}
               </h2>
               <p id={messageId} className="mt-1.5 whitespace-pre-wrap break-words text-[13px] leading-[1.45] text-[var(--color-text-secondary)]">
-                {message}
+                {friendlyMessage(message)}
               </p>
             </div>
           </div>
@@ -144,11 +153,12 @@ export function NotificationDialog({
         </div>
         <div className="mt-5 flex justify-end gap-2">
           {retry && (
-            <Button variant="outline" onClick={retry} disabled={retrying}>
+            <Button variant="outline" onClick={retry} disabled={retrying}>{retrying ? <LoaderCircle size={14} className="button-icon animate-spin" aria-hidden="true" /> : <RotateCcw size={14} className="button-icon" aria-hidden="true" />}
               {retrying ? "Retrying..." : "Retry"}
             </Button>
           )}
           <Button variant={style.buttonVariant} onClick={close}>
+            <Check size={14} className="button-icon" aria-hidden="true" />
             {primaryLabel}
           </Button>
         </div>
@@ -182,7 +192,7 @@ export function NotificationToast({
           <Icon size={17} className={style.iconClass} aria-hidden="true" />
         </span>
         <p className="min-w-0 flex-1 whitespace-pre-wrap break-words pt-1 text-[13px] leading-[1.45] text-[var(--color-text-secondary)]">
-          {message}
+          {friendlyMessage(message)}
         </p>
         <button
           type="button"

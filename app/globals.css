@@ -1197,6 +1197,43 @@ select option[value=""] {
   border-color: var(--color-accent);
   box-shadow: none;
 }
+/* Keeps the row's name in view while a wide table scrolls sideways. */
+.table-sticky-first tbody td:first-child:not([colspan]),
+.table-sticky-first thead th:first-child {
+  position: sticky;
+  left: 0;
+  box-shadow: 1px 0 0 var(--color-border);
+}
+.table-sticky-first tbody td:first-child:not([colspan]) {
+  z-index: 1;
+  background: var(--color-surface);
+}
+/* The column shrinks to its content; long names wrap inside this width. */
+.table-sticky-first :is(thead th, tbody td):first-child:not([colspan]) {
+  width: 1%;
+}
+.table-sticky-first tbody td:first-child > span {
+  display: block;
+  width: max-content;
+  max-width: min(28vw, 200px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.table-sticky-first tbody tr:hover td:first-child:not([colspan]) {
+  background: var(--color-surface-subtle);
+}
+.table-sticky-first thead th:first-child {
+  background: #1F4E79;
+}
+.table-action--more:hover:not(:disabled),
+.table-action--more[data-popup-open] {
+  background: var(--color-surface-subtle);
+  color: var(--color-text-primary);
+}
+.table-action--info:hover:not(:disabled) {
+  background: color-mix(in srgb, #2563eb 10%, var(--color-surface));
+  color: color-mix(in srgb, #2563eb 80%, var(--color-text-primary));
+}
 .table-action--success:hover:not(:disabled) {
   background: var(--color-success-subtle);
   color: var(--color-success-text);
@@ -1820,4 +1857,19 @@ body {
 
 .input[aria-invalid="true"] {
   border-color: #b42318;
+}
+
+/* Buttons with an icon beside their name. Utility classes still override this. */
+@layer components {
+  :is(button, a):has(> .button-icon) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+}
+/* While loading, the spinner takes the icon's place. */
+:is(button, a):has(> .animate-spin:not(.button-icon)) > .button-icon,
+button[aria-busy="true"]:has(> .animate-spin) > .button-icon:not(.animate-spin) {
+  display: none;
 }

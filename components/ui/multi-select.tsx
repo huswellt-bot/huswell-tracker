@@ -1,6 +1,10 @@
 "use client";
 
-import { Check, ChevronDown } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Eraser,
+} from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
 
@@ -223,6 +227,7 @@ export function MultiSelect({
                 onClick={() => onChange("")}
                 className="rounded px-1.5 py-1 text-[10px] font-semibold text-[#687386] hover:bg-[#f6f8fb] hover:text-[#202938] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c43b43]"
               >
+                <Eraser size={14} className="button-icon" aria-hidden="true" />
                 {clearLabel}
               </button>
             )}
@@ -269,7 +274,7 @@ export function MultiSelect({
               type="button"
               onClick={() => closeMenu(true)}
               className="rounded px-2 py-1 text-[11px] font-semibold text-[#c43b43] hover:bg-[#fff7f7] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c43b43]"
-            >
+            ><Check size={14} className="button-icon" aria-hidden="true" />
               Done
             </button>
           </div>

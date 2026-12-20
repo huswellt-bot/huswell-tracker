@@ -1,5 +1,8 @@
 "use client";
 
+import {
+  RotateCcw,
+} from "lucide-react";
 import Link from "next/link";
 import { useEffect } from "react";
 
@@ -29,7 +32,7 @@ export default function Error({
             type="button"
             onClick={() => reset()}
             className="rounded-md bg-[#c43b43] px-4 py-2 text-[12px] font-medium text-white transition hover:bg-[#a92f37] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c43b43] focus-visible:ring-offset-2"
-          >
+          ><RotateCcw size={14} className="button-icon" aria-hidden="true" />
             Try again
           </button>
           <Link

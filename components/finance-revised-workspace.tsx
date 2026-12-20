@@ -1,5 +1,7 @@
 "use client";
 
+import { TableActions, ActionIcon } from "@/components/ui/table-actions";
+import { friendlyMessage } from "@/lib/friendly-message";
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -19,6 +21,13 @@ import {
   Trash2,
   Wallet,
   X,
+  ClipboardCheck,
+  Send,
+  Undo2,
+  Save,
+  ArrowRightLeft,
+  XCircle,
+  Ban,
 } from "lucide-react";
 import { pdf } from "@react-pdf/renderer";
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -2153,8 +2162,8 @@ export function FinanceRevisedWorkspace({
           </div>
         </div>
 
-        <Panel title="Daily Fund requests" detail="Approved requests add to one shared Daily Fund pool. Non-project Cash Out uses the pool balance." action={<div className="flex flex-wrap items-end justify-end gap-3"><div>{financeDataPeriodControl}</div><button type="button" className="button-secondary inline-flex items-center gap-2 text-[11px]" onClick={() => { setDailyFundReturnRequest({}); setDailyFundReturnAmount(String(numberValue(dailySnapshot, "daily_fund_balance"))); }} disabled={!canOperate || numberValue(dailySnapshot, "daily_fund_balance") <= 0}>Return Daily Fund</button><button type="button" className="button-primary inline-flex items-center gap-2 text-[11px]" onClick={() => setDialog("daily_request")} disabled={!canOperate}><Plus size={14} /> Request Daily Fund</button></div>}>
-          {dailyFundRequests.length ? <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-[11px]"><thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Date</th><th className="px-4 py-3">Purpose</th><th className="px-4 py-3">Requested</th><th className="px-4 py-3">Approved</th><th className="px-4 py-3"></th></tr></thead><tbody>{visibleDailyFundRequests.map((request) => { const status = textValue(request, "status"); return <tr key={textValue(request, "id")} className="border-b border-[var(--color-border)] last:border-0"><td className="px-4 py-3 text-[var(--color-text-secondary)]">{dateLabel(request.fund_date)}</td><td className="max-w-[300px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{textValue(request, "purpose")}</p>{textValue(request, "note") ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{textValue(request, "note")}</p> : null}</td><td className="px-4 py-3">{amount(request.requested_amount)}</td><td className="px-4 py-3 font-semibold">{amount(request.approved_amount)}</td><td className="px-4 py-3"><div className="flex justify-end">{gm && status === "pending" ? <button type="button" className="button-secondary text-[10px]" onClick={() => { setReviewDailyFundRequest(request); setApprovalAmount(textValue(request, "requested_amount")); setDecisionNote(""); }}>Review</button> : null}</div></td></tr>; })}</tbody></table><TablePagination page={activeDailyFundRequestPage} pageCount={dailyFundRequestPageCount} total={dailyFundRequests.length} onPageChange={setDailyFundRequestPage} label="Daily Fund request pagination" /></div> : <EmptyState>No Daily Fund requests yet.</EmptyState>}
+        <Panel title="Daily Fund requests" detail="Approved requests add to one shared Daily Fund pool. Non-project Cash Out uses the pool balance." action={<div className="flex flex-wrap items-end justify-end gap-3"><div>{financeDataPeriodControl}</div><button type="button" className="button-secondary inline-flex items-center gap-2 text-[11px]" onClick={() => { setDailyFundReturnRequest({}); setDailyFundReturnAmount(String(numberValue(dailySnapshot, "daily_fund_balance"))); }} disabled={!canOperate || numberValue(dailySnapshot, "daily_fund_balance") <= 0}><Undo2 size={14} className="button-icon" aria-hidden="true" />Return Daily Fund</button><button type="button" className="button-primary inline-flex items-center gap-2 text-[11px]" onClick={() => setDialog("daily_request")} disabled={!canOperate}><Plus size={14} /> Request Daily Fund</button></div>}>
+          {dailyFundRequests.length ? <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-[11px]"><thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Date</th><th className="px-4 py-3">Purpose</th><th className="px-4 py-3">Requested</th><th className="px-4 py-3">Approved</th><th className="px-4 py-3"></th></tr></thead><tbody>{visibleDailyFundRequests.map((request) => { const status = textValue(request, "status"); return <tr key={textValue(request, "id")} className="border-b border-[var(--color-border)] last:border-0"><td className="px-4 py-3 text-[var(--color-text-secondary)]">{dateLabel(request.fund_date)}</td><td className="max-w-[300px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{textValue(request, "purpose")}</p>{textValue(request, "note") ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{textValue(request, "note")}</p> : null}</td><td className="px-4 py-3">{amount(request.requested_amount)}</td><td className="px-4 py-3 font-semibold">{amount(request.approved_amount)}</td><td className="px-4 py-3"><TableActions><div className="flex justify-end">{gm && status === "pending" ? <ActionIcon label="Review" confirm={false} onClick={() => { setReviewDailyFundRequest(request); setApprovalAmount(textValue(request, "requested_amount")); setDecisionNote(""); }}><ClipboardCheck size={15} aria-hidden="true" /></ActionIcon> : null}</div></TableActions></td></tr>; })}</tbody></table><TablePagination page={activeDailyFundRequestPage} pageCount={dailyFundRequestPageCount} total={dailyFundRequests.length} onPageChange={setDailyFundRequestPage} label="Daily Fund request pagination" /></div> : <EmptyState>No Daily Fund requests yet.</EmptyState>}
         </Panel>
 
         <Panel title="Daily Fund activity" detail="This activity shows allocations from Working Funds, non-project Cash Out, and returns to Working Funds.">
@@ -2202,7 +2211,7 @@ export function FinanceRevisedWorkspace({
                     <td className="max-w-[320px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{textValue(request, "purpose", "Working Fund request")}</p><p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{projectName}</p><ClientCompanyNames className="mt-1 text-[10px] text-[var(--color-text-secondary)]" clientName={textValue(request, "client_name") || textValue(project, "client_name")} companyName={textValue(request, "company_name") || textValue(project, "company_name")} excludeNames={[projectName]} /></td>
                     <td className="px-4 py-3 text-[var(--color-text-secondary)]">{textValue(request, "breakdown_line_count", "0")} lines</td>
                     <td className="px-4 py-3 font-semibold text-[var(--color-text-primary)]">{amount(request.approved_amount ?? request.requested_amount)}</td>
-                    <td className="px-4 py-3"><div className="flex flex-wrap justify-end gap-2">{gm && textValue(request, "status") === "pending" ? <button type="button" className="button-secondary text-[10px]" onClick={() => { setReviewRequest(request); setApprovalAmount(textValue(request, "requested_amount")); setDecisionNote(""); }}>Review</button> : null}{canOperate && completed && ["approved", "partially_repaid"].includes(textValue(request, "status")) && numberValue(request, "outstanding_amount") > 0 && clientAvailableBalance > 0 ? <button type="button" className="button-secondary text-[10px]" onClick={() => startRepayment(request)}>Repay</button> : null}</div></td>
+                    <td className="px-4 py-3"><TableActions><div className="flex flex-wrap justify-end gap-2">{gm && textValue(request, "status") === "pending" ? <ActionIcon label="Review" confirm={false} onClick={() => { setReviewRequest(request); setApprovalAmount(textValue(request, "requested_amount")); setDecisionNote(""); }}><ClipboardCheck size={15} aria-hidden="true" /></ActionIcon> : null}{canOperate && completed && ["approved", "partially_repaid"].includes(textValue(request, "status")) && numberValue(request, "outstanding_amount") > 0 && clientAvailableBalance > 0 ? <ActionIcon label="Repay" confirm={false} onClick={() => startRepayment(request)}><RotateCcw size={15} aria-hidden="true" /></ActionIcon> : null}</div></TableActions></td>
                   </tr>;
                 })}
               </tbody>
@@ -2247,7 +2256,7 @@ export function FinanceRevisedWorkspace({
                       <td className="px-4 py-3 font-semibold text-[var(--color-success-text)]">{amount(commission.client_cash_in)}</td>
                       <td className="px-4 py-3 font-semibold text-[var(--color-text-primary)]">{amount(commission.project_balance)}</td>
                       <td className="px-4 py-3 font-semibold text-[var(--color-danger-text)]">{amount(commission.commission_amount)}</td>
-                      <td className="px-4 py-3"><div className="flex flex-wrap justify-end gap-2">{ready && !pending ? <button type="button" className="button-primary text-[10px]" onClick={() => openCommissionPayout(commission)} disabled={saving}>Request payout</button> : null}{!ready && !pending && insufficient ? <button type="button" className="button-secondary text-[10px]" onClick={() => requestWorkingFundsForCommission(commission)} disabled={saving}>Request Working Funds</button> : null}</div></td>
+                      <td className="px-4 py-3"><TableActions><div className="flex flex-wrap justify-end gap-2">{ready && !pending ? <ActionIcon label="Request payout" confirm={false} disabled={saving} onClick={() => openCommissionPayout(commission)}><Send size={15} aria-hidden="true" /></ActionIcon> : null}{!ready && !pending && insufficient ? <ActionIcon label="Request Working Funds" confirm={false} disabled={saving} onClick={() => requestWorkingFundsForCommission(commission)}><Send size={15} aria-hidden="true" /></ActionIcon> : null}</div></TableActions></td>
                     </tr>
                   );
                 })}
@@ -2390,7 +2399,7 @@ export function FinanceRevisedWorkspace({
                   <td className="font-semibold tabular-nums text-[var(--color-text-primary)]">{amount(project.cash_out)}</td>
                   <td className={"font-semibold tabular-nums " + (numberValue(project, "available_balance") < 0 ? "text-[var(--color-danger-text)]" : "text-[var(--color-text-primary)]")}>{amount(project.available_balance)}</td>
                   <td className={"font-semibold tabular-nums " + (numberValue(project, "outstanding_working_fund") ? "text-[var(--color-warning-text)]" : "text-[var(--color-success-text)]")}>{amount(project.outstanding_working_fund)}</td>
-                  <td className="whitespace-nowrap"><button type="button" className="button-secondary inline-flex items-center gap-1 text-[11px]" onClick={() => void openProject(project)}>Open breakdown <ChevronRight size={14} /></button></td>
+                  <td className="whitespace-nowrap"><TableActions><ActionIcon label="Open breakdown" confirm={false} onClick={() => void openProject(project)}><ChevronRight size={15} aria-hidden="true" /></ActionIcon></TableActions></td>
                 </tr>
               ))}
             </tbody>
@@ -2466,19 +2475,13 @@ export function FinanceRevisedWorkspace({
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-5 py-3 text-[var(--color-text-secondary)]">{dateLabel(form.requested_at)}</td>
-                      <td className="px-5 py-3">
+                      <td className="px-5 py-3"><TableActions>
                         <div className="flex min-w-max justify-end gap-1.5">
-                          <button type="button" className="button-secondary inline-flex items-center gap-1 text-[11px]" disabled={!hasPdf || paymentFormPdfBusyId === formId} onClick={() => void openProductionPaymentFormPdf(form)}>
-                            <Eye size={13} /> Open
-                          </button>
-                          <button type="button" className="button-secondary inline-flex items-center gap-1 text-[11px]" disabled={!hasPdf || paymentFormPdfBusyId === formId} onClick={() => void openProductionPaymentFormPdf(form, { download: true })}>
-                            <Download size={13} /> Download
-                          </button>
-                          <button type="button" className="button-secondary inline-flex items-center gap-1 text-[11px]" disabled={!hasPdf || paymentFormPdfBusyId === formId} onClick={() => void openProductionPaymentFormPdf(form, { print: true })}>
-                            <Printer size={13} /> Print
-                          </button>
+                          <ActionIcon label="Open" confirm={false} disabled={!hasPdf || paymentFormPdfBusyId === formId} onClick={() => void openProductionPaymentFormPdf(form)}><Eye size={15} aria-hidden="true" /></ActionIcon>
+                          <ActionIcon label="Download" confirm={false} disabled={!hasPdf || paymentFormPdfBusyId === formId} onClick={() => void openProductionPaymentFormPdf(form, { download: true })}><Download size={15} aria-hidden="true" /></ActionIcon>
+                          <ActionIcon label="Print" confirm={false} disabled={!hasPdf || paymentFormPdfBusyId === formId} onClick={() => void openProductionPaymentFormPdf(form, { print: true })}><Printer size={15} aria-hidden="true" /></ActionIcon>
                         </div>
-                      </td>
+                      </TableActions></td>
                     </tr>
                   );
                 })}
@@ -2762,7 +2765,7 @@ export function FinanceRevisedWorkspace({
           <Field label="Note" value={cashIn.note} onChange={(value) => setCashIn((current) => ({ ...current, note: value }))} placeholder="Optional detail" />
           <div className="sm:col-span-2"><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Receipt image</span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose Cash In receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={cashIn.receiptFile ? [cashIn.receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB."); return; } setCashIn((current) => ({ ...current, receiptFile: file })); }} /></div>
           {revisionSource && textValue(revisionSource, "decision_note") ? <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px] sm:col-span-2"><p className="font-semibold text-[var(--color-warning-text)]">GM revision note</p><p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--color-text-primary)]">{textValue(revisionSource, "decision_note")}</p></div> : null}
-          <div className="flex justify-end gap-2 sm:col-span-2"><button type="button" className="button-secondary" onClick={closeTransactionDialog}>Cancel</button><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving}><ArrowDownToLine size={15} /> {revisionSource ? "Resubmit Cash In" : "Submit Cash In"}</button></div>
+          <div className="flex justify-end gap-2 sm:col-span-2"><button type="button" className="button-secondary" onClick={closeTransactionDialog}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving}><ArrowDownToLine size={15} /> {revisionSource ? "Resubmit Cash In" : "Submit Cash In"}</button></div>
         </form>
       </Modal> : null}
 
@@ -2882,20 +2885,20 @@ export function FinanceRevisedWorkspace({
                             <td className="max-w-56 px-3 py-3">{boxes || "-"}<span className="block text-[10px] text-[var(--color-text-secondary)]">{form.itemCount} box line{form.itemCount === 1 ? "" : "s"}</span></td>
                             <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums">{amount(form.totalRequested)}</td>
                             <td className="whitespace-nowrap px-3 py-3 text-[var(--color-text-secondary)]">{form.paymentFormStatus === "awaiting_finance" ? "Awaiting Finance" : titleCase(form.paymentFormStatus)}</td>
-                            <td className="px-3 py-3">
+                            <td className="px-3 py-3"><TableActions>
                               {form.pdfStoragePath ? (
                                 <div className="flex min-w-max gap-1.5">
-                                  <button type="button" className="button-secondary inline-flex items-center gap-1 text-[11px]" disabled={paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(pdfRow)}><Eye size={13} /> Open</button>
-                                  <button type="button" className="button-secondary inline-flex items-center gap-1 text-[11px]" disabled={paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(pdfRow, { download: true })}><Download size={13} /> Download</button>
-                                  <button type="button" className="button-secondary inline-flex items-center gap-1 text-[11px]" disabled={paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(pdfRow, { print: true })}><Printer size={13} /> Print</button>
+                                  <ActionIcon label="Open" confirm={false} disabled={paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(pdfRow)}><Eye size={15} aria-hidden="true" /></ActionIcon>
+                                  <ActionIcon label="Download" confirm={false} disabled={paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(pdfRow, { download: true })}><Download size={15} aria-hidden="true" /></ActionIcon>
+                                  <ActionIcon label="Print" confirm={false} disabled={paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(pdfRow, { print: true })}><Printer size={15} aria-hidden="true" /></ActionIcon>
                                 </div>
                               ) : <span className="text-[var(--color-text-tertiary)]">Not attached</span>}
-                            </td>
-                            <td className="px-3 py-3">
+                            </TableActions></td>
+                            <td className="px-3 py-3"><TableActions>
                               {form.paymentFormId ? (
-                                <button type="button" className="button-secondary inline-flex items-center gap-1 text-[11px]" onClick={() => { setPaymentFormToReturn(pdfRow); setPaymentFormReturnNote(""); }} disabled={saving}><RotateCcw size={13} /> Return for revision</button>
+                                <ActionIcon label="Return for revision" confirm={false} disabled={saving} onClick={() => { setPaymentFormToReturn(pdfRow); setPaymentFormReturnNote(""); }}><RotateCcw size={15} aria-hidden="true" /></ActionIcon>
                               ) : <span className="text-[var(--color-text-tertiary)]">-</span>}
-                            </td>
+                            </TableActions></td>
                           </tr>
                         );
                       })}
@@ -2943,7 +2946,7 @@ export function FinanceRevisedWorkspace({
           <Field label="Reference" value={cashOut.reference} onChange={(value) => setCashOut((current) => ({ ...current, reference: value }))} placeholder={cashOut.source === "box_maker" ? "Cashout reference (optional if note is filled)" : "Voucher or receipt reference"} />
           <div className="sm:col-span-2"><TextArea label="Note" value={cashOut.note} onChange={(value) => setCashOut((current) => ({ ...current, note: value }))} placeholder={cashOut.source === "box_maker" ? "Required when no reference is provided" : "What is this Cash Out for?"} /></div>
           {revisionSource && textValue(revisionSource, "decision_note") ? <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px] sm:col-span-2"><p className="font-semibold text-[var(--color-warning-text)]">GM revision note</p><p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--color-text-primary)]">{textValue(revisionSource, "decision_note")}</p></div> : null}
-          <div className="flex justify-end gap-2 sm:col-span-2"><button type="button" className="button-secondary" onClick={closeTransactionDialog}>Cancel</button><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving || (cashOut.source === "box_maker" && (!cashOut.boxMakerRequestIds.length || !cashOut.receiptFile))}><ArrowUpFromLine size={15} /> {cashOut.source === "box_maker" ? "Cash out selected forms" : revisionSource ? "Resubmit Cash Out" : "Submit Cash Out"}</button></div>
+          <div className="flex justify-end gap-2 sm:col-span-2"><button type="button" className="button-secondary" onClick={closeTransactionDialog}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving || (cashOut.source === "box_maker" && (!cashOut.boxMakerRequestIds.length || !cashOut.receiptFile))}><ArrowUpFromLine size={15} /> {cashOut.source === "box_maker" ? "Cash out selected forms" : revisionSource ? "Resubmit Cash Out" : "Submit Cash Out"}</button></div>
         </form>
       </Modal> : null}
 
@@ -2965,7 +2968,7 @@ export function FinanceRevisedWorkspace({
             />
           </label>
           <div className="flex justify-end gap-2">
-            <button type="button" className="button-secondary" onClick={() => { setPaymentFormToReturn(null); setPaymentFormReturnNote(""); }}>Cancel</button>
+            <button type="button" className="button-secondary" onClick={() => { setPaymentFormToReturn(null); setPaymentFormReturnNote(""); }}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button>
             <button type="submit" className="button-primary inline-flex items-center gap-2" disabled={saving || !paymentFormReturnNote.trim()}><RotateCcw size={15} /> Return form</button>
           </div>
         </form>
@@ -2979,7 +2982,7 @@ export function FinanceRevisedWorkspace({
           <TextArea label="Note" value={cashOut.note} onChange={(value) => setCashOut((current) => ({ ...current, note: value }))} placeholder="What should be corrected?" />
           <div><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Replacement receipt image</span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose replacement commission receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={cashOut.receiptFile ? [cashOut.receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB."); return; } setCashOut((current) => ({ ...current, receiptFile: file })); }} /></div>
           {revisionSource && textValue(revisionSource, "decision_note") ? <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px]"><p className="font-semibold text-[var(--color-warning-text)]">GM revision note</p><p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--color-text-primary)]">{textValue(revisionSource, "decision_note")}</p></div> : null}
-          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={closeTransactionDialog}>Cancel</button><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving}><ArrowUpFromLine size={15} /> Resubmit commission payout</button></div>
+          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={closeTransactionDialog}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving}><ArrowUpFromLine size={15} /> Resubmit commission payout</button></div>
         </form>
       </Modal> : null}
 
@@ -3016,10 +3019,10 @@ export function FinanceRevisedWorkspace({
                 setCategoryEditor(null);
                 setCategoryDropdownDirection(direction);
               }}
-            >
+            ><X size={14} className="button-icon" aria-hidden="true" />
               Cancel
             </button>
-            <button type="submit" className="button-primary" disabled={saving || !categoryEditor.name.trim()}>
+            <button type="submit" className="button-primary" disabled={saving || !categoryEditor.name.trim()}><Save size={14} className="button-icon" aria-hidden="true" />
               {categoryEditor.id ? "Save name" : "Add category"}
             </button>
           </div>
@@ -3030,8 +3033,8 @@ export function FinanceRevisedWorkspace({
         <div className="space-y-4">
           <p className="text-[12px] text-[var(--color-text-primary)]">Remove this category? Historical transactions will keep their category reference. Categories already in use are archived safely.</p>
           <div className="flex justify-end gap-2">
-            <button type="button" className="button-secondary text-[11px]" onClick={() => setDeleteCategoryTarget(null)}>Cancel</button>
-            <button type="button" className="button-danger text-[11px]" onClick={() => void confirmDeleteCategory()} disabled={saving}>Remove category</button>
+            <button type="button" className="button-secondary text-[11px]" onClick={() => setDeleteCategoryTarget(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button>
+            <button type="button" className="button-danger text-[11px]" onClick={() => void confirmDeleteCategory()} disabled={saving}><Trash2 size={14} className="button-icon" aria-hidden="true" />Remove category</button>
           </div>
         </div>
       </Modal> : null}
@@ -3050,14 +3053,14 @@ export function FinanceRevisedWorkspace({
           <div className="grid gap-3 sm:grid-cols-2"><Field label="Payout date" value={commissionForm.date} onChange={(value) => setCommissionForm((current) => ({ ...current, date: value }))} type="date" required /><Field label="Reference" value={commissionForm.reference} onChange={(value) => setCommissionForm((current) => ({ ...current, reference: value }))} placeholder="Optional voucher/reference" /></div>
           <TextArea label="Note" value={commissionForm.note} onChange={(value) => setCommissionForm((current) => ({ ...current, note: value }))} placeholder="Optional commission payout note" />
           <div><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Receipt image</span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose commission payout receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={commissionForm.receiptFile ? [commissionForm.receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB."); return; } setCommissionForm((current) => ({ ...current, receiptFile: file })); }} /></div>
-          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setSelectedCommission(null)}>Cancel</button><button type="submit" className="button-primary" disabled={saving}>Submit for GM approval</button></div>
+          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setSelectedCommission(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary" disabled={saving}><Send size={14} className="button-icon" aria-hidden="true" />Submit for GM approval</button></div>
         </form>
       </Modal> : null}
 
       {dialog === "capital" ? <Modal title="Add Capital Funds" detail="Record owner investment. The GM action posts immediately to the Capital Funds ledger." close={() => setDialog(null)}>
         <form className="grid gap-4" onSubmit={handleCapital}>
           <Field label="Amount" value={capitalForm.amount} onChange={(value) => setCapitalForm((current) => ({ ...current, amount: value }))} type="number" min="0.01" step="0.01" required />
-          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setDialog(null)}>Cancel</button><button type="submit" className="button-primary" disabled={saving}>Add Capital Funds</button></div>
+          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setDialog(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary" disabled={saving}><Plus size={14} className="button-icon" aria-hidden="true" />Add Capital Funds</button></div>
         </form>
       </Modal> : null}
 
@@ -3065,7 +3068,7 @@ export function FinanceRevisedWorkspace({
         <form className="grid gap-4" onSubmit={handleWorkingTransfer}>
           <div className="rounded-lg border border-[var(--color-accent-border)] bg-[var(--color-accent-subtle)] px-4 py-5 text-center"><p className="text-[10px] font-semibold uppercase tracking-[.08em] text-[var(--color-accent-text)]">Available Capital Funds</p><p className="mt-2 text-[28px] font-bold tracking-tight text-[var(--color-accent-text)]">{amount(currentFundBalances?.capital_funds)}</p></div>
           <Field label="Transfer amount" value={workingForm.amount} onChange={(value) => setWorkingForm((current) => ({ ...current, amount: value }))} type="number" min="0.01" max={String(numberValue(currentFundBalances, "capital_funds"))} step="0.01" required />
-          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setDialog(null)}>Cancel</button><button type="submit" className="button-primary" disabled={saving}>Transfer funds</button></div>
+          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setDialog(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary" disabled={saving}><ArrowRightLeft size={14} className="button-icon" aria-hidden="true" />Transfer funds</button></div>
         </form>
       </Modal> : null}
 
@@ -3073,7 +3076,7 @@ export function FinanceRevisedWorkspace({
         <form className="grid gap-4" onSubmit={handleWorkingReturn}>
           <div className="rounded-lg border border-[var(--color-accent-border)] bg-[var(--color-accent-subtle)] px-4 py-5 text-center"><p className="text-[10px] font-semibold uppercase tracking-[.08em] text-[var(--color-accent-text)]">Available Working Funds</p><p className="mt-2 text-[28px] font-bold tracking-tight text-[var(--color-accent-text)]">{amount(currentFundBalances?.working_funds)}</p></div>
           <Field label="Return amount" value={returnCapitalForm.amount} onChange={(value) => setReturnCapitalForm((current) => ({ ...current, amount: value }))} type="number" min="0.01" max={String(numberValue(currentFundBalances, "working_funds"))} step="0.01" required />
-          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setDialog(null)}>Cancel</button><button type="submit" className="button-primary" disabled={saving}>Return funds</button></div>
+          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setDialog(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary" disabled={saving}><Undo2 size={14} className="button-icon" aria-hidden="true" />Return funds</button></div>
         </form>
       </Modal> : null}
 
@@ -3083,14 +3086,14 @@ export function FinanceRevisedWorkspace({
           <Field label="Fund date" value={dailyFundForm.date} onChange={(value) => setDailyFundForm((current) => ({ ...current, date: value }))} type="date" required />
           <div className="sm:col-span-2"><Field label="Purpose" value={dailyFundForm.purpose} onChange={(value) => setDailyFundForm((current) => ({ ...current, purpose: value }))} placeholder="Daily office and operating expenses" required /></div>
           <div className="sm:col-span-2"><TextArea label="Note" value={dailyFundForm.note} onChange={(value) => setDailyFundForm((current) => ({ ...current, note: value }))} placeholder="Optional breakdown or context for the GM" /></div>
-          <div className="flex justify-end gap-2 sm:col-span-2"><button type="button" className="button-secondary" onClick={() => setDialog(null)}>Cancel</button><button type="submit" className="button-primary" disabled={saving}>Submit Daily Fund request</button></div>
+          <div className="flex justify-end gap-2 sm:col-span-2"><button type="button" className="button-secondary" onClick={() => setDialog(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary" disabled={saving}><Send size={14} className="button-icon" aria-hidden="true" />Submit Daily Fund request</button></div>
         </form>
       </Modal> : null}
 
       {dailyFundReturnRequest ? <Modal title="Return Daily Fund" detail="Return a chosen amount from the shared Daily Fund pool to Working Funds after GM approval." close={() => setDailyFundReturnRequest(null)}>
         <form className="space-y-4" onSubmit={submitDailyFundReturn}>
           <div className="grid gap-3 sm:grid-cols-2"><Metric label="Available Daily Fund" value={amount(dailySnapshot?.daily_fund_balance)} tone="warning" /><Field label="Return amount" value={dailyFundReturnAmount} onChange={setDailyFundReturnAmount} type="number" min="0.01" max={String(numberValue(dailySnapshot, "daily_fund_balance"))} step="0.01" required /></div>
-          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setDailyFundReturnRequest(null)}>Cancel</button><button type="submit" className="button-primary" disabled={saving}>Submit return</button></div>
+          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setDailyFundReturnRequest(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary" disabled={saving}><Send size={14} className="button-icon" aria-hidden="true" />Submit return</button></div>
         </form>
       </Modal> : null}
 
@@ -3105,7 +3108,7 @@ export function FinanceRevisedWorkspace({
             </div>
             <div className="flex justify-end border-t border-[var(--color-border)] px-3 py-3 text-[12px] font-semibold text-[var(--color-text-primary)]">Total: {amount(requestForm.lines.reduce((total, line) => total + (Number(line.amount) || 0), 0))}</div>
           </div>
-          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setSelectedRequest(null)}>Cancel</button><button type="submit" className="button-primary" disabled={saving}>Submit request</button></div>
+          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setSelectedRequest(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary" disabled={saving}><Send size={14} className="button-icon" aria-hidden="true" />Submit request</button></div>
         </form>
       </Modal> : null}
 
@@ -3147,7 +3150,7 @@ export function FinanceRevisedWorkspace({
               <Field label="Approved amount" value={approvalAmount} onChange={setApprovalAmount} type="number" min="0.01" step="0.01" required />
             </div>
             <TextArea label="Decision note" value={decisionNote} onChange={setDecisionNote} placeholder="Optional note for Accounting & Finance" />
-            <div className="flex flex-wrap justify-end gap-2"><button type="button" className="button-secondary" onClick={() => void reviewRequestDecision("rejected")} disabled={saving}>Reject</button><button type="button" className="button-primary inline-flex items-center gap-1" onClick={() => void reviewRequestDecision("approved")} disabled={saving}><Check size={14} /> Approve &amp; release</button></div>
+            <div className="flex flex-wrap justify-end gap-2"><button type="button" className="button-secondary" onClick={() => void reviewRequestDecision("rejected")} disabled={saving}><XCircle size={14} className="button-icon" aria-hidden="true" />Reject</button><button type="button" className="button-primary inline-flex items-center gap-1" onClick={() => void reviewRequestDecision("approved")} disabled={saving}><Check size={14} /> Approve &amp; release</button></div>
           </div>
         </Modal>
       ) : null}
@@ -3167,13 +3170,13 @@ export function FinanceRevisedWorkspace({
             </div>
             {textValue(reviewDailyFundRequest, "note") ? <p className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-[11px] leading-5 text-[var(--color-text-secondary)]">{textValue(reviewDailyFundRequest, "note")}</p> : null}
             <TextArea label="Decision note" value={decisionNote} onChange={setDecisionNote} placeholder="Optional note for Accounting & Finance" />
-            <div className="flex flex-wrap justify-end gap-2"><button type="button" className="button-secondary" onClick={() => void reviewDailyFundDecision("rejected")} disabled={saving}>Reject</button><button type="button" className="button-primary inline-flex items-center gap-1" onClick={() => void reviewDailyFundDecision("approved")} disabled={saving}><Check size={14} /> Approve &amp; allocate</button></div>
+            <div className="flex flex-wrap justify-end gap-2"><button type="button" className="button-secondary" onClick={() => void reviewDailyFundDecision("rejected")} disabled={saving}><XCircle size={14} className="button-icon" aria-hidden="true" />Reject</button><button type="button" className="button-primary inline-flex items-center gap-1" onClick={() => void reviewDailyFundDecision("approved")} disabled={saving}><Check size={14} /> Approve &amp; allocate</button></div>
           </div>
         </Modal>
       ) : null}
 
       {reviewTransaction ? <Modal title="Review Finance transaction" detail={transactionLabel(reviewTransaction) + " · " + textValue(reviewTransaction, "project_name", "Working Funds")} close={() => setReviewTransaction(null)}>
-        <div className="space-y-4"><div className="grid gap-3 sm:grid-cols-3"><Metric label="Amount" value={amount(reviewTransaction.amount)} /><Metric label="Date" value={dateLabel(reviewTransaction.transaction_date)} /><Metric label="Reference" value={textValue(reviewTransaction, "reference_number", "—")} /></div>{textValue(reviewTransaction, "commission_allocation_id") ? <div className="grid gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 sm:grid-cols-3"><Metric label="Commission recipient" value={textValue(reviewTransaction, "commission_recipient_name", "—")} /><Metric label="Commission role" value={titleCase(reviewTransaction.commission_allocation_role)} /><Metric label="Project" value={textValue(reviewTransaction, "project_name", "—")} /></div> : null}{textValue(reviewTransaction, "receipt_storage_path") ? <div className="flex justify-end"><button type="button" className="button-secondary inline-flex items-center gap-1.5 text-[10px]" onClick={() => void openReceipt(textValue(reviewTransaction, "receipt_storage_path"))}><ReceiptText size={13} /> View receipt</button></div> : null}<TextArea label={canRequestTransactionRevision(reviewTransaction) ? "Decision note" : "Approval note"} value={decisionNote} onChange={setDecisionNote} placeholder={canRequestTransactionRevision(reviewTransaction) ? "Required when requesting a revision" : "Optional approval note"} /><div className="flex flex-wrap justify-end gap-2">{canRequestTransactionRevision(reviewTransaction) ? <button type="button" className="button-secondary" onClick={() => void reviewTransactionDecision("revision_requested")} disabled={saving || !decisionNote.trim()}>Request revision</button> : null}<button type="button" className="button-primary inline-flex items-center gap-1" onClick={() => void reviewTransactionDecision("approved")} disabled={saving}><Check size={14} /> Approve &amp; post</button></div></div>
+        <div className="space-y-4"><div className="grid gap-3 sm:grid-cols-3"><Metric label="Amount" value={amount(reviewTransaction.amount)} /><Metric label="Date" value={dateLabel(reviewTransaction.transaction_date)} /><Metric label="Reference" value={textValue(reviewTransaction, "reference_number", "—")} /></div>{textValue(reviewTransaction, "commission_allocation_id") ? <div className="grid gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 sm:grid-cols-3"><Metric label="Commission recipient" value={textValue(reviewTransaction, "commission_recipient_name", "—")} /><Metric label="Commission role" value={titleCase(reviewTransaction.commission_allocation_role)} /><Metric label="Project" value={textValue(reviewTransaction, "project_name", "—")} /></div> : null}{textValue(reviewTransaction, "receipt_storage_path") ? <div className="flex justify-end"><button type="button" className="button-secondary inline-flex items-center gap-1.5 text-[10px]" onClick={() => void openReceipt(textValue(reviewTransaction, "receipt_storage_path"))}><ReceiptText size={13} /> View receipt</button></div> : null}<TextArea label={canRequestTransactionRevision(reviewTransaction) ? "Decision note" : "Approval note"} value={decisionNote} onChange={setDecisionNote} placeholder={canRequestTransactionRevision(reviewTransaction) ? "Required when requesting a revision" : "Optional approval note"} /><div className="flex flex-wrap justify-end gap-2">{canRequestTransactionRevision(reviewTransaction) ? <button type="button" className="button-secondary" onClick={() => void reviewTransactionDecision("revision_requested")} disabled={saving || !decisionNote.trim()}><Send size={14} className="button-icon" aria-hidden="true" />Request revision</button> : null}<button type="button" className="button-primary inline-flex items-center gap-1" onClick={() => void reviewTransactionDecision("approved")} disabled={saving}><Check size={14} /> Approve &amp; post</button></div></div>
       </Modal> : null}
 
       {selectedDailyHistoryRequest ? <Modal title="Daily Fund request" detail={textValue(selectedDailyHistoryRequest, "purpose", "Non-project expense budget")} close={() => setSelectedDailyHistoryRequest(null)}>
@@ -3198,12 +3201,12 @@ export function FinanceRevisedWorkspace({
       </Modal> : null}
 
       {repaymentRequest ? <Modal title="Return Working Funds" detail="Only completed projects can return approved support. The repayment is an internal project-to-Working-Funds transfer." close={() => setRepaymentRequest(null)}>
-        <form className="space-y-4" onSubmit={submitRepayment}><div className="grid gap-3 sm:grid-cols-2"><Metric label="Project" value={textValue(repaymentRequest, "project_name")} /><Field label="Repayment amount" value={repaymentAmount} onChange={setRepaymentAmount} type="number" min="0.01" step="0.01" required /></div><div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setRepaymentRequest(null)}>Cancel</button><button type="submit" className="button-primary" disabled={saving}>Submit repayment</button></div></form>
+        <form className="space-y-4" onSubmit={submitRepayment}><div className="grid gap-3 sm:grid-cols-2"><Metric label="Project" value={textValue(repaymentRequest, "project_name")} /><Field label="Repayment amount" value={repaymentAmount} onChange={setRepaymentAmount} type="number" min="0.01" step="0.01" required /></div><div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setRepaymentRequest(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary" disabled={saving}><Send size={14} className="button-icon" aria-hidden="true" />Submit repayment</button></div></form>
       </Modal> : null}
 
       {selectedTransaction && !["capital_contribution", "capital_to_working", "working_to_capital"].includes(textValue(selectedTransaction, "transaction_kind")) ? <Modal title={transactionLabel(selectedTransaction)} detail={textValue(selectedTransaction, "project_name", "Daily Fund")} close={() => setSelectedTransaction(null)}>
         <div className="space-y-4">
-          {gm && textValue(selectedTransaction, "status") === "approved" && !textValue(selectedTransaction, "source_production_cash_advance_id") ? <div className="flex justify-end"><button type="button" className="button-danger text-[11px]" onClick={() => { setVoidTransaction(selectedTransaction); setVoidReason(""); setSelectedTransaction(null); }}>Reverse posted transaction</button></div> : null}
+          {gm && textValue(selectedTransaction, "status") === "approved" && !textValue(selectedTransaction, "source_production_cash_advance_id") ? <div className="flex justify-end"><button type="button" className="button-danger text-[11px]" onClick={() => { setVoidTransaction(selectedTransaction); setVoidReason(""); setSelectedTransaction(null); }}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Reverse posted transaction</button></div> : null}
           <div className="grid gap-3 sm:grid-cols-3">
             <Metric label="Status" value={titleCase(selectedTransaction.status)} />
             <Metric label="Amount" value={amount(selectedTransaction.amount)} />
@@ -3219,8 +3222,8 @@ export function FinanceRevisedWorkspace({
           </div>
           {textValue(selectedTransaction, "receipt_storage_path") ? <div className="flex justify-end"><button type="button" className="button-secondary inline-flex items-center gap-1.5 text-[10px]" onClick={() => void openReceipt(textValue(selectedTransaction, "receipt_storage_path"))}><ReceiptText size={13} /> View receipt</button></div> : null}
           {selectedWorkingFundRequest || selectedDailyFundRequest ? <div className="flex flex-wrap gap-2">
-            {selectedWorkingFundRequest ? <button type="button" className="button-secondary text-[10px]" onClick={() => { setSelectedTransaction(null); void openRequest(selectedWorkingFundRequest); }}>View Working Fund breakdown</button> : null}
-            {selectedDailyFundRequest ? <button type="button" className="button-secondary text-[10px]" onClick={() => { setSelectedTransaction(null); setSelectedDailyHistoryRequest(selectedDailyFundRequest); }}>View Daily Fund request</button> : null}
+            {selectedWorkingFundRequest ? <button type="button" className="button-secondary text-[10px]" onClick={() => { setSelectedTransaction(null); void openRequest(selectedWorkingFundRequest); }}><Eye size={14} className="button-icon" aria-hidden="true" />View Working Fund breakdown</button> : null}
+            {selectedDailyFundRequest ? <button type="button" className="button-secondary text-[10px]" onClick={() => { setSelectedTransaction(null); setSelectedDailyHistoryRequest(selectedDailyFundRequest); }}><Eye size={14} className="button-icon" aria-hidden="true" />View Daily Fund request</button> : null}
           </div> : null}
           <div className="grid gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-[11px] sm:grid-cols-2">
             <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Submitted by</p><p className="mt-1 break-all text-[var(--color-text-primary)]">{textValue(selectedTransaction, "submitted_by_name", textValue(selectedTransaction, "submitted_by", "—"))}</p></div>
@@ -3236,7 +3239,7 @@ export function FinanceRevisedWorkspace({
       {voidTransaction ? <Modal title={voidTitle} close={() => { setVoidTransaction(null); setVoidReason(""); }}>
         <form className="space-y-4" onSubmit={submitVoid}>
           <TextArea label={voidReasonLabel} value={voidReason} onChange={setVoidReason} placeholder={voidReasonPlaceholder} />
-          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => { setVoidTransaction(null); setVoidReason(""); }}>Cancel</button><button type="submit" className="button-danger" disabled={saving || !voidReason.trim()}>{voidActionLabel}</button></div>
+          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => { setVoidTransaction(null); setVoidReason(""); }}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-danger" disabled={saving || !voidReason.trim()}><Ban size={14} className="button-icon" aria-hidden="true" />{voidActionLabel}</button></div>
         </form>
       </Modal> : null}
 
@@ -3258,7 +3261,7 @@ export function FinanceRevisedWorkspace({
             <Metric label="Working Fund Due" value={amount(selectedProject.outstanding_working_fund)} tone={numberValue(selectedProject, "outstanding_working_fund") ? "warning" : "positive"} />
           </dl>
           <Panel title="Costing breakdown" detail="Pricing Officer submitted direct-cost lines grouped under each quotation product. GM markups, selling price, VAT, commission, and profit are excluded.">
-            {detailLoading ? <LoadingState variant="section" label="Loading submitted costing..." /> : costingError ? <div className="space-y-3 p-4 text-[11px]"><p className="text-[var(--color-danger)]">The costing breakdown could not be loaded, so PDF export is disabled.</p><p className="text-[var(--color-text-secondary)]">{costingError}</p><button type="button" className="button-secondary" onClick={() => void openProject(selectedProject)} disabled={detailLoading}>Retry costing</button></div> : costingLines.length ? <div className="flex flex-col gap-4 p-4">
+            {detailLoading ? <LoadingState variant="section" label="Loading submitted costing..." /> : costingError ? <div className="space-y-3 p-4 text-[11px]"><p className="text-[var(--color-danger)]">The costing breakdown could not be loaded, so PDF export is disabled.</p><p className="text-[var(--color-text-secondary)]">{friendlyMessage(costingError)}</p><button type="button" className="button-secondary" onClick={() => void openProject(selectedProject)} disabled={detailLoading}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry costing</button></div> : costingLines.length ? <div className="flex flex-col gap-4 p-4">
               <div className="order-last flex items-center justify-between gap-3 border-t-2 border-b-0 border-[var(--color-border-strong)] pt-3"><span className="text-[11px] font-bold uppercase tracking-[.04em] text-[var(--color-text-primary)]">Total Direct Cost</span><span className="text-[15px] font-bold tabular-nums text-[var(--color-text-primary)]">{amount(selectedCostingTotal)}</span></div>
               {selectedCostingGroups.map((group) => <div key={group.key} className="border-b border-[var(--color-border)] pb-4 last:border-0 last:pb-0">
                 <div className="flex flex-wrap items-baseline justify-between gap-2"><div><p className="text-[11px] font-semibold text-[var(--color-text-primary)]">{group.productDescription}</p><p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">Quotation quantity: {group.productQuantity}</p></div><span className="text-[11px] font-semibold tabular-nums text-[var(--color-text-primary)]">Product direct cost: {amount(group.totalDirectCost)}</span></div>
@@ -3393,7 +3396,7 @@ function TransactionsHistoryTable({
             <td className="px-4 py-3 text-[var(--color-text-secondary)]">{row.sourceAccount}</td>
             <td className="px-4 py-3 text-[var(--color-text-secondary)]">{row.destinationAccount}</td>
             <td className="whitespace-nowrap px-4 py-3 font-semibold tabular-nums text-[var(--color-text-primary)]">{amount(row.amount)}</td>
-            <td className="px-4 py-3 text-right"><div className="flex justify-end gap-1">{canApprove && row.status === "pending" ? <button type="button" className="button-secondary text-[10px]" onClick={() => onReview(row)}>Review</button> : null}{onRevise && row.kind === "transaction" && row.status === "revision_requested" && canRequestTransactionRevision(row.sourceRow) ? <button type="button" className="button-secondary text-[10px]" onClick={() => onRevise(row.sourceRow)}>Correct &amp; resubmit</button> : null}</div></td>
+            <td className="px-4 py-3 text-right"><TableActions><div className="flex justify-end gap-1">{canApprove && row.status === "pending" ? <ActionIcon label="Review" confirm={false} onClick={() => onReview(row)}><ClipboardCheck size={15} aria-hidden="true" /></ActionIcon> : null}{onRevise && row.kind === "transaction" && row.status === "revision_requested" && canRequestTransactionRevision(row.sourceRow) ? <ActionIcon label="Correct & resubmit" confirm={false} onClick={() => onRevise(row.sourceRow)}><Pencil size={15} aria-hidden="true" /></ActionIcon> : null}</div></TableActions></td>
           </tr>)}</tbody>
         </table>
         <TablePagination page={activePage} pageCount={pageCount} total={rows.length} onPageChange={setPage} label="Finance history pagination" />
@@ -3425,7 +3428,7 @@ function ActivityTable({
     <div className="overflow-x-auto">
       <table className="w-full min-w-[980px] text-left text-[11px]">
         <thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Date</th><th className="px-4 py-3">Description</th><th className="px-4 py-3">Amount</th><th className="px-4 py-3"></th></tr></thead>
-        <tbody>{visibleTransactions.map((transaction) => <tr key={textValue(transaction, "id")} className="border-b border-[var(--color-border)] last:border-0"><td className="px-4 py-3 text-[var(--color-text-secondary)]">{dateLabel(transaction.transaction_date)}</td><td className="max-w-[320px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{transactionLabel(transaction)}</p>{textValue(transaction, "project_name") ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{textValue(transaction, "project_name")}</p> : null}<ClientCompanyNames className="mt-1 text-[10px] text-[var(--color-text-secondary)]" clientName={transaction.client_name} companyName={transaction.company_name} excludeNames={[textValue(transaction, "project_name")]} /></td><td className="px-4 py-3 font-semibold text-[var(--color-text-primary)]">{amount(transaction.amount)}</td><td className="px-4 py-3 text-right"><div className="flex justify-end gap-1">{canApprove && textValue(transaction, "status") === "pending" ? <button type="button" className="button-secondary text-[10px]" onClick={() => onReview(transaction)}>Review</button> : null}{onRevise && textValue(transaction, "status") === "revision_requested" && canRequestTransactionRevision(transaction) ? <button type="button" className="button-secondary text-[10px]" onClick={() => onRevise(transaction)}>Correct &amp; resubmit</button> : null}</div></td></tr>)}</tbody>
+        <tbody>{visibleTransactions.map((transaction) => <tr key={textValue(transaction, "id")} className="border-b border-[var(--color-border)] last:border-0"><td className="px-4 py-3 text-[var(--color-text-secondary)]">{dateLabel(transaction.transaction_date)}</td><td className="max-w-[320px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{transactionLabel(transaction)}</p>{textValue(transaction, "project_name") ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{textValue(transaction, "project_name")}</p> : null}<ClientCompanyNames className="mt-1 text-[10px] text-[var(--color-text-secondary)]" clientName={transaction.client_name} companyName={transaction.company_name} excludeNames={[textValue(transaction, "project_name")]} /></td><td className="px-4 py-3 font-semibold text-[var(--color-text-primary)]">{amount(transaction.amount)}</td><td className="px-4 py-3 text-right"><TableActions><div className="flex justify-end gap-1">{canApprove && textValue(transaction, "status") === "pending" ? <ActionIcon label="Review" confirm={false} onClick={() => onReview(transaction)}><ClipboardCheck size={15} aria-hidden="true" /></ActionIcon> : null}{onRevise && textValue(transaction, "status") === "revision_requested" && canRequestTransactionRevision(transaction) ? <ActionIcon label="Correct & resubmit" confirm={false} onClick={() => onRevise(transaction)}><Pencil size={15} aria-hidden="true" /></ActionIcon> : null}</div></TableActions></td></tr>)}</tbody>
       </table>
       <TablePagination page={activePage} pageCount={pageCount} total={transactions.length} onPageChange={setPage} label="Finance activity pagination" />
     </div>
@@ -3462,11 +3465,11 @@ function ApprovalTable({
           <td className="px-4 py-3 text-[var(--color-text-secondary)]">{dateLabel(item.date)}</td>
           <td className="max-w-[360px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{item.activity}</p>{item.project !== "—" ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{item.project}</p> : null}</td>
           <td className="px-4 py-3 font-semibold text-[var(--color-text-primary)]">{amount(item.amount)}</td>
-          <td className="px-4 py-3 text-right"><div className="flex justify-end gap-1">
-            {item.kind === "transaction" && item.transaction ? canReview ? <button type="button" className="button-secondary text-[10px]" onClick={() => onTransactionReview(item.transaction as Row)}>Review</button> : null : null}
-            {item.kind === "working_request" && item.request ? canReview ? <button type="button" className="button-secondary text-[10px]" onClick={() => onWorkingReview(item.request as Row)}>Review</button> : null : null}
-            {item.kind === "daily_request" && item.dailyRequest ? canReview ? <button type="button" className="button-secondary text-[10px]" onClick={() => onDailyReview(item.dailyRequest!)}>Review</button> : <span className="text-[10px] text-[var(--color-text-secondary)]">GM review required</span> : null}
-          </div></td>
+          <td className="px-4 py-3 text-right"><TableActions><div className="flex justify-end gap-1">
+            {item.kind === "transaction" && item.transaction ? canReview ? <ActionIcon label="Review" confirm={false} onClick={() => onTransactionReview(item.transaction as Row)}><ClipboardCheck size={15} aria-hidden="true" /></ActionIcon> : null : null}
+            {item.kind === "working_request" && item.request ? canReview ? <ActionIcon label="Review" confirm={false} onClick={() => onWorkingReview(item.request as Row)}><ClipboardCheck size={15} aria-hidden="true" /></ActionIcon> : null : null}
+            {item.kind === "daily_request" && item.dailyRequest ? canReview ? <ActionIcon label="Review" confirm={false} onClick={() => onDailyReview(item.dailyRequest!)}><ClipboardCheck size={15} aria-hidden="true" /></ActionIcon> : <span className="text-[10px] text-[var(--color-text-secondary)]">GM review required</span> : null}
+          </div></TableActions></td>
         </tr>)}</tbody>
       </table>
       <TablePagination page={activePage} pageCount={pageCount} total={items.length} onPageChange={setPage} label="Finance approval pagination" />

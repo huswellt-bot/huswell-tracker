@@ -2,7 +2,15 @@
 /* eslint-disable react-hooks/set-state-in-effect */
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { Eye, EyeOff, LoaderCircle, Pencil, X } from "lucide-react";
+import {
+  Eye,
+  EyeOff,
+  LoaderCircle,
+  Pencil,
+  X,
+  Save,
+  Check,
+} from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { workspaceRoleLabel } from "@/lib/role-labels";
 import { LoadingState } from "@/components/ui/loading-state";
@@ -285,7 +293,7 @@ export function AccountProfileDialog({
                   disabled={saving}
                   onClick={onClose}
                   className="min-h-8 rounded-lg border border-[#cfd8e3] px-2.5 text-[13px] font-semibold disabled:opacity-50"
-                >
+                ><X size={14} className="button-icon" aria-hidden="true" />
                   Cancel
                 </button>
               )}
@@ -295,7 +303,7 @@ export function AccountProfileDialog({
                   disabled={saving}
                   onClick={closeEmbeddedEditor}
                   className="min-h-8 rounded-lg border border-[#cfd8e3] px-2.5 text-[13px] font-semibold disabled:opacity-50"
-                >
+                ><X size={14} className="button-icon" aria-hidden="true" />
                   Cancel
                 </button>
               )}
@@ -303,7 +311,7 @@ export function AccountProfileDialog({
                 disabled={loading || saving}
                 aria-busy={loading || saving || undefined}
                 className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-[#c43b43] px-2.5 text-[13px] font-semibold text-white hover:bg-[#ab3038] disabled:opacity-50"
-              >
+              ><Save size={14} className="button-icon" aria-hidden="true" />
                 {(loading || saving) && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
                 {saving ? "Saving..." : loading ? "Loading..." : "Save Changes"}
               </button>
@@ -327,14 +335,14 @@ export function AccountProfileDialog({
                 type="button"
                 onClick={() => setConfirmOpen(false)}
                 className="min-h-8 rounded-lg border border-[#cfd8e3] px-2.5 text-[13px] font-semibold"
-              >
+              ><X size={14} className="button-icon" aria-hidden="true" />
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={() => void save()}
                 className="min-h-8 rounded-lg bg-[#c43b43] px-2.5 text-[13px] font-semibold text-white hover:bg-[#ab3038]"
-              >
+              ><Check size={14} className="button-icon" aria-hidden="true" />
                 Confirm
               </button>
             </div>
