@@ -12,6 +12,7 @@ export function ConfirmationDialog({
   description = "Are you sure you want to continue?",
   zIndexClassName = "z-[70]",
   confirmLabel = "Confirm",
+  cancelLabel = "Cancel",
   destructive = false,
   onCancel,
   onConfirm,
@@ -21,11 +22,13 @@ export function ConfirmationDialog({
   description?: string;
   zIndexClassName?: string;
   confirmLabel?: string;
+  cancelLabel?: string;
   destructive?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
   if (!open) return null;
+  const approving = /^approve\b/i.test(title) || /^approve\b/i.test(confirmLabel);
   const button = "inline-flex min-h-8 items-center rounded-[var(--radius-control)] px-3 text-[13px] font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-accent)]";
   return (
     <div
@@ -53,12 +56,12 @@ export function ConfirmationDialog({
             onClick={onCancel}
             className={`${button} border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-primary)] hover:border-[var(--color-border-strong)] hover:bg-[var(--color-surface-subtle)]`}
           ><X size={14} className="button-icon" aria-hidden="true" />
-            Cancel
+            {cancelLabel}
           </button>
           <button
             type="button"
             onClick={onConfirm}
-            className={`${button} ${destructive ? "bg-[var(--color-danger)] text-white hover:bg-[color-mix(in_srgb,var(--color-danger)_85%,black)]" : "bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)]"}`}
+            className={`${button} ${destructive ? "bg-[var(--color-danger)] text-white hover:bg-[color-mix(in_srgb,var(--color-danger)_85%,black)]" : approving ? "bg-[var(--color-success)] text-white hover:bg-[color-mix(in_srgb,var(--color-success)_85%,black)]" : "bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)]"}`}
           >
             {destructive ? <Trash2 size={14} className="button-icon" aria-hidden="true" /> : <Check size={14} className="button-icon" aria-hidden="true" />}
             {confirmLabel}

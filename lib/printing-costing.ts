@@ -89,7 +89,7 @@ export function printingStage(request: PrintingStageInput): {
     return { label: request.receipt_no ? "Pending Review – Do not print" : "Pending Review", tone: "warning" };
   }
   if (request.status !== "approved") return { label: "Draft", tone: "default" };
-  if (request.costing_status === "for_costing") return { label: "For Costing", tone: "default" };
+  if (request.costing_status === "for_costing") return { label: "For Costing", tone: "muted" };
   if (request.costing_status === "pending_gm") return { label: "Pending GM Approval", tone: "warning" };
   if (request.costing_status === "returned") return { label: "Costing Revision", tone: "warning" };
   if (request.costing_status === "approved") return { label: "Price Approved", tone: "success" };

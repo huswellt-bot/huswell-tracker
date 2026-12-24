@@ -128,5 +128,5 @@ test("Finance and Sales/Pricing remain separate sidebar workspaces", () => {
   assert.match(workspace, /<option value="sales_pricing">Sales &amp; Pricing<\/option>/);
   assert.match(workspace, /<option value="finance">Finance<\/option>/);
   assert.match(workspace, /label: "Company"/);
-  assert.match(workspace, /label: "Finance"/);
+  assert.match(workspace, /isCombinedSalesPricingAccount && sidebarWorkspace === "finance"\) \? \[\s*\{\s*label: "Accounting & Finance"/);
 });

@@ -884,7 +884,7 @@ export function LetterRequestWorkspace({
             </label>
             <div className="mt-4 flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setReviewDialog(null)} disabled={saving}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
-              <Button type="submit" variant={reviewDialog.decision === "approved" ? "default" : "destructive"} disabled={saving}>
+              <Button type="submit" variant={reviewDialog.decision === "approved" ? "success" : "destructive"} disabled={saving}>
                 {saving ? <LoaderCircle className="animate-spin" /> : reviewDialog.decision === "approved" ? <Check /> : <XCircle />}
                 {reviewDialog.decision === "approved" ? "Approve" : "Reject"}
               </Button>

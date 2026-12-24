@@ -348,7 +348,7 @@ test("GM fund movements use automatic dates, a required note, and a confirmation
   const modal = workspace.slice(start, end);
   assert.match(modal, /<Field label="Amount"/);
   assert.match(modal, /label="Reference \(optional\)"/);
-  assert.match(modal, /<TextArea label="Note \(required\)"[^\n]*\srequired\s/);
+  assert.match(modal, /<TextArea label="Note"[^\n]*\srequired\s/);
   assert.match(modal, /<BalancePreview/);
   assert.doesNotMatch(modal, /Quarter \/ period|Investment date|Transfer date/);
   // The money moves only from the confirmation, never straight from the form.
@@ -374,7 +374,7 @@ test("Finance pages open where the menu says and never hide older pending items"
 
 test("Finance rejections need a reason and forms survive an outside click", () => {
   assert.equal(workspace.match(/Add a reason so Finance knows why the request was rejected/g).length, 2);
-  assert.match(workspace, /if \(dismissible && event\.target === event\.currentTarget\) close\(\)/);
+  assert.match(workspace, /if \(dismissible && event\.target === event\.currentTarget\) requestClose\(\)/);
   assert.match(workspace, /"message" in value \? String\(value\.message\)/);
 });
 

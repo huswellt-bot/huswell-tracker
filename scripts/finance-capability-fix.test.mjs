@@ -34,7 +34,7 @@ test("revised Finance recognizes Accountant or an explicit combined-role capabil
   assert.match(workspace, /const hasInternalFinanceAccess =\s*role === "accountant" \|\| internalFinanceEnabled;/);
   assert.match(combinedRoleMigration, /finance_revised_has_combined_access/);
   assert.match(combinedRoleMigration, /capability = 'revised_finance'/);
-  assert.match(workspace, /role === "accountant" \? \[/);
+  assert.match(workspace, /role === "accountant" \|\| \(isCombinedSalesPricingAccount && sidebarWorkspace === "finance"\) \? \[/);
 });
 
 test("legacy Finance memberships are normalized to Accounting & Finance", () => {

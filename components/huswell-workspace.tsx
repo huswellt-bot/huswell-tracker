@@ -2,6 +2,10 @@
 /* eslint-disable @typescript-eslint/no-unused-vars, react-hooks/set-state-in-effect, @next/next/no-location-assign-relative-destination, @next/next/no-img-element */
 
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
+import { HEADER_ACTIONS_ID, HeaderActions, HeaderActionsPortal } from "@/components/ui/header-actions";
+import { RequiredMark } from "@/components/ui/required-mark";
+import { useDiscardGuard } from "@/components/ui/use-discard-guard";
+import { payrollProjectStatus } from "@/lib/payroll-status";
 import { TableActions, ActionIcon } from "@/components/ui/table-actions";
 import { friendlyMessage } from "@/lib/friendly-message";
 import {
@@ -85,6 +89,7 @@ import {
   Eraser,
   UserPlus,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
   Area,
@@ -108,7 +113,7 @@ import { FileUploadControl } from "@/components/ui/file-upload-control";
 import { LoadingState } from "@/components/ui/loading-state";
 import { MultiSelect, parseMultiSelectValue } from "@/components/ui/multi-select";
 import { NumberInput } from "@/components/ui/number-input";
-import { RowActionsMenu } from "@/components/ui/row-actions-menu";
+import { RowActionsMenu, type RowAction } from "@/components/ui/row-actions-menu";
 import { NotificationDialog } from "@/components/ui/notification-dialog";
 import { FinanceFacts, FinanceStatus, FinanceTable } from "@/components/finance-table";
 import { commissionRoleLabel } from "@/lib/finance-ledger";
@@ -1836,7 +1841,7 @@ const statusStyle = (value: unknown) => {
   const v = text(value, "draft").toLowerCase();
   return v.includes("rejected") || v.includes("cancelled") || v.includes("void") || v.includes("overpaid")
     ? "bg-[#fef3f2] text-[#b42318]"
-    : v.includes("pending") || v.includes("partial") || v.includes("review") || v.includes("revision")
+    : v.includes("pending") || v.includes("partial") || v.includes("partly") || v.includes("review") || v.includes("revision")
       ? "bg-[#fff8e9] text-[#a76605]"
       : v.includes("unpaid") || v.includes("not_earned")
         ? "bg-[#f1f4f8] text-[#626b7a]"
@@ -2950,6 +2955,11 @@ function Button({
   );
 }
 
+const renderHeaderAction = ({ label, icon, onSelect, disabled }: RowAction) => {
+  const Icon = icon as LucideIcon;
+  return <Button key={label} secondary disabled={disabled} onClick={onSelect}><Icon size={15} /> {label}</Button>;
+};
+
 function NoteAction({
   label = "View note",
   onClick,
@@ -3982,11 +3992,8 @@ function Panel({
           {action}
         </header>
       )}
-      {hideHeading && action && (
-        <div className="workspace-floating-action fixed left-16 top-3 z-40 flex gap-2 sm:top-4 lg:left-[17rem]">
-          {action}
-        </div>
-      )}
+      {hideHeading && action && <HeaderActionsPortal>{action}</HeaderActionsPortal>}
+      {hideHeading && <h2 className="px-4 py-3 text-[15px] font-semibold text-[var(--color-text-primary)] sm:px-5">{title}</h2>}
       {children}
     </section>
   );
@@ -5037,9 +5044,14 @@ function Dialog({
   const [visiblePasswords, setVisiblePasswords] = useState<
     Record<string, boolean>
   >({});
+  const { formRef, rememberStart, requestClose, discardDialog } = useDiscardGuard<HTMLFormElement>(close);
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-[#151922]/30 p-4">
       <form
+        ref={formRef}
+        onPointerDownCapture={rememberStart}
+        onKeyDownCapture={rememberStart}
+        onClickCapture={rememberStart}
         onSubmit={(e) => {
           e.preventDefault();
           const errorKey = fields.find((f) => fieldErrors?.[f.key])?.key;
@@ -5055,7 +5067,7 @@ function Dialog({
       >
         <div className={`${compact ? "mb-3" : "mb-4"} flex items-center justify-between`}>
           <h2 className="text-[15px] font-semibold">{title}</h2>
-          <button type="button" onClick={close} aria-label="Close" className="grid size-8 place-items-center rounded-md text-[#8a95a6] transition-colors hover:bg-[#f0f3f7] hover:text-[#202938]">
+          <button type="button" onClick={requestClose} aria-label="Close" className="grid size-8 place-items-center rounded-md text-[#8a95a6] transition-colors hover:bg-[#f0f3f7] hover:text-[#202938]">
             <X size={18} />
           </button>
         </div>
@@ -5074,7 +5086,7 @@ function Dialog({
                   : undefined
               }
             >
-              {titleCase(f.label)}
+              {titleCase(f.label)}{f.required && !f.readOnly && <RequiredMark />}
               {f.type === "contact_toggle" ? (
                 <div className="relative mt-1">
                   <input
@@ -5407,7 +5419,7 @@ function Dialog({
         </div>
         {children}
         <div className="mt-4 flex justify-end gap-2">
-          <Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />
+          <Button secondary onClick={requestClose}><X size={14} className="button-icon" aria-hidden="true" />
             Cancel
           </Button>
           <button
@@ -5432,6 +5444,7 @@ function Dialog({
           save();
         }}
       />
+      {discardDialog}
     </div>
   );
 }
@@ -7491,23 +7504,22 @@ function Records({
         hideHeading={isPageLayout}
         action={
           canCreate || canImportLeads || canExportLeadsBackup ? (
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              {canExportLeadsBackup && (
-                <Button
-                  secondary
-                  disabled={exportingBackup}
-                  onClick={() => void exportLeadsBackup()}
-                >
-                  <Download size={15} />
-                  {exportingBackup ? "Preparing backup..." : "Export Leads Backup"}
-                </Button>
-              )}
-              {canImportLeads && (
-                <Button secondary onClick={() => setLeadImportOpen(true)}>
-                  <Upload size={15} />
-                  Import Leads
-                </Button>
-              )}
+            <HeaderActions
+              more={[
+                ...(canExportLeadsBackup ? [{
+                  label: exportingBackup ? "Preparing backup..." : "Export Leads Backup",
+                  icon: Download,
+                  disabled: exportingBackup,
+                  onSelect: () => void exportLeadsBackup(),
+                }] : []),
+                ...(canImportLeads ? [{
+                  label: "Import Leads",
+                  icon: Upload,
+                  onSelect: () => setLeadImportOpen(true),
+                }] : []),
+              ]}
+              renderAction={renderHeaderAction}
+            >
               {canCreate && (
                 <Button
                   onClick={() => {
@@ -7530,7 +7542,7 @@ function Records({
                   {module.add}
                 </Button>
               )}
-            </div>
+            </HeaderActions>
           ) : undefined
         }
       >
@@ -9788,7 +9800,7 @@ function QuotationCostingOverview({
   };
   return (
     <Panel
-      title="Costing Breakdown Summary"
+      title="Quotation Costing"
       detail={isGeneralManager ? "Review all costed Price Quotations with their current approval status." : "Review Price Quotations that you have costed, including their current approval status."}
       variant="page"
       hideHeading
@@ -9921,7 +9933,7 @@ function QuotationCostingOverview({
           </Table>
           </div>
         ) : (
-          <Empty>{costedQuotations.length ? "No Price Quotations match the selected filters." : "No Price Quotations costed by this account yet."}</Empty>
+          <Empty>{costedQuotations.length ? "No Price Quotations match the selected filters." : isGeneralManager ? "No Price Quotations have been costed yet." : "You have not costed any Price Quotations yet."}</Empty>
         )}
       </div>
       {pdfQuote && <QuotationDocument quote={pdfQuote} store={store} close={() => { setPdfQuote(null); setPdfWindow(null); setPrintAfterOpen(false); }} onPdfError={(message) => { if (pdfWindow && !pdfWindow.closed) pdfWindow.close(); setPdfQuote(null); setPdfWindow(null); setPrintAfterOpen(false); notice(message); }} autoExportPdf pdfWindow={pdfWindow} printAfterOpen={printAfterOpen} hidden />}
@@ -12364,7 +12376,7 @@ function SupplierList({
     );
   };
   const saveSupplier = async () => {
-    if (!canManage) return notice("You have view-only access to the Supplier's List.");
+    if (!canManage) return notice("You have view-only access to Suppliers.");
     const companyName = (values.company_name ?? "").trim();
     if (!companyName) return notice("Enter a supplier company.");
     const projectType = (values.project_type ?? "").trim();
@@ -12528,29 +12540,25 @@ function SupplierList({
   return (
     <div className="-m-3 min-h-[calc(100vh-76px)] bg-white sm:-m-4 sm:min-h-[calc(100vh-84px)] lg:-m-5">
       <Panel
-        title="Supplier's List"
+        title="Suppliers"
         detail="Maintain supplier contacts, product/service coverage, project types, countries, and social links."
         variant="page"
         hideHeading
         action={
           canManage ? (
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              {canDelete && (
-                <Button
-                  secondary
-                  disabled={exportingBackup}
-                  onClick={() => void exportSuppliersBackup()}
-                >
-                  <Download size={15} />
-                  {exportingBackup
-                    ? "Preparing backup..."
-                    : "Export Suppliers Backup"}
-                </Button>
-              )}
+            <HeaderActions
+              more={canDelete ? [{
+                label: exportingBackup ? "Preparing backup..." : "Export Suppliers Backup",
+                icon: Download,
+                disabled: exportingBackup,
+                onSelect: () => void exportSuppliersBackup(),
+              }] : []}
+              renderAction={renderHeaderAction}
+            >
               <Button onClick={startNew}>
                 <Plus size={15} /> Add Supplier
               </Button>
-            </div>
+            </HeaderActions>
           ) : undefined
         }
       >
@@ -15928,7 +15936,7 @@ function PriceQuotationWorkspace({
     QuotationIllustrationDraft[]
   >([]);
   const [saving, setSaving] = useState(false);
-  const [quotationTab, setQuotationTab] = useState<"draft" | "pending" | "needs_revision" | "approved">(() => isProjectOfficerRole(role) ? "draft" : memberRole(role) ? "approved" : "pending");
+  const [pickedQuotationTab, setQuotationTab] = useState<"draft" | "pending" | "needs_revision" | "approved" | null>(null);
   const [quotationQuery, setQuotationQuery] = useState("");
   const quotationDefaultMonth = isPricingOfficerRole(role) ? "" : currentMonth();
   const [quotationMonth, setQuotationMonth] = useState(quotationDefaultMonth);
@@ -16002,6 +16010,12 @@ function PriceQuotationWorkspace({
     ).map(([id, name]) => ({ id, name })).filter((officer) => officer.id),
     [preparedByKey, preparedByName, quotations],
   );
+  // Until the user picks a tab, open the first one that has records.
+  const quotationTab = pickedQuotationTab ?? (memberRole(role)
+    ? "approved"
+    : (["draft", "pending", "needs_revision", "approved"] as const).find((tab) =>
+        quotations.some((quote) => text(quote.status) === tab),
+      ) ?? (isProjectOfficerRole(role) ? "draft" : "pending"));
   const deferredQuotationQuery = useDeferredValue(quotationQuery);
   const filteredQuotations = useMemo(() => {
     if (editorOpen) return [];
@@ -16184,6 +16198,7 @@ function PriceQuotationWorkspace({
     setItems([{ key: `item-${Date.now()}`, description: "", quantity: "1" }]);
     setQuotationIllustrations([]);
   };
+  const { formRef: editorRef, rememberStart, requestClose: requestEditorClose, discardDialog } = useDiscardGuard<HTMLElement>(resetEditor);
   const openNew = () => {
     setEditing(null);
     setLeadId("");
@@ -16630,17 +16645,17 @@ function PriceQuotationWorkspace({
       </div>}
       {editorOpen && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-[#151922]/30 p-4">
-          <section className="mx-auto my-4 w-full max-w-3xl rounded-[14px] border border-[#d9e0e9] bg-white p-5 shadow-xl">
-            <div className="flex items-start justify-between gap-4 border-b border-[#edf0f5] pb-4"><div><h2 className="text-[17px] font-semibold text-[#202938]">{editing ? "Edit Price Quotation" : "Prepare Price Quotation"}</h2><p className="mt-1 text-[12px] text-[#687386]">Add the requested materials and quantities. Selling prices are entered by the assigned Sales & Pricing Officer.</p></div><button type="button" onClick={resetEditor} aria-label="Close" className="grid size-8 place-items-center rounded-md text-[#8a95a6] hover:bg-[#f0f3f7]"><X size={18} /></button></div>
-            <label className="mt-5 block text-[12px] font-medium text-[#202938]">Company Name - Contact Name<SearchableLeadSelect options={leadOptions} value={leadId} onChange={handleLeadChange} required clearable={false} placeholder="Select a lead" searchPlaceholder="Search name, contact, project, or lead number" ariaLabel="Company Name - Contact Name" className="mt-1" /></label>
-            <label className="mt-4 block text-[12px] font-medium text-[#202938]">Project Type<select value={projectType} onChange={(event) => setEditorProjectType(event.target.value)} className={`input mt-1 ${projectType ? "text-[#151922]" : "text-[#8b92a1]"}`} required><option value="">Select project type</option>{quotationProjectTypes.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
+          <section ref={editorRef} onPointerDownCapture={rememberStart} onKeyDownCapture={rememberStart} onClickCapture={rememberStart} className="mx-auto my-4 w-full max-w-3xl rounded-[14px] border border-[#d9e0e9] bg-white p-5 shadow-xl">
+            <div className="flex items-start justify-between gap-4 border-b border-[#edf0f5] pb-4"><div><h2 className="text-[17px] font-semibold text-[#202938]">{editing ? "Edit Price Quotation" : "Prepare Price Quotation"}</h2><p className="mt-1 text-[12px] text-[#687386]">Add the requested materials and quantities. Selling prices are entered by the assigned Sales & Pricing Officer.</p></div><button type="button" onClick={requestEditorClose} aria-label="Close" className="grid size-8 place-items-center rounded-md text-[#8a95a6] hover:bg-[#f0f3f7]"><X size={18} /></button></div>
+            <label className="mt-5 block text-[12px] font-medium text-[#202938]">Company Name - Contact Name<RequiredMark /><SearchableLeadSelect options={leadOptions} value={leadId} onChange={handleLeadChange} required clearable={false} placeholder="Select a lead" searchPlaceholder="Search name, contact, project, or lead number" ariaLabel="Company Name - Contact Name" className="mt-1" /></label>
+            <label className="mt-4 block text-[12px] font-medium text-[#202938]">Project Type<RequiredMark /><select value={projectType} onChange={(event) => setEditorProjectType(event.target.value)} className={`input mt-1 ${projectType ? "text-[#151922]" : "text-[#8b92a1]"}`} required><option value="">Select project type</option>{quotationProjectTypes.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
             <section className="mt-5 rounded-lg border border-[#d9e0e9] bg-[#fafbfc] p-4">
               <div>
                 <h3 className="text-[14px] font-semibold text-[#202938]">Commission assignment</h3>
                 <p className="mt-1 text-[12px] text-[#687386]">Internal routing only. This selection is not included in the client Price Quotation PDF.</p>
               </div>
               <div className="mt-3 grid gap-3 lg:grid-cols-[1fr_1fr]">
-                <label className="block text-[12px] font-medium text-[#202938]">Sales Origin
+                <label className="block text-[12px] font-medium text-[#202938]">Sales Origin<RequiredMark />
                   <SearchableSelect
                     options={commissionOriginSelectOptions}
                     value={commissionOriginId}
@@ -16659,7 +16674,7 @@ function PriceQuotationWorkspace({
                   />
                   <span className="mt-1 block text-[10px] font-normal text-[#8b92a1]">{transferCommissionLocked ? "Fixed by the Lead & Costing Coordinator transfer." : "Choose the officer who originated this commission assignment."}</span>
                 </label>
-                {commissionHandlingMode === "shared" && <label className="block text-[12px] font-medium text-[#202938]">Co-Worker
+                {commissionHandlingMode === "shared" && <label className="block text-[12px] font-medium text-[#202938]">Co-Worker<RequiredMark />
                 <SearchableSelect
                   options={commissionOfficerSelectOptions}
                   value={commissionCoWorkerId}
@@ -16673,7 +16688,7 @@ function PriceQuotationWorkspace({
                   disabled={transferCommissionLocked || !projectType || commissionOfficerSelectOptions.length === 0}
                   className="mt-1"
                 />
-                <span className="mt-1 block text-[10px] font-normal text-[#8b92a1]">{transferCommissionLocked ? "The receiving Sales &amp; Pricing Officer is fixed as Co-Worker." : "Only active Sales &amp; Pricing Officers assigned to the selected project type are listed."}</span>
+                <span className="mt-1 block text-[10px] font-normal text-[#8b92a1]">{transferCommissionLocked ? "The receiving Sales & Pricing Officer is fixed as Co-Worker." : "Only active Sales & Pricing Officers assigned to the selected project type are listed."}</span>
               </label>}
               </div>
               <label className="mt-3 block text-[12px] font-medium text-[#202938]">Handling mode
@@ -16728,10 +16743,11 @@ function PriceQuotationWorkspace({
               </Table>
               <div className="mt-3 flex justify-end"><Button onClick={() => setItems((current) => [...current, { key: `item-${Date.now()}`, description: "", quantity: "1" }])}><Plus size={14} /> Add Item</Button></div>
             </div>
-            <div className="mt-6 flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary disabled={saving} onClick={resetEditor}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button><Button secondary loading={saving} disabled={saving} onClick={() => void saveDraft(false)}><Save size={14} className="button-icon" aria-hidden="true" />{saving ? "Saving…" : "Save draft"}</Button><Button loading={saving} disabled={saving} onClick={() => void saveDraft(true)}><Send size={14} className="button-icon" aria-hidden="true" />{saving ? "Submitting…" : "Submit Request"}</Button></div>
+            <div className="mt-6 flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary disabled={saving} onClick={requestEditorClose}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button><Button secondary loading={saving} disabled={saving} onClick={() => void saveDraft(false)}><Save size={14} className="button-icon" aria-hidden="true" />{saving ? "Saving…" : "Save draft"}</Button><Button loading={saving} disabled={saving} onClick={() => void saveDraft(true)}><Send size={14} className="button-icon" aria-hidden="true" />{saving ? "Submitting…" : "Submit Request"}</Button></div>
           </section>
         </div>
       )}
+      {discardDialog}
       <NoteDialog
         open={Boolean(revisionNoteQuote)}
         title="General Manager revision note"
@@ -25664,7 +25680,7 @@ function BoxMakerPayroll({
                       <p className="text-[10px] text-[var(--color-text-secondary)]">of {peso.format(project.total_requested)}</p>
                     </td>
                     <td className="px-4 py-2.5">
-                      <Status value={statusLabel(project.status)} />
+                      <Status value={statusLabel(payrollProjectStatus(project.status, project.total_paid, project.total_requested))} />
                       {project.last_cashout_date ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">Cashout {day(project.last_cashout_date)}</p> : null}
                     </td>
                     <td className="px-4 py-2.5 text-center"><TableActions><ActionIcon label="Open" confirm={false} onClick={() => void openProject(project)}><Eye size={15} aria-hidden="true" /></ActionIcon></TableActions></td>
@@ -27338,10 +27354,11 @@ function Dashboard({
     selectedMonth,
     !isProjectOfficer && role !== "admin",
   );
+  const canViewMonthlyActivity = memberRole(role) && role !== "admin";
   const monthlyActivity = useSharedMonthlyKpiActivity(
     orgId,
     selectedMonth,
-    memberRole(role) && role !== "admin",
+    canViewMonthlyActivity,
   );
   useEffect(() => {
     if (isProjectOfficer || role === "admin") return;
@@ -27461,7 +27478,8 @@ function Dashboard({
   const funnelMax = Math.max(1, ...funnel.map((stage) => stage.value));
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap justify-end gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">Dashboard</h2>
         <label className="flex h-9 items-center gap-2 rounded-lg border border-[#dfe4eb] bg-white px-3 text-[12px] font-medium text-[#4b5565] shadow-[0_1px_2px_rgb(16_24_40_/_3%)]">
           <CalendarDays size={15} className="text-[#c43b43]" />
           <span className="sr-only">Reporting month</span>
@@ -27572,7 +27590,7 @@ function Dashboard({
           />
         </section>
       </div>
-      <MonthlyKpiActivityGraphs data={monthlyActivity} />
+      {canViewMonthlyActivity && <MonthlyKpiActivityGraphs data={monthlyActivity} />}
       <section className="rounded-lg border border-[#e7ebf0] bg-white p-4 shadow-[0_1px_2px_rgb(16_24_40_/_3%)]">
           <div className="flex items-start justify-between gap-3">
             <div>
@@ -28877,7 +28895,8 @@ export function HuswellWorkspace({
       "Printing Summary",
       ...(!isLeadCoordinator || printingOperatorEnabled ? ["Printing" as const] : []),
       ...(isManagementRole || isLeadCoordinator ? ["Printing Costing" as const] : []),
-      ...(isManagementRole || isLeadCoordinator || isHpOperator ? ["Printing Suppliers" as const] : []),
+      // Everyone else opens the same list from Suppliers.
+      ...(isHpOperator ? ["Printing Suppliers" as const] : []),
     ];
   }, [isHpOperator, isManagementRole, printingOperatorEnabled, role]);
   const safeInitialView = isManagementRole && normalizedInitialView === "Dashboard"
@@ -29545,57 +29564,13 @@ export function HuswellWorkspace({
     const count = sidebarQueueCounts?.[key];
     return count && count > 0 ? count : undefined;
   };
-  const combinedSalesPricingNav: {
-    label: string;
-    items: { view: View; icon: typeof LayoutDashboard; badge?: number }[];
-  }[] = sidebarWorkspace === "finance"
+  const productionItems: { view: View; icon: typeof LayoutDashboard; badge?: number }[] = canViewProduction
     ? [
-        {
-          label: "Finance",
-          items: [
-            { view: "Finance Overview", icon: Wallet },
-            { view: "Finance Transactions", icon: ReceiptText, badge: sidebarBadge("box_maker_payments") },
-            { view: "Finance Monitoring", icon: CalendarDays },
-            { view: "Finance Requests", icon: FileText },
-            { view: "Finance Commissions", icon: PhilippinePeso },
-            { view: "Finance Transactions History", icon: ClipboardList },
-          ],
-        },
+        { view: "Production", icon: Boxes },
+        { view: "BM Payroll", icon: ClipboardList },
+        { view: "Labor Payment Summary", icon: ClipboardList },
       ]
-    : [
-        {
-          label: "My Work",
-          items: [{ view: "Dashboard", icon: LayoutDashboard }],
-        },
-        {
-          label: "Sales & Pricing",
-          items: [
-            { view: "Leads", icon: ClipboardCheck },
-            { view: "Supplier's List", icon: UsersRound },
-            { view: "Price Quotations", icon: FileText },
-            { view: "Price Quotation Review", icon: ClipboardCheck, badge: sidebarBadge("pricing_review") },
-            { view: "Quotation Costing Overview", icon: ReceiptText },
-            { view: "Commissions", icon: PhilippinePeso },
-          ],
-        },
-        {
-          label: "Operations",
-          items: [
-            { view: "Approvals", icon: ClipboardCheck, badge: sidebarBadge("production_approval") },
-          ],
-        },
-      ];
-  if (isCombinedSalesPricingAccount) {
-    combinedSalesPricingNav.push({
-      label: "Company",
-      items: [
-        { view: "Announcements", icon: MessageSquareText },
-        { view: "Policy", icon: ScrollText },
-        { view: "Printing", icon: Printer },
-        { view: "Letter Request", icon: FileText },
-      ],
-    });
-  }
+    : [];
   const managementFinanceItems: {
     view: View;
     icon: typeof LayoutDashboard;
@@ -29658,50 +29633,50 @@ export function HuswellWorkspace({
         { view: "Letter Request", icon: FileText, badge: sidebarBadge("letter_requests") },
       ],
     },
-  ] : role === "accountant" ? [
+  ] : role === "accountant" || (isCombinedSalesPricingAccount && sidebarWorkspace === "finance") ? [
     {
-      label: "Finance",
+      label: "Accounting & Finance",
       items: accountingFinanceItems,
+    },
+    {
+      label: "Operations",
+      items: [...productionItems, { view: "Printing", icon: Printer }],
     },
     {
       label: "Company",
       items: [
         { view: "Supplier's List", icon: UsersRound },
-        { view: "Printing", icon: Printer },
         { view: "Announcements", icon: MessageSquareText },
         { view: "Policy", icon: ScrollText },
+        { view: "Letter Request", icon: FileText },
       ],
     },
-  ] : role === "sales_pricing_officer" ? isCombinedSalesPricingAccount ? combinedSalesPricingNav : [
+  ] : role === "sales_pricing_officer" ? [
     {
-      label: "My Work",
+      label: "Sales & Marketing",
       items: [
         { view: "Dashboard", icon: LayoutDashboard },
-      ],
-    },
-    {
-      label: "Sales & Pricing",
-      items: [
         { view: "Leads", icon: ClipboardCheck },
-        { view: "Supplier's List", icon: UsersRound },
         { view: "Price Quotations", icon: FileText },
         { view: "Price Quotation Review", icon: ClipboardCheck, badge: sidebarBadge("pricing_review") },
         { view: "Quotation Costing Overview", icon: ReceiptText },
+        { view: "Commissions", icon: PhilippinePeso },
       ],
     },
     {
       label: "Operations",
       items: [
         { view: "Approvals", icon: ClipboardCheck, badge: sidebarBadge("production_approval") },
+        ...productionItems,
+        { view: "Printing", icon: Printer },
       ],
     },
     {
-      label: "Business",
+      label: "Company",
       items: [
+        { view: "Supplier's List", icon: UsersRound },
         { view: "Announcements", icon: MessageSquareText },
         { view: "Policy", icon: ScrollText },
-        { view: "Commissions", icon: PhilippinePeso },
-        { view: "Printing", icon: Printer },
         { view: "Letter Request", icon: FileText },
       ],
     },
@@ -29712,12 +29687,15 @@ export function HuswellWorkspace({
     },
   ] : role === "lead_coordinator" ? [
     {
-      label: "Lead & Costing",
+      label: "Sales & Marketing",
       items: [
         { view: "Leads", icon: ClipboardCheck },
         { view: "Lead Costing", icon: ReceiptText },
-        { view: "Printing", icon: Printer },
       ],
+    },
+    {
+      label: "Operations",
+      items: [...productionItems, { view: "Printing", icon: Printer }],
     },
     {
       label: "Company",
@@ -29729,78 +29707,31 @@ export function HuswellWorkspace({
     },
   ] : [
     {
-      label: "Project operations",
+      label: "Sales & Marketing",
       items: [
-        { view: "Dashboard", icon: LayoutDashboard },
+        ...(isProjectOfficerRole(role) ? [{ view: "Dashboard" as const, icon: LayoutDashboard }] : []),
         { view: "Leads", icon: ClipboardCheck },
         { view: "Price Quotations", icon: FileText },
-        { view: "Price Quotation Review", icon: ClipboardCheck },
-        { view: "Quotation Costing Overview", icon: ReceiptText },
       ],
     },
     {
-      label: "Finance",
+      label: "Operations",
       items: [
-        { view: "Finance Overview", icon: Wallet },
-        { view: "Finance Transactions", icon: ReceiptText, badge: sidebarBadge("box_maker_payments") },
-        { view: "Finance Monitoring", icon: CalendarDays },
-        { view: "Finance Requests", icon: FileText },
-        { view: "Finance Transactions History", icon: ClipboardList },
-        { view: "Commissions", icon: PhilippinePeso },
-      ],
-    },
-    {
-      label: "Control",
-      items: [
-        { view: "Submissions", icon: ClipboardCheck, badge: sidebarBadge("production_approval") },
-        { view: "Settings", icon: Settings },
+        ...(isProjectOfficerRole(role) ? [] : [{ view: "Dashboard" as const, icon: LayoutDashboard }]),
+        ...productionItems,
+        { view: "Printing", icon: Printer },
       ],
     },
     {
       label: "Company",
       items: [
         { view: "Supplier's List", icon: UsersRound },
-        { view: "Printing", icon: Printer },
         { view: "Announcements", icon: MessageSquareText },
         { view: "Policy", icon: ScrollText },
         { view: "Letter Request", icon: FileText, badge: sidebarBadge("letter_requests") },
       ],
     },
   ];
-  if (canViewProduction && !isManagementRole && !navBase.some((group) => group.items.some((item) => item.view === "Production"))) {
-    const productionGroup = navBase.find((group) =>
-      ["Operations", "Project operations", "Lead & Costing", "Finance"].includes(group.label),
-    );
-    if (productionGroup) {
-      productionGroup.items.push(
-        { view: "Production", icon: Boxes },
-        { view: "Labor Payment Summary", icon: ClipboardList },
-        { view: "BM Payroll", icon: ClipboardList },
-      );
-    } else {
-      navBase.push({
-        label: "Operations",
-        items: [
-          { view: "Production", icon: Boxes },
-          { view: "Labor Payment Summary", icon: ClipboardList },
-          { view: "BM Payroll", icon: ClipboardList },
-        ],
-      });
-    }
-  }
-  if (printingOperatorEnabled && !navBase.some((group) => group.items.some((item) => item.view === "Printing"))) {
-    const businessGroup = navBase.find((group) =>
-      ["Business", "Company"].includes(group.label),
-    );
-    if (businessGroup) {
-      businessGroup.items.push({ view: "Printing", icon: Printer });
-    } else {
-      navBase.push({
-        label: "Printing",
-        items: [{ view: "Printing", icon: Printer }],
-      });
-    }
-  }
   const nav = navBase
     .map((group) => ({
       ...group,
@@ -29840,7 +29771,7 @@ export function HuswellWorkspace({
         : "Select an approved Price Quotation and request production with the start and due dates.",
     },
     "Quotation Costing Overview": {
-      title: "Costing Breakdown Summary",
+      title: "Quotation Costing",
       detail: isManagementRole
         ? "Review all costed Price Quotations and their current statuses."
         : "Review Price Quotations that you have costed and their current statuses.",
@@ -29871,7 +29802,7 @@ export function HuswellWorkspace({
       detail: "Maintain the material choices used in Price Quotations.",
     },
     "Supplier's List": {
-      title: "Supplier's List",
+      title: "Suppliers",
       detail: "Maintain supplier contacts, product/service coverage, project types, countries, and social links.",
     },
     Quotations: {
@@ -30005,7 +29936,7 @@ export function HuswellWorkspace({
       detail: "Approved print requests with their costing status and final price.",
     },
     "Printing Costing": {
-      title: "Printing Costing",
+      title: "Print Costing",
       detail: "Direct costs of approved print requests.",
     },
     "Printing Suppliers": {
@@ -30411,14 +30342,12 @@ export function HuswellWorkspace({
           ? "Policy"
         : isManagementRole && view === "Leads"
             ? "Leads"
-        : isManagementRole && view === "Supplier's List"
+        : view === "Supplier's List"
             ? "Suppliers"
-        : isManagementRole && view === "Production"
-              ? "Production"
         : view === "Finance Monitoring"
               ? "Project Monitoring"
         : view === "Production"
-              ? "Production Monitoring"
+              ? "Production"
               : view === "Finance Overview"
                 ? "Dashboard"
               : view === "Finance Funds"
@@ -30450,7 +30379,7 @@ export function HuswellWorkspace({
               : role === "sales_pricing_officer" && view === "Price Quotation Review"
                 ? "Quotation Review Queue"
               : view === "Quotation Costing Overview"
-                ? "Costing"
+                ? "Quotation Costing"
               : isManagementRole && view === "Price Quotations"
                 ? "Quotations"
               : isManagementRole && view === "Approvals"
@@ -30493,7 +30422,7 @@ export function HuswellWorkspace({
   const hpLatexItems: { view: View; label: string; icon: typeof LayoutDashboard; badge?: number }[] = [
     { view: "Printing Summary", label: "Summary", icon: ClipboardList },
     { view: "Printing", label: "Print Request", icon: FileText, badge: printingQueueCounts.print_request || undefined },
-    { view: "Printing Costing", label: "Costing", icon: ReceiptText, badge: printingQueueCounts.costing || undefined },
+    { view: "Printing Costing", label: "Print Costing", icon: ReceiptText, badge: printingQueueCounts.costing || undefined },
     { view: "Printing Suppliers", label: "Suppliers", icon: UsersRound },
   ];
   const renderHpLatexMenu = () => {
@@ -30598,7 +30527,7 @@ export function HuswellWorkspace({
         <nav className="sidebar-scroll flex-1 space-y-px overflow-y-auto">
           {nav.map((group) => (
             <div key={group.label}>
-              {isManagementRole && (
+              {nav.length > 1 && (
                 <p className={`px-2.5 pb-0.5 pt-3 text-[10px] font-semibold uppercase tracking-wide text-[var(--color-text-tertiary)] ${sidebarCollapsed ? "lg:hidden" : ""}`}>
                   {group.label}
                 </p>
@@ -30702,13 +30631,14 @@ export function HuswellWorkspace({
             {active === "Finance Transactions" && hasInternalFinanceAccess && (
               <div className="flex min-w-0 items-center gap-1.5">
                 <Button compact tone="green" onClick={() => setFinanceActionRequest("income")}>
-                  <Plus size={13} /> <span className="hidden sm:inline">Cash In</span><span className="sr-only sm:hidden">Cash In</span>
+                  <Plus size={13} /> Cash In
                 </Button>
                 <Button compact onClick={() => setFinanceActionRequest("expense")}>
-                  <Plus size={13} /> <span className="hidden sm:inline">Cash Out</span><span className="sr-only sm:hidden">Cash Out</span>
+                  <Plus size={13} /> Cash Out
                 </Button>
               </div>
             )}
+            <div id={HEADER_ACTIONS_ID} className="flex shrink-0 items-center gap-2 empty:hidden" />
             <span className="sr-only">{activePageHeader.title}</span>
             {(refreshing || backgroundLoading) && (
               <LoadingState
@@ -30719,7 +30649,7 @@ export function HuswellWorkspace({
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2.5 text-[var(--color-text-secondary)]">
-            <span className="hidden items-center gap-1.5 text-[11px] font-medium sm:flex">
+            <span className="hidden items-center gap-1.5 text-[11px] font-medium xl:flex">
               <CalendarDays size={16} strokeWidth={1.75} />
               {new Intl.DateTimeFormat("en-PH", {
                 month: "short",
@@ -30727,7 +30657,7 @@ export function HuswellWorkspace({
                 year: "numeric",
               }).format(navigationDate)}
             </span>
-            <span className="max-w-[150px] truncate text-[11px] font-medium sm:max-w-[220px]">
+            <span className="hidden max-w-[220px] truncate text-[11px] font-medium sm:block">
               {workspaceAccountLabel(role, internalFinanceEnabled)}
             </span>
             <ThemeToggle />

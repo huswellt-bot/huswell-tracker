@@ -185,8 +185,8 @@ test("retired quotation payment receipts cannot write the legacy payment flow", 
 
 test("External Finance actions are labeled and placed in the top navbar", () => {
   assert.match(topHeader, /active === "Finance Transactions" && hasInternalFinanceAccess/);
-  assert.match(topHeader, /<span className="hidden sm:inline">Cash In<\/span>/);
-  assert.match(topHeader, /<span className="hidden sm:inline">Cash Out<\/span>/);
+  assert.match(topHeader, /<Plus size=\{13\} \/> Cash In\s*<\/Button>/);
+  assert.match(topHeader, /<Plus size=\{13\} \/> Cash Out\s*<\/Button>/);
   assert.doesNotMatch(transactionTable, /Record Cash In|Submit Cash Out/);
 });
 
@@ -279,7 +279,7 @@ test("Finance uses Project terminology without changing technical quotation iden
 test("External Finance Cash In uses the semantic green action", () => {
   assert.match(topHeader, /active === "Finance Transactions" && hasInternalFinanceAccess/);
   assert.match(topHeader, /<Button compact tone="green"/);
-  assert.match(topHeader, /<span className="hidden sm:inline">Cash Out<\/span>/);
+  assert.match(topHeader, /<Plus size=\{13\} \/> Cash Out\s*<\/Button>/);
 });
 
 test("all shared tables use 50-row pages and centered body values", () => {

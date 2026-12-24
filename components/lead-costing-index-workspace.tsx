@@ -117,6 +117,8 @@ export function LeadCostingIndexWorkspace({ organizationId }: { organizationId: 
   const serviceName = form.serviceId === "__custom__" ? form.customServiceName.trim() || "Custom service" : selectedService?.name || "Print service";
   const inventoryByMaterial = useMemo(() => new Map(inventory.map((row) => [row.material_id, row])), [inventory]);
   const calculation = useMemo(() => calculateLeadCosting(form, selectedMaterial), [form, selectedMaterial]);
+  const choicesMade = Boolean(selectedMaterial && (selectedService || (form.serviceId === "__custom__" && form.customServiceName.trim())));
+  const cost = (value: number) => choicesMade ? money(value) : "—";
   const stockCheck = useMemo(() => {
     const stock = selectedMaterial ? inventoryByMaterial.get(selectedMaterial.id) : undefined;
     return calculateStockFit({ input: form, material: selectedMaterial, fullRolls: stock?.full_rolls_on_hand, remainingMeters: stock?.remaining_meters, availableSheets: stock?.available_sheets });
@@ -295,7 +297,7 @@ export function LeadCostingIndexWorkspace({ organizationId }: { organizationId: 
               <label className="text-[12px] font-medium text-[#465a74]">Customer name<input className={inputClass} value={form.customerName} onChange={(event) => setField("customerName", event.target.value)} /></label>
               <label className="text-[12px] font-medium text-[#465a74]">Job description<input className={inputClass} value={form.orderDescription} onChange={(event) => setField("orderDescription", event.target.value)} /></label>
               <label className="text-[12px] font-medium text-[#465a74]">Costing date<input className={inputClass} type="date" value={form.orderDate} onChange={(event) => setField("orderDate", event.target.value)} /></label>
-              <div className="rounded-md border border-[#dfe5ed] bg-[#f8fafc] px-3 py-2 text-[11px] text-[#687386] md:col-span-2">This page calculates direct production cost only. Cost approved print requests in HP LATEX 700W → Costing.</div>
+              <div className="rounded-md border border-[#dfe5ed] bg-[#f8fafc] px-3 py-2 text-[11px] text-[#687386] md:col-span-2">This page calculates direct production cost only. Cost approved print requests in HP LATEX 700W → Print Costing.</div>
               <div className="border-b border-[#e4e8ef] pb-1 text-[11px] font-semibold uppercase tracking-[0.07em] text-[#2378d4] md:col-span-2">Job dimensions</div>
               <label className="text-[12px] font-medium text-[#465a74]">Width<input className={inputClass} type="number" min="0" step="any" value={form.width} onChange={(event) => setField("width", event.target.value)} /></label>
               <label className="text-[12px] font-medium text-[#465a74]">Height<input className={inputClass} type="number" min="0" step="any" value={form.height} onChange={(event) => setField("height", event.target.value)} /></label>
@@ -309,8 +311,8 @@ export function LeadCostingIndexWorkspace({ organizationId }: { organizationId: 
               <label className="text-[12px] font-medium text-[#465a74]">Lamination finish<select className={inputClass} value={form.lamination} onChange={(event) => setField("lamination", event.target.value as LeadCostingLamination)}><option value="none">No lamination</option><option value="matte">Matte</option><option value="glossy">Glossy</option></select></label>
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
-              <button type="button" className={primaryButton} disabled={saving || !calculation.valid} onClick={() => void saveCosting()}><Save size={14} />{saving ? "Saving…" : "Save direct costing"}</button>
-              <button type="button" className={compactButton} onClick={() => { void navigator.clipboard.writeText(["Customer: " + (form.customerName || "Not specified"), "Service: " + serviceName, "Direct production cost: " + money(calculation.totalOrderCost)].join("\\n")); setMessage("Direct-cost summary copied."); }}><Copy size={14} className="button-icon" aria-hidden="true" />Copy direct-cost summary</button>
+              <button type="button" className={primaryButton} disabled={saving || !calculation.valid || !choicesMade} onClick={() => void saveCosting()}><Save size={14} />{saving ? "Saving…" : "Save direct costing"}</button>
+              <button type="button" className={compactButton} disabled={!choicesMade} onClick={() => { void navigator.clipboard.writeText(["Customer: " + (form.customerName || "Not specified"), "Service: " + serviceName, "Direct production cost: " + money(calculation.totalOrderCost)].join("\\n")); setMessage("Direct-cost summary copied."); }}><Copy size={14} className="button-icon" aria-hidden="true" />Copy direct-cost summary</button>
               <button type="button" className={compactButton} onClick={() => { const defaultMaterial = preferredPrintableMaterial(materials); setForm({ ...blankCalculator(), serviceId: services[0]?.id || "", materialId: defaultMaterial?.id || "", mediaRate: defaultMaterial ? String(costPerUnit(defaultMaterial.cost_per_m2, "ft")) : blankCalculator().mediaRate, inkRate: String(printCostRateForUnit(printerCosts, "ft")) }); }}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Reset</button>
             </div>
           </section>
@@ -321,15 +323,15 @@ export function LeadCostingIndexWorkspace({ organizationId }: { organizationId: 
                 {[
                   ["Print area", calculation.areaPerItem.toLocaleString("en-PH", { maximumFractionDigits: 4 }) + " " + (form.unit === "px" ? "px²" : unitLabel(form.unit))],
                   ["Equivalent area (m²)", calculation.areaM2PerItem.toLocaleString("en-PH", { maximumFractionDigits: 4 }) + " m²"],
-                  ["Media cost / item", money(calculation.mediaPerItem)],
-                  ["Media wastage / item", money(calculation.wastePerItem)],
-                   ["Print cost / item", money(calculation.inkPerItem)],
-                  ["Lamination / item", money(calculation.laminationPerItem)],
-                  ["Direct cost / item", money(calculation.totalCostPerItem)],
-                  ["Direct cost (quantity)", money(calculation.totalOrderCost)],
+                  ["Media cost / item", cost(calculation.mediaPerItem)],
+                  ["Media wastage / item", cost(calculation.wastePerItem)],
+                   ["Print cost / item", cost(calculation.inkPerItem)],
+                  ["Lamination / item", cost(calculation.laminationPerItem)],
+                  ["Direct cost / item", cost(calculation.totalCostPerItem)],
+                  ["Direct cost (quantity)", cost(calculation.totalOrderCost)],
                 ].map(([label, value]) => <div key={label} className="flex items-start justify-between gap-4 border-b border-[#edf0f5] py-2"><span className="text-[#687386]">{label}</span><strong className="text-right text-[#202938]">{value}</strong></div>)}
               </div>
-              <div className="mt-3 rounded-md bg-[#1f4e79] p-4 text-white"><div className="text-[11px] opacity-80">Total direct production cost</div><div className="text-[26px] font-medium">{money(calculation.totalOrderCost)}</div></div>
+              <div className="mt-3 rounded-md bg-[#1f4e79] p-4 text-white"><div className="text-[11px] opacity-80">Total direct production cost</div><div className="text-[26px] font-medium">{cost(calculation.totalOrderCost)}</div>{!choicesMade && <div className="text-[12px]">Select a service and a material to see the cost.</div>}</div>
             </div>
             <div className="rounded-md border border-[#dfe5ed] bg-white p-4">
               <h3 className="mb-3 text-[15px] font-medium text-[#1f4e79]">Material quantity check</h3>

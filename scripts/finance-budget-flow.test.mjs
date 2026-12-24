@@ -247,7 +247,7 @@ test("GM and Accounting & Finance navigation expose the simplified Finance workf
   assert.ok(accountantStart >= 0 && accountantEnd > accountantStart);
   assert.match(mainWorkspace.slice(accountantStart, accountantEnd), /Finance Overview|Finance Transactions/);
   const managementStart = mainWorkspace.indexOf('const navBase');
-  const managementEnd = mainWorkspace.indexOf('] : role === "accountant" ?', managementStart);
+  const managementEnd = mainWorkspace.indexOf('] : role === "accountant" ||', managementStart);
   assert.ok(managementStart >= 0 && managementEnd > managementStart);
   const managementNav = mainWorkspace.slice(managementStart, managementEnd);
   assert.match(managementNav, /label: "Accounting & Finance"/);

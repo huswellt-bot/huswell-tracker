@@ -167,6 +167,7 @@ export function MultiSelect({
         aria-controls={open ? listboxId : undefined}
         aria-expanded={open}
         aria-haspopup="listbox"
+        data-form-value={String(value)}
         onClick={() => (open ? closeMenu() : setOpen(true))}
         onKeyDown={handleTriggerKeyDown}
         className={cn(

@@ -76,6 +76,7 @@ export function FileUploadControl({
       tabIndex={disabled ? -1 : 0}
       aria-disabled={disabled || undefined}
       aria-label={ariaLabel}
+      data-form-value={hasSelection ? displayName ?? selectedFiles.map((file) => file.name).join("|") : ""}
       onClick={(event) => {
         event.preventDefault();
         openPicker();

@@ -118,7 +118,7 @@
   --color-text-primary: #111827;
   --color-text-secondary: #6b7280;
   --color-text-disabled: #9ca3af;
-  --color-text-tertiary: #9ca3af;
+  --color-text-tertiary: #6b7280;
   --color-sidebar-label: #374151;
   --color-sidebar-icon: #b6beca;
   --color-accent: var(--brand);
@@ -1157,9 +1157,6 @@ select option[value=""] {
   background: transparent;
 }
 @media (min-width: 1024px) {
-  .huswell-workspace.sidebar-collapsed .workspace-floating-action {
-    left: 5.5rem !important;
-  }
 }
 .auth-card {
   box-shadow: none;

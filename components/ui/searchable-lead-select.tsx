@@ -143,6 +143,7 @@ export function SearchableLeadSelect({
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
         aria-haspopup="listbox"
+        data-form-value={value}
         disabled={disabled}
         onClick={() => (open ? closeMenu() : openMenu())}
         onKeyDown={handleTriggerKeyDown}
