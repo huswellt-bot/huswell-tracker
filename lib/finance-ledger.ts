@@ -1,0 +1,120 @@
+// How a Finance entry moves money, seen from one fund. This mirrors the ledger
+// entries the database posts, so the lists on screen add up to its balances.
+
+type Row = Record<string, unknown>;
+
+export type LedgerView = "cash" | "capital" | "working" | "daily" | "project";
+export type EntryMovement = { in: number; out: number; transfer: number };
+
+const directions: Record<LedgerView, Record<string, "in" | "out">> = {
+  cash: {
+    project_cash_in: "in",
+    project_cash_out: "out",
+    operating_cash_out: "out",
+    commission_payout: "out",
+  },
+  capital: {
+    capital_contribution: "in",
+    working_to_capital: "in",
+    capital_to_working: "out",
+  },
+  working: {
+    capital_to_working: "in",
+    working_fund_repayment: "in",
+    daily_fund_return: "in",
+    working_to_capital: "out",
+    working_fund_support: "out",
+    daily_fund_allocation: "out",
+  },
+  daily: {
+    daily_fund_allocation: "in",
+    operating_cash_out: "out",
+    daily_fund_return: "out",
+  },
+  project: {
+    project_cash_in: "in",
+    working_fund_support: "in",
+    project_cash_out: "out",
+    commission_payout: "out",
+    working_fund_repayment: "out",
+  },
+};
+
+const cents = (value: number) => Math.round(value * 100) / 100;
+const numeric = (value: unknown) => Number(value) || 0;
+
+/** A reversal acts on the kind of entry it reverses. */
+export const entryKind = (row: Row) =>
+  row.transaction_kind === "adjustment"
+    ? String(row.original_kind ?? "adjustment")
+    : String(row.transaction_kind ?? "");
+
+/** Reversed entries were posted; their reversal is a second, opposite entry. */
+export const movesLedger = (row: Row) =>
+  row.status === "approved" || row.status === "voided";
+
+export const belongsToView = (row: Row, view: LedgerView) =>
+  Boolean(directions[view][entryKind(row)]);
+
+export function entryMovement(row: Row, view: LedgerView): EntryMovement {
+  const amount = row.transaction_kind === "adjustment" ? -numeric(row.amount) : numeric(row.amount);
+  const direction = directions[view][entryKind(row)];
+  return {
+    in: direction === "in" ? amount : 0,
+    out: direction === "out" ? amount : 0,
+    transfer: direction ? 0 : amount,
+  };
+}
+
+export function ledgerTotals(rows: Row[], view: LedgerView) {
+  const totals = { in: 0, out: 0, transfer: 0 };
+  rows.filter(movesLedger).forEach((row) => {
+    const movement = entryMovement(row, view);
+    totals.in += movement.in;
+    totals.out += movement.out;
+    totals.transfer += movement.transfer;
+  });
+  return {
+    in: cents(totals.in),
+    out: cents(totals.out),
+    transfer: cents(totals.transfer),
+    net: cents(totals.in - totals.out),
+  };
+}
+
+export function projectMoney(project: Row | null | undefined) {
+  const difference = cents(numeric(project?.total_quotation) - numeric(project?.client_cash_in));
+  return { toCollect: Math.max(difference, 0), overpaid: Math.max(-difference, 0) };
+}
+
+/** The words the CRM uses for each commission share. */
+export const commissionRoleLabel = (role: unknown) =>
+  role === "costing_se" ? "Co-Worker"
+    : role === "self_handled_se" ? "Sales Origin (self-handled)"
+      : role === "originating_se" ? "Sales Origin"
+        : financeStatusLabel(role);
+
+const statusLabels: Record<string, string> = {
+  revision_requested: "Needs correction",
+  voided: "Reversed",
+  partially_repaid: "Partly repaid",
+  partially_returned: "Partly returned",
+  awaiting_finance: "Awaiting Finance",
+  open: "Active",
+  on_hold: "On hold",
+};
+
+export const financeStatusLabel = (status: unknown) => {
+  const value = String(status ?? "").trim();
+  if (!value) return "Unknown";
+  const words = value.replaceAll("_", " ");
+  return statusLabels[value] ?? words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+export const financeStatusTone = (status: unknown): "success" | "warning" | "danger" | "neutral" => {
+  const value = String(status ?? "");
+  if (["approved", "paid", "repaid", "ready", "open"].includes(value)) return "success";
+  if (["pending", "revision_requested", "awaiting_finance", "partially_repaid", "on_hold"].includes(value)) return "warning";
+  if (["rejected", "returned"].includes(value)) return "danger";
+  return "neutral";
+};

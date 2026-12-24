@@ -7,7 +7,6 @@ import {
   ArrowUpFromLine,
   Check,
   ChevronDown,
-  ChevronRight,
   Download,
   Eye,
   Landmark,
@@ -21,7 +20,6 @@ import {
   Trash2,
   Wallet,
   X,
-  ClipboardCheck,
   Send,
   Undo2,
   Save,
@@ -36,12 +34,24 @@ import {
   openStoredProductionPaymentFormPdf,
   productionPaymentFormFileName,
 } from "@/components/production-payment-form-pdf";
-import { ClientCompanyNames } from "@/components/ui/client-company-names";
+import { FinanceFacts, FinanceStatus, FinanceTable, FinanceTotals } from "@/components/finance-table";
+import { Button } from "@/components/ui/button";
+import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { FileUploadControl } from "@/components/ui/file-upload-control";
 import { LoadingState } from "@/components/ui/loading-state";
 import { NotificationDialog } from "@/components/ui/notification-dialog";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
-import { TABLE_PAGE_SIZE, TablePagination } from "@/components/ui/table-pagination";
+import {
+  belongsToView,
+  commissionRoleLabel,
+  entryKind,
+  entryMovement,
+  financeStatusLabel,
+  ledgerTotals,
+  movesLedger,
+  projectMoney,
+  type LedgerView,
+} from "@/lib/finance-ledger";
 import { formatProjectOptionLabel } from "@/lib/project-option-label";
 import { createClient } from "@/lib/supabase/client";
 
@@ -102,7 +112,6 @@ type ProductionPaymentFormGroup = {
 
 type HistoryFilters = {
   search: string;
-  period: "all" | "today" | "month";
   type: string;
   status: string;
   project: string;
@@ -174,7 +183,7 @@ const titleCase = (value: unknown) =>
     .replaceAll("_", " ")
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 
-const transactionLabel = (row: Row) => {
+const transactionLabel = (row: Row): string => {
   const kind = textValue(row, "transaction_kind");
   if (kind === "project_cash_in") return "Project Cash In";
   if (kind === "project_cash_out") return "Project Cash Out";
@@ -186,9 +195,9 @@ const transactionLabel = (row: Row) => {
   if (kind === "working_fund_support") return "Working Fund support";
   if (kind === "working_fund_repayment") return "Working Fund repayment";
   if (kind === "capital_contribution") return "Capital Funds";
-  if (kind === "capital_to_working") return "Capital → Working Funds";
-  if (kind === "working_to_capital") return "Working Funds → Capital Funds";
-  if (kind === "adjustment") return "Reversal adjustment";
+  if (kind === "capital_to_working") return "Capital to Working Funds";
+  if (kind === "working_to_capital") return "Working Funds to Capital Funds";
+  if (kind === "adjustment") return textValue(row, "original_kind") ? "Reversal of " + transactionLabel({ ...row, transaction_kind: row.original_kind }) : "Reversal";
   return titleCase(kind);
 };
 
@@ -200,11 +209,22 @@ const canRequestTransactionRevision = (row: Row) =>
 const transactionSourceLabel = (row: Row) => {
   const projectName = textValue(row, "project_name").trim();
   if (projectName) return projectName;
-  const kind = textValue(row, "transaction_kind");
+  const kind = entryKind(row);
   if (["operating_cash_out", "daily_fund_allocation", "daily_fund_return"].includes(kind)) return "Daily Fund";
   if (["working_fund_support", "working_fund_repayment", "capital_to_working", "working_to_capital"].includes(kind)) return "Working Funds";
   if (kind === "capital_contribution") return "Capital Funds";
   return "Unassigned";
+};
+
+const withProjectContext = (row: Row, projectById: Map<string, Row>): Row => {
+  const project = projectById.get(textValue(row, "project_fund_id"));
+  return {
+    ...row,
+    project_name: textValue(row, "project_name") || textValue(project, "project_name"),
+    client_name: textValue(row, "client_name") || textValue(project, "client_name"),
+    company_name: textValue(row, "company_name") || textValue(project, "company_name"),
+    quotation_number: textValue(row, "quotation_number") || textValue(project, "quotation_number"),
+  };
 };
 
 const compactDescription = (...values: unknown[]) => {
@@ -221,8 +241,12 @@ const compactDescription = (...values: unknown[]) => {
     .join(" · ");
 };
 
-const historyTransactionMovement = (row: Row, projectName: string) => {
+const historyTransactionMovement = (row: Row, projectName: string): { sourceAccount: string; destinationAccount: string } => {
   const kind = textValue(row, "transaction_kind");
+  if (kind === "adjustment" && textValue(row, "original_kind")) {
+    const original = historyTransactionMovement({ ...row, transaction_kind: row.original_kind }, projectName);
+    return { sourceAccount: original.destinationAccount, destinationAccount: original.sourceAccount };
+  }
   const project = projectName || "Project";
   const expense = textValue(row, "category") || "Expense";
   if (kind === "capital_contribution") return { sourceAccount: "Owner investment", destinationAccount: "Capital Funds" };
@@ -238,6 +262,58 @@ const historyTransactionMovement = (row: Row, projectName: string) => {
   if (kind === "working_fund_repayment") return { sourceAccount: project, destinationAccount: "Working Funds" };
   if (kind === "adjustment") return { sourceAccount: "Original transaction", destinationAccount: "Reversal adjustment" };
   return { sourceAccount: "Finance ledger", destinationAccount: "Finance ledger" };
+};
+
+const monthLabel = (month: string) =>
+  new Intl.DateTimeFormat("en-PH", { month: "long", year: "numeric" }).format(new Date(month + "-01T00:00:00"));
+
+/** The saved name of the first person recorded; never their raw ID. */
+const personName = (row: Row, ...keys: string[]) => {
+  const key = keys.find((item) => textValue(row, item + "_name") || textValue(row, item));
+  return key ? textValue(row, key + "_name") || "Unknown user" : "";
+};
+
+/** What an entry is about, shown the same way when reviewing and when viewing it. */
+const transactionFacts = (row: Row): Array<[string, ReactNode]> => {
+  const facts: Array<[string, ReactNode]> = [
+    ["Amount", amount(row.amount)],
+    ["Date", dateLabel(row.transaction_date)],
+    [textValue(row, "project_fund_id") ? "Project" : "Fund", compactDescription(transactionSourceLabel(row), row.client_name, row.company_name)],
+    ["Category", textValue(row, "category")],
+    ["Reference", textValue(row, "reference_number")],
+    ["Submitted by", compactDescription(personName(row, "submitted_by"), dateLabel(row.submitted_at))],
+  ];
+  if (textValue(row, "commission_allocation_id")) {
+    facts.push(["Commission for", compactDescription(row.commission_recipient_name, commissionRoleLabel(row.commission_allocation_role))]);
+  }
+  return facts;
+};
+
+const commissionStatus = (commission: Row) => {
+  const note = textValue(commission, "eligibility_note").toLowerCase();
+  if (textValue(commission, "payout_status") === "pending") return { status: "pending", label: "Waiting for GM approval" };
+  if (commission.ready_for_payout) return { status: "ready", label: "Ready for payout" };
+  if (note.includes("project balance")) return { status: "pending", label: "Project balance is not enough" };
+  if (note.includes("collection")) return { status: "neutral", label: "Waiting for full client payment" };
+  return { status: "neutral", label: textValue(commission, "eligibility_note", "Not ready") };
+};
+
+type FundRequestRow = { kind: "working" | "daily"; request: Row; date: string };
+type ConfirmAction = { title: string; description: string; confirmLabel: string; run: () => void };
+
+/** Pages through a query, since one request returns a limited number of rows. */
+const fetchAllRows = async (
+  page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>,
+) => {
+  const pageSize = 500;
+  const rows: Row[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const result = await page(offset, offset + pageSize - 1);
+    if (result.error) return { data: rows, error: result.error };
+    const loaded = (result.data as Row[] | null) ?? [];
+    rows.push(...loaded);
+    if (loaded.length < pageSize) return { data: rows, error: null };
+  }
 };
 
 const historyTimestamp = (row: Row, kind: HistoryItemKind) => {
@@ -264,6 +340,7 @@ type FinanceApprovalItem = {
   id: string;
   kind: ApprovalItemKind;
   bucket: Exclude<ApprovalTab, "all">;
+  type: string;
   date: unknown;
   project: string;
   activity: string;
@@ -287,7 +364,8 @@ const buildApprovalItems = (
     bucket: approvalBucket(transaction),
     date: transaction.transaction_date,
     project: compactDescription(transactionSourceLabel(transaction), transaction.client_name, transaction.company_name),
-    activity: transactionLabel(transaction),
+    type: transactionLabel(transaction),
+    activity: textValue(transaction, "category") || transactionLabel(transaction),
     category: textValue(transaction, "category", "—"),
     amount: numberValue(transaction, "amount"),
     requestedBy: textValue(transaction, "submitted_by_name", textValue(transaction, "submitted_by", "Unknown")),
@@ -298,6 +376,7 @@ const buildApprovalItems = (
     id: textValue(request, "id"),
     kind: "working_request" as const,
     bucket: "working_funds" as const,
+    type: "Working Fund request",
     date: request.requested_at,
     project: compactDescription(textValue(request, "project_name", "Project"), request.client_name, request.company_name),
     activity: textValue(request, "purpose", "Working Fund request"),
@@ -311,6 +390,7 @@ const buildApprovalItems = (
     id: textValue(request, "id"),
     kind: "daily_request" as const,
     bucket: "daily_fund" as const,
+    type: "Daily Fund request",
     date: request.requested_at ?? request.fund_date,
     project: "Daily Fund",
     activity: textValue(request, "purpose", "Daily Fund request"),
@@ -381,6 +461,7 @@ function Panel({
 function Metric({
   label,
   value,
+  detail,
   tone = "neutral",
 }: {
   label: string;
@@ -400,6 +481,7 @@ function Metric({
     <div className="min-w-0 pb-1">
       <p className="text-[10px] font-semibold uppercase tracking-[.07em] text-[var(--color-text-secondary)]">{label}</p>
       <p className={"mt-1 text-xl font-bold tracking-tight " + toneClass}>{value}</p>
+      {detail && <p className="mt-1 text-[11px] leading-4 text-[var(--color-text-secondary)]">{detail}</p>}
     </div>
   );
 }
@@ -419,6 +501,7 @@ function BalancePreview({
     <div className="grid grid-cols-2 gap-4 border-y border-[var(--color-border)] py-3 sm:col-span-2">
       <Metric label={currentLabel} value={amount(current)} tone={current < 0 ? "negative" : "neutral"} />
       <Metric label={afterLabel} value={amount(after)} tone={after < 0 ? "negative" : "positive"} />
+      {after < 0 && after < current ? <p role="alert" className="col-span-2 text-[12px] font-medium text-[var(--color-danger-text)]">{amount(-after)} more than the available balance. This cannot be approved or posted until the balance is enough.</p> : null}
     </div>
   );
 }
@@ -437,6 +520,7 @@ function Field({
   min,
   max,
   step,
+  maxLength,
 }: {
   label: string;
   value: string;
@@ -447,6 +531,7 @@ function Field({
   min?: string;
   max?: string;
   step?: string;
+  maxLength?: number;
 }) {
   return (
     <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
@@ -461,6 +546,7 @@ function Field({
         min={min}
         max={max}
         step={step}
+        maxLength={maxLength}
       />
     </label>
   );
@@ -471,17 +557,23 @@ function TextArea({
   value,
   onChange,
   placeholder,
+  required = false,
+  maxLength,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
+  required?: boolean;
+  maxLength?: number;
 }) {
   return (
     <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
       <span>{label}</span>
       <textarea
         className="input mt-1 min-h-20 w-full resize-y"
+        required={required}
+        maxLength={maxLength}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
@@ -496,6 +588,7 @@ function Modal({
   children,
   wide = false,
   dataSize = false,
+  dismissible = false,
 }: {
   title: string;
   detail?: string;
@@ -504,12 +597,14 @@ function Modal({
   wide?: boolean;
   /** Wider size for modals that show a wide table. */
   dataSize?: boolean;
+  /** View-only windows close on an outside click; forms do not, so entries are not lost. */
+  dismissible?: boolean;
 }) {
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-[#151922]/45 p-4" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) close();
+      if (dismissible && event.target === event.currentTarget) close();
     }}>
-      <div role="dialog" aria-modal="true" className={"max-h-[calc(100dvh-2rem)] w-full overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-5 " + (dataSize ? "modal-size-data" : wide ? "max-w-5xl" : "max-w-2xl")}>
+      <div role="dialog" aria-modal="true" aria-label={title} className={"max-h-[calc(100dvh-2rem)] w-full overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-5 " + (dataSize ? "modal-size-data" : wide ? "max-w-5xl" : "max-w-2xl")}>
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="text-[17px] font-semibold text-[var(--color-text-primary)]">{title}</h2>
@@ -728,7 +823,7 @@ export function FinanceRevisedWorkspace({
       ? "requests"
       : initialTab === "accounts" || initialTab === "supplier_costing" || initialTab === "payables"
         ? "projects"
-        : initialTab === "activity_history"
+        : initialTab === "activity_history" || initialTab === "history"
           ? "history"
           : initialTab === "transactions"
             ? "transactions"
@@ -754,27 +849,42 @@ export function FinanceRevisedWorkspace({
   const [dailyFundRequests, setDailyFundRequests] = useState<Row[]>([]);
   const [commissionPayables, setCommissionPayables] = useState<Row[]>([]);
   const [requests, setRequests] = useState<Row[]>([]);
+  const [openTransactions, setOpenTransactions] = useState<Row[]>([]);
+  const [olderCorrections, setOlderCorrections] = useState(0);
+  const [openWorkingRequests, setOpenWorkingRequests] = useState<Row[]>([]);
+  const [openDailyFundRequests, setOpenDailyFundRequests] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
+  // Which month (or "all") the numbers on screen belong to.
+  const [loadedPeriod, setLoadedPeriod] = useState("");
+  const [snapshotMonth, setSnapshotMonth] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogKind>(null);
   const [approvalTab, setApprovalTab] = useState<ApprovalTab>("all");
   const [fundActivityTab, setFundActivityTab] = useState<"capital" | "working">("capital");
-  const [selectedProject, setSelectedProject] = useState<Row | null>(null);
+  const [selectedProjectRow, setSelectedProject] = useState<Row | null>(null);
+  // Balances in the window follow each refresh.
+  const selectedProject = selectedProjectRow
+    ? projects.find((project) => textValue(project, "project_fund_id") === textValue(selectedProjectRow, "project_fund_id")) ?? selectedProjectRow
+    : null;
+  const [projectTab, setProjectTab] = useState<"transactions" | "costing">("transactions");
+  const [projectEntries, setProjectEntries] = useState<Row[] | null>(null);
+  const [entriesError, setEntriesError] = useState<string | null>(null);
+  const costingProjectId = useRef("");
   const [costingLines, setCostingLines] = useState<Row[]>([]);
   const [costingError, setCostingError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  // Retained for legacy deep-link state; no active Finance table opens these
-  // detail views after the table action columns were simplified.
   const [selectedTransaction, setSelectedTransaction] = useState<Row | null>(null);
   const [selectedDailyHistoryRequest, setSelectedDailyHistoryRequest] = useState<Row | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<Row | null>(null);
-  const [requestLines, setRequestLines] = useState<Row[]>([]);
-  const [projectPage, setProjectPage] = useState(1);
-  const [workingRequestPage, setWorkingRequestPage] = useState(1);
-  const [dailyFundRequestPage, setDailyFundRequestPage] = useState(1);
-  const [commissionPage, setCommissionPage] = useState(1);
+  const [requestLines, setRequestLines] = useState<Row[] | null>(null);
+  const [requestLinesError, setRequestLinesError] = useState<string | null>(null);
+  const linesRequestId = useRef("");
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
+  const [requestFilter, setRequestFilter] = useState<"all" | "working" | "daily">("all");
+  const [historyTab, setHistoryTab] = useState<"transactions" | "payment_forms">("transactions");
+  const [projectScope, setProjectScope] = useState<"active" | "all">("active");
   const [reviewRequest, setReviewRequest] = useState<Row | null>(null);
   const [reviewDailyFundRequest, setReviewDailyFundRequest] = useState<Row | null>(null);
   const [reviewTransaction, setReviewTransaction] = useState<Row | null>(null);
@@ -809,32 +919,20 @@ export function FinanceRevisedWorkspace({
   const [projectSearch, setProjectSearch] = useState("");
   const [historyFilters, setHistoryFilters] = useState<HistoryFilters>({
     search: "",
-    period: "all",
     type: "all",
     status: "all",
     project: "all",
     actor: "all",
   });
   const [paymentFormSearch, setPaymentFormSearch] = useState("");
-  const [lastLoadedAt, setLastLoadedAt] = useState<string | null>(null);
   const loadRequestVersion = useRef(0);
 
-  const resetActivityPages = () => {
-    setProjectPage(1);
-    setWorkingRequestPage(1);
-    setDailyFundRequestPage(1);
-    setCommissionPage(1);
-  };
-
   const changeReportingMonth = (nextMonth: string) => {
-    setMonth(nextMonth);
-    resetActivityPages();
+    // Clearing the field sends an empty month.
+    if (nextMonth) setMonth(nextMonth);
   };
 
-  const changeFinanceDataPeriod = (nextPeriod: FinanceDataPeriod) => {
-    setFinanceDataPeriod(nextPeriod);
-    resetActivityPages();
-  };
+  const changeFinanceDataPeriod = (nextPeriod: FinanceDataPeriod) => setFinanceDataPeriod(nextPeriod);
 
   const [cashIn, setCashIn] = useState({
     projectId: "",
@@ -857,15 +955,7 @@ export function FinanceRevisedWorkspace({
     boxMakerRequestIds: [] as string[],
   });
   const [boxMakerCashoutProjectId, setBoxMakerCashoutProjectId] = useState("");
-  const [capitalForm, setCapitalForm] = useState({
-    amount: "",
-  });
-  const [workingForm, setWorkingForm] = useState({
-    amount: "",
-  });
-  const [returnCapitalForm, setReturnCapitalForm] = useState({
-    amount: "",
-  });
+  const [fundForm, setFundForm] = useState({ amount: "", reference: "", note: "" });
   const [requestForm, setRequestForm] = useState<{
     projectId: string;
     purpose: string;
@@ -875,7 +965,7 @@ export function FinanceRevisedWorkspace({
     projectId: "",
     purpose: "",
     note: "",
-    lines: [{ description: "", category: "Project expense", amount: "" }],
+    lines: [{ description: "", category: "", amount: "" }],
   });
 
   const cashInProjects = projects.filter((project) => ["open", "on_hold", "closed"].includes(textValue(project, "project_status")));
@@ -902,6 +992,41 @@ export function FinanceRevisedWorkspace({
     );
   };
 
+  // Adds what a list needs but the feed does not hold: project names, the kind
+  // of entry a reversal reversed, and whether a correction was already sent.
+  const enrichTransactions = useCallback(async (rows: Row[], projectRows: Row[]) => {
+    const projectById = new Map(projectRows.map((project) => [textValue(project, "project_fund_id"), project]));
+    const kindById = new Map(rows.map((row) => [textValue(row, "id"), textValue(row, "transaction_kind")]));
+    const missingOriginals = [...new Set(rows.map((row) => textValue(row, "reversal_of_transaction_id")).filter((id) => id && !kindById.has(id)))];
+    const returnedIds = rows.filter((row) => textValue(row, "status") === "revision_requested").map((row) => textValue(row, "id"));
+    const revisedIds = new Set<string>();
+    // IDs travel in the request address, so they are sent in small groups.
+    for (let start = 0; start < missingOriginals.length; start += 100) {
+      const { data, error } = await client.from("finance_revised_transaction_feed").select("id, transaction_kind")
+        .eq("organization_id", organizationId).in("id", missingOriginals.slice(start, start + 100));
+      if (error) return { data: [] as Row[], error };
+      (data as Row[]).forEach((row) => kindById.set(textValue(row, "id"), textValue(row, "transaction_kind")));
+    }
+    for (let start = 0; start < returnedIds.length; start += 100) {
+      const { data, error } = await client.from("finance_revised_transaction_feed").select("revision_of_transaction_id, status")
+        .eq("organization_id", organizationId).in("revision_of_transaction_id", returnedIds.slice(start, start + 100));
+      if (error) return { data: [] as Row[], error };
+      (data as Row[]).filter((row) => !["rejected", "voided"].includes(textValue(row, "status")))
+        .forEach((row) => revisedIds.add(textValue(row, "revision_of_transaction_id")));
+    }
+    return {
+      error: null,
+      data: rows.map((row): Row => {
+        const enriched: Row = {
+          ...withProjectContext(row, projectById),
+          original_kind: kindById.get(textValue(row, "reversal_of_transaction_id")),
+          has_active_revision_child: revisedIds.has(textValue(row, "id")),
+        };
+        return { ...enriched, project_name: transactionSourceLabel(enriched) };
+      }),
+    };
+  }, [client, organizationId]);
+
   const load = useCallback(async () => {
     const requestVersion = ++loadRequestVersion.current;
     setLoading(true);
@@ -911,72 +1036,58 @@ export function FinanceRevisedWorkspace({
       const periodStart = monthWindow.start;
       const periodEnd = monthWindow.end;
       const dataWindow = financeDataPeriod === "month" ? monthWindow : null;
-      const pageSize = 500;
-      const loadTransactions = async () => {
-        const rows: Row[] = [];
-        for (let offset = 0; ; offset += pageSize) {
-          let query = client
-            .from("finance_revised_transaction_feed")
-            .select("*")
-            .eq("organization_id", organizationId)
-          if (dataWindow) {
-            query = query
-              .gte("transaction_date", dataWindow.start)
-              .lt("transaction_date", dataWindow.nextStart);
-          }
-          const result = await query
-            .order("transaction_date", { ascending: false })
-            .order("created_at", { ascending: false })
-            .range(offset, offset + pageSize - 1);
-          if (result.error) return { data: rows, error: result.error };
-          const page = (result.data as Row[] | null) ?? [];
-          rows.push(...page);
-          if (page.length < pageSize) return { data: rows, error: null };
-        }
+      // A month view also asks for everything still pending or returned, so an
+      // older item is never missed by Approvals or by Accounting. Each list below then keeps its own rows.
+      const orPending = (column: string, start: string, end: string) =>
+        `and(${column}.gte."${start}",${column}.lt."${end}"),status.in.(pending,revision_requested)`;
+      const inWindow = (row: Row, column: string) => {
+        const value = Date.parse(textValue(row, column));
+        return !dataWindow || (column === "requested_at"
+          ? value >= Date.parse(dataWindow.startAt) && value < Date.parse(dataWindow.nextStartAt)
+          : value >= Date.parse(dataWindow.start) && value < Date.parse(dataWindow.nextStart));
       };
-      const loadWorkingRequests = async () => {
-        const rows: Row[] = [];
-        for (let offset = 0; ; offset += pageSize) {
-          let query = client
-            .from("finance_revised_working_fund_request_feed")
-            .select("*")
-            .eq("organization_id", organizationId)
-          if (dataWindow) {
-            query = query
-              .gte("requested_at", dataWindow.startAt)
-              .lt("requested_at", dataWindow.nextStartAt);
-          }
-          const result = await query
-            .order("requested_at", { ascending: false })
-            .range(offset, offset + pageSize - 1);
-          if (result.error) return { data: rows, error: result.error };
-          const page = (result.data as Row[] | null) ?? [];
-          rows.push(...page);
-          if (page.length < pageSize) return { data: rows, error: null };
+      const isPending = (row: Row) => textValue(row, "status") === "pending";
+      const loadTransactions = () => fetchAllRows((from, to) => {
+        let query = client
+          .from("finance_revised_transaction_feed")
+          .select("*")
+          .eq("organization_id", organizationId);
+        if (dataWindow) {
+          query = query.or(orPending("transaction_date", dataWindow.start, dataWindow.nextStart));
         }
-      };
-      const loadDailyFundRequests = async () => {
-        const rows: Row[] = [];
-        for (let offset = 0; ; offset += pageSize) {
-          let query = client
-            .from("finance_revised_daily_fund_request_feed")
-            .select("*")
-            .eq("organization_id", organizationId)
-          if (dataWindow) {
-            query = query
-              .gte("fund_date", dataWindow.start)
-              .lt("fund_date", dataWindow.nextStart);
-          }
-          const result = await query
-            .order("fund_date", { ascending: false })
-            .order("requested_at", { ascending: false })
-            .range(offset, offset + pageSize - 1);
-          if (result.error) return { data: rows, error: result.error };
-          const page = (result.data as Row[] | null) ?? [];
-          rows.push(...page);
-          if (page.length < pageSize) return { data: rows, error: null };
+        return query
+          .order("transaction_date", { ascending: false })
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
+          .range(from, to);
+      });
+      const loadWorkingRequests = () => fetchAllRows((from, to) => {
+        let query = client
+          .from("finance_revised_working_fund_request_feed")
+          .select("*")
+          .eq("organization_id", organizationId);
+        if (dataWindow) {
+          query = query.or(orPending("requested_at", dataWindow.startAt, dataWindow.nextStartAt));
         }
-      };
+        return query
+          .order("requested_at", { ascending: false })
+          .order("id", { ascending: false })
+          .range(from, to);
+      });
+      const loadDailyFundRequests = () => fetchAllRows((from, to) => {
+        let query = client
+          .from("finance_revised_daily_fund_request_feed")
+          .select("*")
+          .eq("organization_id", organizationId);
+        if (dataWindow) {
+          query = query.or(orPending("fund_date", dataWindow.start, dataWindow.nextStart));
+        }
+        return query
+          .order("fund_date", { ascending: false })
+          .order("requested_at", { ascending: false })
+          .order("id", { ascending: false })
+          .range(from, to);
+      });
       const [snapshotResult, currentFundBalancesResult, dailySnapshotResult, projectResult, transactionResult, requestResult, dailyRequestResult, commissionResult, categoryResult, boxMakerCashoutResult, paymentFormsResult] = await Promise.all([
         client.rpc("get_finance_revised_snapshot", {
           p_organization_id: organizationId,
@@ -999,18 +1110,6 @@ export function FinanceRevisedWorkspace({
           : Promise.resolve({ data: [], error: null }),
       ]);
 
-    if (requestVersion !== loadRequestVersion.current) return;
-
-    const errors = [snapshotResult.error, currentFundBalancesResult.error, dailySnapshotResult.error, projectResult.error, transactionResult.error, requestResult.error, dailyRequestResult.error, commissionResult.error, categoryResult.error, boxMakerCashoutResult.error, paymentFormsResult.error]
-      .filter(Boolean)
-      .map((item) => item?.message ?? "Finance data could not be loaded");
-    if (errors.length) {
-      setNotice(null);
-      setError(errors.join(" "));
-    }
-    setSnapshot((snapshotResult.data as Row | null) ?? null);
-    setCurrentFundBalances((currentFundBalancesResult.data as Row | null) ?? null);
-    setDailySnapshot((dailySnapshotResult.data as Row | null) ?? null);
     const loadedProjects = (projectResult.data as Row[] | null) ?? [];
     const projectRows = new Map<string, Row>();
     loadedProjects.forEach((project, index) => {
@@ -1020,34 +1119,37 @@ export function FinanceRevisedWorkspace({
       if (!projectRows.has(key)) projectRows.set(key, project);
     });
     const loadedProjectRows = [...projectRows.values()];
+    const enrichedTransactions = await enrichTransactions(transactionResult.data, loadedProjectRows);
+    if (requestVersion !== loadRequestVersion.current) return;
+
+    const errors = [snapshotResult.error, currentFundBalancesResult.error, dailySnapshotResult.error, projectResult.error, transactionResult.error, requestResult.error, dailyRequestResult.error, commissionResult.error, categoryResult.error, boxMakerCashoutResult.error, paymentFormsResult.error, enrichedTransactions.error]
+      .filter(Boolean)
+      .map((item) => item?.message ?? "Finance data could not be loaded");
+    if (errors.length) {
+      // Keep the last good numbers; empty ones would read as "no money".
+      setError(errors[0]);
+      return;
+    }
+    setLoadedPeriod(dataWindow ? month : "all");
+    setSnapshotMonth(month);
+    setSnapshot((snapshotResult.data as Row | null) ?? null);
+    setCurrentFundBalances((currentFundBalancesResult.data as Row | null) ?? null);
+    setDailySnapshot((dailySnapshotResult.data as Row | null) ?? null);
     setProjects(loadedProjectRows);
     const projectById = new Map(
       loadedProjectRows.map((project) => [textValue(project, "project_fund_id"), project]),
     );
-    const withProjectContext = (row: Row) => {
-      const project = projectById.get(textValue(row, "project_fund_id"));
-      return {
-        ...row,
-        project_name: textValue(row, "project_name") || textValue(project, "project_name"),
-        client_name: textValue(row, "client_name") || textValue(project, "client_name"),
-        company_name: textValue(row, "company_name") || textValue(project, "company_name"),
-        quotation_number: textValue(row, "quotation_number") || textValue(project, "quotation_number"),
-      };
-    };
-    const loadedTransactions = ((transactionResult.data as Row[] | null) ?? []).map(withProjectContext);
-    const activeRevisionParents = new Set(
-      loadedTransactions
-        .filter((transaction) => textValue(transaction, "revision_of_transaction_id") && !["rejected", "voided"].includes(textValue(transaction, "status")))
-        .map((transaction) => textValue(transaction, "revision_of_transaction_id")),
-    );
-    setTransactions(loadedTransactions.map((transaction) => ({
-      ...transaction,
-      project_name: transactionSourceLabel(transaction),
-      has_active_revision_child: activeRevisionParents.has(textValue(transaction, "id")),
-    })));
-    setRequests(((requestResult.data as Row[] | null) ?? []).map(withProjectContext));
-    setDailyFundRequests((dailyRequestResult.data as Row[] | null) ?? []);
-    setCommissionPayables(((commissionResult.data as Row[] | null) ?? []).map(withProjectContext));
+    const addProject = (row: Row) => withProjectContext(row, projectById);
+    const workingRows = requestResult.data.map(addProject);
+    setTransactions(enrichedTransactions.data.filter((row) => inWindow(row, "transaction_date")));
+    setOpenTransactions(enrichedTransactions.data.filter(isPending));
+    setOlderCorrections(enrichedTransactions.data.filter((row) =>
+      !inWindow(row, "transaction_date") && textValue(row, "status") === "revision_requested" && !row.has_active_revision_child).length);
+    setRequests(workingRows.filter((row) => inWindow(row, "requested_at")));
+    setOpenWorkingRequests(workingRows.filter(isPending));
+    setDailyFundRequests(dailyRequestResult.data.filter((row) => inWindow(row, "fund_date")));
+    setOpenDailyFundRequests(dailyRequestResult.data.filter(isPending));
+    setCommissionPayables(((commissionResult.data as Row[] | null) ?? []).map(addProject));
       setCategories((categoryResult.data as Row[] | null) ?? []);
     setBoxMakerCashoutRequests((boxMakerCashoutResult.data as Row[] | null) ?? []);
     setProductionPaymentForms((paymentFormsResult.data as Row[] | null) ?? []);
@@ -1061,10 +1163,9 @@ export function FinanceRevisedWorkspace({
     } finally {
       if (requestVersion === loadRequestVersion.current) {
         setLoading(false);
-        setLastLoadedAt(new Date().toISOString());
       }
     }
-  }, [canOperate, client, financeDataPeriod, loadRequestVersion, month, organizationId]);
+  }, [canOperate, client, enrichTransactions, financeDataPeriod, loadRequestVersion, month, organizationId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1072,6 +1173,31 @@ export function FinanceRevisedWorkspace({
     }, 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  // Runs again after every refresh, so the entries always match the balance.
+  const selectedProjectFundId = textValue(selectedProjectRow, "project_fund_id");
+  useEffect(() => {
+    if (!selectedProjectFundId) return;
+    let current = true;
+    void (async () => {
+      const loaded = await fetchAllRows((from, to) => client
+        .from("finance_revised_transaction_feed")
+        .select("*")
+        .eq("organization_id", organizationId)
+        .eq("project_fund_id", selectedProjectFundId)
+        .order("transaction_date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, to));
+      const entries = loaded.error ? loaded : await enrichTransactions(loaded.data, projects);
+      if (!current) return;
+      setEntriesError(entries.error?.message ?? null);
+      if (!entries.error) setProjectEntries(entries.data);
+    })().catch((caught) => {
+      if (current) setEntriesError(caught instanceof Error ? caught.message : "The transactions could not be loaded.");
+    });
+    return () => { current = false; };
+  }, [client, enrichTransactions, organizationId, projects, selectedProjectFundId]);
 
   useEffect(() => {
     const refreshWhenVisible = () => {
@@ -1099,13 +1225,6 @@ export function FinanceRevisedWorkspace({
     const projectById = new Map(
       projects.map((project) => [textValue(project, "project_fund_id"), project]),
     );
-    const transactionIds = new Set(transactions.map((transaction) => textValue(transaction, "id")));
-    const dailyFundRequestIdsWithTransactions = new Set(
-      transactions
-        .map((transaction) => textValue(transaction, "daily_fund_request_id"))
-        .filter(Boolean),
-    );
-
     const projectDetails = (row: Row) => {
       const projectFundId = textValue(row, "project_fund_id");
       const project = projectById.get(projectFundId);
@@ -1164,10 +1283,8 @@ export function FinanceRevisedWorkspace({
     });
 
     const workingRequestRows = requests
-      .filter((request) => {
-        const supportTransactionId = textValue(request, "support_transaction_id");
-        return !supportTransactionId || !transactionIds.has(supportTransactionId);
-      })
+      // An approved request is already listed as its money movement.
+      .filter((request) => !textValue(request, "support_transaction_id"))
       .map((request): FinanceHistoryRow => {
         const details = projectDetails(request);
         const activityAt = historyTimestamp(request, "working_request");
@@ -1209,7 +1326,7 @@ export function FinanceRevisedWorkspace({
       });
 
     const dailyRequestRows = dailyFundRequests
-      .filter((request) => !dailyFundRequestIdsWithTransactions.has(textValue(request, "id")))
+      .filter((request) => numberValue(request, "approved_amount") <= 0)
       .map((request): FinanceHistoryRow => {
         const activityAt = historyTimestamp(request, "daily_request");
         const activityDate = historyDateValue(request, "daily_request");
@@ -1254,12 +1371,8 @@ export function FinanceRevisedWorkspace({
 
   const filteredHistoryRows = useMemo(() => {
     const search = historyFilters.search.trim().toLowerCase();
-    const today = localDate();
-    const currentMonth = month;
     return historyRows.filter((row) => {
       if (search && !row.searchText.includes(search)) return false;
-      if (historyFilters.period === "today" && String(row.activityDate).slice(0, 10) !== today) return false;
-      if (historyFilters.period === "month" && String(row.activityDate).slice(0, 7) !== currentMonth) return false;
       if (historyFilters.type !== "all" && row.type !== historyFilters.type) return false;
       if (historyFilters.status !== "all" && row.status !== historyFilters.status) return false;
       if (historyFilters.project === "non_project" && row.projectFundId) return false;
@@ -1267,7 +1380,7 @@ export function FinanceRevisedWorkspace({
       if (historyFilters.actor !== "all" && row.submittedBy !== historyFilters.actor && row.approvedBy !== historyFilters.actor) return false;
       return true;
     });
-  }, [historyFilters, historyRows, month]);
+  }, [historyFilters, historyRows]);
 
   const historyActorOptions = useMemo(() => [...new Set(historyRows.flatMap((row) => [row.submittedBy, row.approvedBy]).filter(Boolean))].sort(), [historyRows]);
 
@@ -1278,7 +1391,10 @@ export function FinanceRevisedWorkspace({
   };
 
   const showError = (value: unknown) => {
-    setError(value instanceof Error ? value.message : String(value));
+    const message = value instanceof Error ? value.message
+      : value && typeof value === "object" && "message" in value ? String(value.message)
+      : typeof value === "string" ? value : "";
+    setError(message || "Something went wrong. Please try again.");
     setNotice(null);
   };
 
@@ -1400,8 +1516,9 @@ export function FinanceRevisedWorkspace({
 
   const handleCashIn = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!cashIn.projectId || !cashIn.categoryId || Number(cashIn.amount) <= 0 || !cashIn.receiptFile) {
-      showError("Choose a receipt image before submitting Cash In.");
+    const missing = [!cashIn.projectId && "project", !cashIn.categoryId && "category", !(Number(cashIn.amount) > 0) && "amount", !cashIn.receiptFile && "receipt image"].filter(Boolean);
+    if (missing.length || !cashIn.receiptFile) {
+      showError(`Add the ${missing.join(", ")} before submitting Cash In.`);
       return;
     }
     setSaving(true);
@@ -1494,6 +1611,27 @@ export function FinanceRevisedWorkspace({
     }
   };
 
+  const postBoxMakerCashout = async (receiptFile: File) => {
+    setSaving(true);
+    try {
+      await callReceiptRpc(receiptFile, "cashout_production_box_maker_payments", {
+        p_organization_id: organizationId,
+        p_request_ids: cashOut.boxMakerRequestIds,
+        p_reference_number: cashOut.reference.trim() || null,
+        p_note: cashOut.note.trim() || null,
+      });
+      const formCount = selectedBoxMakerCashoutForms.length;
+      closeTransactionDialog();
+      setCashOut({ source: "project", projectId: "", categoryId: "", amount: "", date: localDate(), reference: "", note: "", receiptFile: null, boxMakerRequestIds: [] });
+      setBoxMakerCashoutProjectId("");
+      finish(`${formCount} payment form${formCount === 1 ? "" : "s"} cashed out. Daily Fund updated.`);
+    } catch (caught) {
+      showError(caught);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleCashOut = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (cashOut.source === "box_maker") {
@@ -1513,30 +1651,20 @@ export function FinanceRevisedWorkspace({
         showError("Choose the receipt image for this Box Maker cashout batch.");
         return;
       }
-      setSaving(true);
-      try {
-        await callReceiptRpc(cashOut.receiptFile, "cashout_production_box_maker_payments", {
-          p_organization_id: organizationId,
-          p_request_ids: cashOut.boxMakerRequestIds,
-          p_reference_number: cashOut.reference.trim() || null,
-          p_note: cashOut.note.trim() || null,
-        });
-        const formCount = selectedBoxMakerCashoutForms.length;
-        closeTransactionDialog();
-        setCashOut({ source: "project", projectId: "", categoryId: "", amount: "", date: localDate(), reference: "", note: "", receiptFile: null, boxMakerRequestIds: [] });
-        setBoxMakerCashoutProjectId("");
-        finish(`${formCount} payment form${formCount === 1 ? "" : "s"} cashed out. Daily Fund updated.`);
-      } catch (caught) {
-        showError(caught);
-      } finally {
-        setSaving(false);
-      }
+      const dailyFund = numberValue(dailySnapshot, "daily_fund_balance");
+      setConfirmAction({
+        title: "Cash out these payment forms?",
+        description: `${selectedBoxMakerCashoutForms.length} form${selectedBoxMakerCashoutForms.length === 1 ? "" : "s"}, total ${amount(selectedBoxMakerCashoutTotal)}. Daily Fund: ${amount(dailyFund)} to ${amount(dailyFund - selectedBoxMakerCashoutTotal)}. This posts right away.`,
+        confirmLabel: "Cash out",
+        run: () => void postBoxMakerCashout(cashOut.receiptFile as File),
+      });
       return;
     }
     const commissionRevision = revisionSource && textValue(revisionSource, "transaction_kind") === "commission_payout";
     const isProjectCashOut = cashOut.source === "project";
-    if ((!cashOut.categoryId && !commissionRevision) || Number(cashOut.amount) <= 0 || (isProjectCashOut && !cashOut.projectId) || !cashOut.receiptFile) {
-      showError("Choose the Cash Out source, amount, category, and receipt image before submitting.");
+    const missing = [isProjectCashOut && !cashOut.projectId && "project", !cashOut.categoryId && !commissionRevision && "category", !(Number(cashOut.amount) > 0) && "amount", !cashOut.receiptFile && "receipt image"].filter(Boolean);
+    if (missing.length || !cashOut.receiptFile) {
+      showError(`Add the ${missing.join(", ")} before submitting Cash Out.`);
       return;
     }
     setSaving(true);
@@ -1691,6 +1819,10 @@ export function FinanceRevisedWorkspace({
 
   const reviewDailyFundDecision = async (decision: "approved" | "rejected") => {
     if (!reviewDailyFundRequest) return;
+    if (decision === "rejected" && !decisionNote.trim()) {
+      showError("Add a reason so Finance knows why the request was rejected.");
+      return;
+    }
     setSaving(true);
     try {
       const { error: requestError } = await client.rpc("review_finance_revised_daily_fund_request", {
@@ -1703,7 +1835,7 @@ export function FinanceRevisedWorkspace({
       setReviewDailyFundRequest(null);
       setApprovalAmount("");
       setDecisionNote("");
-      finish(decision === "approved" ? "Daily Fund was approved and allocated." : "Daily Fund request was updated.");
+      finish(decision === "approved" ? "Daily Fund was approved and allocated." : "Daily Fund request was rejected. Finance can read your reason.");
     } catch (caught) {
       showError(caught);
     } finally {
@@ -1779,67 +1911,70 @@ export function FinanceRevisedWorkspace({
     setSelectedRequest({ new: true });
   };
 
-  const handleCapital = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (Number(capitalForm.amount) <= 0) return;
-    setSaving(true);
-    try {
-      const { error: requestError } = await client.rpc("create_finance_revised_capital_contribution", {
-        p_organization_id: organizationId,
-        p_amount: Number(capitalForm.amount),
-      });
-      if (requestError) throw new Error(requestError.message);
-      setDialog(null);
-      setCapitalForm({ amount: "" });
-      finish("Capital Funds were added to the ledger.");
-    } catch (caught) {
-      showError(caught);
-    } finally {
-      setSaving(false);
-    }
+  const openFundDialog = (kind: "capital" | "transfer" | "return_capital") => {
+    setFundForm({ amount: "", reference: "", note: "" });
+    setDialog(kind);
   };
 
-  const handleWorkingTransfer = async (event: FormEvent<HTMLFormElement>) => {
+  const capitalBalance = numberValue(currentFundBalances, "capital_funds");
+  const workingBalance = numberValue(currentFundBalances, "working_funds");
+  const fundMoves = {
+    capital: {
+      rpc: "create_finance_revised_capital_contribution",
+      title: "Add Capital Funds", action: "Add Capital Funds", icon: <Plus size={14} className="button-icon" aria-hidden="true" />,
+      balanceLabel: "Capital Funds now", afterLabel: "After adding", balance: capitalBalance, direction: 1,
+      confirmTitle: "Add Capital Funds?", done: "Capital Funds were added to the ledger.",
+      effect: (value: number) => `Capital Funds: ${amount(capitalBalance)} to ${amount(capitalBalance + value)}.`,
+    },
+    transfer: {
+      rpc: "create_finance_revised_capital_to_working",
+      title: "Transfer Capital to Working Funds", action: "Transfer funds", icon: <ArrowRightLeft size={14} className="button-icon" aria-hidden="true" />,
+      balanceLabel: "Capital Funds now", afterLabel: "After transfer", balance: capitalBalance, direction: -1,
+      confirmTitle: "Transfer to Working Funds?", done: "Capital Funds were transferred to Working Funds.",
+      effect: (value: number) => `Capital Funds: ${amount(capitalBalance)} to ${amount(capitalBalance - value)}. Working Funds: ${amount(workingBalance)} to ${amount(workingBalance + value)}.`,
+    },
+    return_capital: {
+      rpc: "create_finance_revised_working_to_capital",
+      title: "Return Working Funds to Capital Funds", action: "Return funds", icon: <Undo2 size={14} className="button-icon" aria-hidden="true" />,
+      balanceLabel: "Working Funds now", afterLabel: "After return", balance: workingBalance, direction: -1,
+      confirmTitle: "Return to Capital Funds?", done: "Working Funds were returned to Capital Funds.",
+      effect: (value: number) => `Working Funds: ${amount(workingBalance)} to ${amount(workingBalance - value)}. Capital Funds: ${amount(capitalBalance)} to ${amount(capitalBalance + value)}.`,
+    },
+  };
+  const fundMove = dialog === "capital" || dialog === "transfer" || dialog === "return_capital" ? fundMoves[dialog] : null;
+
+  const submitFundMove = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (Number(workingForm.amount) <= 0) return;
-    if (Number(workingForm.amount) > numberValue(currentFundBalances, "capital_funds")) {
-      showError(new Error("Transfer amount cannot exceed the available Capital Funds balance."));
+    const value = Number(fundForm.amount);
+    if (!fundMove || !(value > 0)) return;
+    if (!fundForm.note.trim()) {
+      showError("Add a note so this fund movement can be traced.");
       return;
     }
-    setSaving(true);
-    try {
-      const { error: requestError } = await client.rpc("create_finance_revised_capital_to_working", {
-        p_organization_id: organizationId,
-        p_amount: Number(workingForm.amount),
-      });
-      if (requestError) throw new Error(requestError.message);
-      setDialog(null);
-      setWorkingForm({ amount: "" });
-      finish("Capital Funds were transferred to Working Funds.");
-    } catch (caught) {
-      showError(caught);
-    } finally {
-      setSaving(false);
+    if (fundMove.direction < 0 && value > fundMove.balance) {
+      showError(`The amount is more than the available balance of ${amount(fundMove.balance)}.`);
+      return;
     }
+    setConfirmAction({
+      title: fundMove.confirmTitle,
+      description: `Amount: ${amount(value)}. ${fundMove.effect(value)}`,
+      confirmLabel: fundMove.action,
+      run: () => void postFundMove(fundMove.rpc, value, fundMove.done),
+    });
   };
 
-  const handleWorkingReturn = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (Number(returnCapitalForm.amount) <= 0) return;
-    if (Number(returnCapitalForm.amount) > numberValue(currentFundBalances, "working_funds")) {
-      showError(new Error("Return amount cannot exceed the available Working Funds balance."));
-      return;
-    }
+  const postFundMove = async (rpc: string, value: number, done: string) => {
     setSaving(true);
     try {
-      const { error: requestError } = await client.rpc("create_finance_revised_working_to_capital", {
+      const { error: requestError } = await client.rpc(rpc, {
         p_organization_id: organizationId,
-        p_amount: Number(returnCapitalForm.amount),
+        p_amount: value,
+        p_reference_number: fundForm.reference.trim() || null,
+        p_note: fundForm.note.trim(),
       });
       if (requestError) throw new Error(requestError.message);
       setDialog(null);
-      setReturnCapitalForm({ amount: "" });
-      finish("Working Funds were returned to Capital Funds.");
+      finish(done);
     } catch (caught) {
       showError(caught);
     } finally {
@@ -1871,7 +2006,7 @@ export function FinanceRevisedWorkspace({
         projectId: "",
         purpose: "",
         note: "",
-        lines: [{ description: "", category: "Project expense", amount: "" }],
+        lines: [{ description: "", category: "", amount: "" }],
       });
       setSelectedRequest(null);
       finish("Working Fund request was submitted to the GM.");
@@ -1884,6 +2019,10 @@ export function FinanceRevisedWorkspace({
 
   const reviewRequestDecision = async (decision: "approved" | "rejected") => {
     if (!reviewRequest) return;
+    if (decision === "rejected" && !decisionNote.trim()) {
+      showError("Add a reason so Finance knows why the request was rejected.");
+      return;
+    }
     setSaving(true);
     try {
       const { error: requestError } = await client.rpc("review_finance_revised_working_fund_request", {
@@ -1896,7 +2035,7 @@ export function FinanceRevisedWorkspace({
       setReviewRequest(null);
       setDecisionNote("");
       setApprovalAmount("");
-      finish(decision === "approved" ? "Working Fund support was approved and transferred." : "Working Fund request decision was recorded.");
+      finish(decision === "approved" ? "Working Fund support was approved and transferred." : "Working Fund request was rejected. Finance can read your reason.");
     } catch (caught) {
       showError(caught);
     } finally {
@@ -1959,35 +2098,84 @@ export function FinanceRevisedWorkspace({
     }
   };
 
-  const openRequest = async (request: Row) => {
-    setSelectedRequest(request);
-    setRequestLines([]);
+  const loadRequestLines = async (request: Row) => {
+    const requestId = textValue(request, "id");
+    linesRequestId.current = requestId;
+    setRequestLines(null);
+    setRequestLinesError(null);
     const { data, error: requestError } = await client
       .from("finance_working_fund_request_lines")
       .select("*")
       .eq("organization_id", organizationId)
-      .eq("request_id", textValue(request, "id"))
+      .eq("request_id", requestId)
       .order("sort_order");
-    if (requestError) showError(requestError);
+    if (linesRequestId.current !== requestId) return;
+    setRequestLinesError(requestError?.message ?? null);
     setRequestLines((data as Row[] | null) ?? []);
+  };
+
+  const openRequest = async (request: Row) => {
+    setSelectedRequest(request);
+    await loadRequestLines(request);
+  };
+
+  /** The request behind an entry may be from a month that is not on screen. */
+  const openLinkedRequest = async (kind: "working" | "daily", requestId: string) => {
+    let request = (kind === "working" ? requests : dailyFundRequests).find((item) => textValue(item, "id") === requestId);
+    if (!request) {
+      const { data, error: requestError } = await client
+        .from(kind === "working" ? "finance_revised_working_fund_request_feed" : "finance_revised_daily_fund_request_feed")
+        .select("*")
+        .eq("organization_id", organizationId)
+        .eq("id", requestId)
+        .maybeSingle();
+      if (requestError || !data) {
+        showError(requestError ?? "The request could not be found.");
+        return;
+      }
+      request = data as Row;
+    }
+    setSelectedTransaction(null);
+    if (kind === "working") void openRequest(request);
+    else setSelectedDailyHistoryRequest(request);
+  };
+
+  const loadCosting = async (project: Row) => {
+    const projectFundId = textValue(project, "project_fund_id");
+    costingProjectId.current = projectFundId;
+    setCostingLines([]);
+    setCostingError(null);
+    setDetailLoading(true);
+    const { data, error: loadError } = await client.rpc("list_finance_revised_costing_breakdown", {
+      p_organization_id: organizationId,
+      p_project_fund_id: projectFundId,
+    });
+    if (costingProjectId.current !== projectFundId) return;
+    setCostingError(loadError?.message ?? null);
+    setCostingLines((data as Row[] | null) ?? []);
+    setDetailLoading(false);
   };
 
   const openProject = async (project: Row) => {
     setSelectedProject(project);
-    setCostingLines([]);
-    setCostingError(null);
-    setDetailLoading(true);
-    const { data, error: costingError } = await client.rpc("list_finance_revised_costing_breakdown", {
-      p_organization_id: organizationId,
-      p_project_fund_id: textValue(project, "project_fund_id"),
-    });
-    if (costingError) {
-      setCostingError(costingError.message);
-      showError(costingError);
-    } else {
-      setCostingLines((data as Row[] | null) ?? []);
-    }
-    setDetailLoading(false);
+    setProjectTab("transactions");
+    setProjectEntries(null);
+    setEntriesError(null);
+    await loadCosting(project);
+  };
+
+  /** The balance an entry changes once it is approved. */
+  const transactionImpact = (transaction: Row) => {
+    const usesProject = belongsToView(transaction, "project");
+    const project = projects.find((item) => textValue(item, "project_fund_id") === textValue(transaction, "project_fund_id"));
+    const current = usesProject ? numberValue(project, "available_balance") : numberValue(dailySnapshot, "daily_fund_balance");
+    const movement = entryMovement(transaction, usesProject ? "project" : "daily");
+    return {
+      currentLabel: usesProject ? "Project balance now" : "Daily Fund now",
+      current,
+      afterLabel: "After approval",
+      after: current + movement.in - movement.out,
+    };
   };
 
   const startRepayment = (request: Row) => {
@@ -2027,8 +2215,8 @@ export function FinanceRevisedWorkspace({
 
   const generateProjectPdf = async () => {
     if (!selectedProject) return;
-    if (costingError) {
-      showError(new Error("Load the costing breakdown successfully before generating the project PDF."));
+    if (costingError || !projectEntries) {
+      showError(new Error("Wait for the transactions and costing to load before generating the project PDF."));
       return;
     }
     setSaving(true);
@@ -2037,7 +2225,7 @@ export function FinanceRevisedWorkspace({
         <FinanceProjectPdf
           project={selectedProject}
           costingLines={costingLines}
-          activities={transactions.filter((item) => textValue(item, "project_fund_id") === textValue(selectedProject, "project_fund_id"))}
+          activities={projectEntries}
         />,
       ).toBlob();
       const url = URL.createObjectURL(blob);
@@ -2054,362 +2242,302 @@ export function FinanceRevisedWorkspace({
     }
   };
 
-  const renderDashboard = () => {
-    const pendingApprovalItems = buildApprovalItems(
-      transactions.filter((item) => textValue(item, "status") === "pending"),
-      requests.filter((request) => textValue(request, "status") === "pending"),
-      dailyFundRequests.filter((request) => textValue(request, "status") === "pending"),
-    ).slice(0, 6);
-    return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
-          <span>Reporting month</span>
-          <input className="input mt-1" type="month" value={month} onChange={(event) => changeReportingMonth(event.target.value)} />
-        </label>
-        <button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => void load()} disabled={loading}>
-          <RefreshCw size={14} className={loading ? "animate-spin" : undefined} /> Refresh ledger
-        </button>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricCard><Metric label="Cash on hand" value={amount(projects.reduce((total, project) => total + numberValue(project, "available_balance"), 0) + numberValue(dailySnapshot, "daily_fund_balance"))} detail="Project balances + Daily Fund; unallocated Working Funds excluded" tone="positive" /></MetricCard>
-        <MetricCard><Metric label="Capital Funds balance" value={amount(currentFundBalances?.capital_funds)} detail="Current owner investment remaining after transfers" /></MetricCard>
-        <MetricCard><Metric label="Beginning Working Funds" value={amount(snapshot?.beginning_working_funds)} detail={"Balance before " + month} /></MetricCard>
-        <MetricCard><Metric label="Working Funds balance" value={amount(currentFundBalances?.working_funds)} detail="Current company operating pool" tone={numberValue(currentFundBalances, "working_funds") < 0 ? "negative" : "positive"} /></MetricCard>
-        <MetricCard><Metric label="Pending GM approvals" value={String(numberValue(snapshot, "pending_approvals"))} detail="Cash In, Cash Out, Working Funds, and Daily Fund requests" tone={numberValue(snapshot, "pending_approvals") ? "warning" : "positive"} /></MetricCard>
-        <MetricCard><Metric label="Period Cash In" value={amount(snapshot?.period_cash_in)} detail="Client collections recorded manually" tone="positive" /></MetricCard>
-        <MetricCard><Metric label="Period Cash Out" value={amount(snapshot?.period_cash_out)} detail="Approved project and operating expenses" /></MetricCard>
-        <MetricCard><Metric label="Daily Fund total" value={amount(dailySnapshot?.daily_fund_balance)} detail="Available for non-project Cash Out" tone={numberValue(dailySnapshot, "daily_fund_balance") < 0 ? "negative" : "positive"} /></MetricCard>
-      </div>
-      <Panel title="Approval queue" detail="GM approval is the posting event. Pending rows have not changed a balance yet.">
-        <ApprovalTable
-          items={pendingApprovalItems}
-          canReview={gm}
-          onTransactionReview={(transaction) => { setReviewTransaction(transaction); setDecisionNote(""); }}
-          onWorkingReview={(request) => { setReviewRequest(request); setApprovalAmount(textValue(request, "requested_amount")); setDecisionNote(""); }}
-          onDailyReview={(request) => { setReviewDailyFundRequest(request); setApprovalAmount(textValue(request, "requested_amount")); setDecisionNote(""); }}
-        />
-      </Panel>
+  const openWorkingReview = (request: Row) => {
+    setReviewRequest(request);
+    setApprovalAmount(textValue(request, "requested_amount"));
+    setDecisionNote("");
+    void loadRequestLines(request);
+  };
+  const openDailyReview = (request: Row) => {
+    setReviewDailyFundRequest(request);
+    setApprovalAmount(textValue(request, "requested_amount"));
+    setDecisionNote("");
+  };
+  const openTransactionReview = (transaction: Row) => {
+    setReviewTransaction(transaction);
+    setDecisionNote("");
+  };
+  // Pending work is listed whatever its month, so nothing waits unseen.
+  const pendingItems = buildApprovalItems(openTransactions, openWorkingRequests, openDailyFundRequests);
+
+  const activityTableProps = {
+    canApprove: gm,
+    onOpen: setSelectedTransaction,
+    onReview: openTransactionReview,
+    onRevise: canOperate ? beginTransactionRevision : undefined,
+  };
+
+  const financeDataPeriodControl = (
+    <div className="flex items-end gap-2">
+      <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
+        <span>Month</span>
+        <input className="input mt-1 min-h-9" type="month" value={month} disabled={financeDataPeriod === "all"} onChange={(event) => changeReportingMonth(event.target.value)} />
+      </label>
+      <button type="button" className={"button-secondary min-h-9 whitespace-nowrap text-[11px] " + (financeDataPeriod === "all" ? "border-[var(--color-accent-border)] bg-[var(--color-accent-subtle)] text-[var(--color-accent-text)]" : "")} aria-pressed={financeDataPeriod === "all"} onClick={() => changeFinanceDataPeriod(financeDataPeriod === "all" ? "month" : "all")}>
+        All time
+      </button>
     </div>
   );
-  };
-  const renderFunds = () => {
-    const capitalTransactions = transactions.filter((transaction) =>
-      ["capital_contribution", "capital_to_working", "working_to_capital"].includes(textValue(transaction, "transaction_kind")),
-    );
-    const workingTransactions = transactions.filter((transaction) =>
-      ["capital_to_working", "working_to_capital", "working_fund_support", "working_fund_repayment", "daily_fund_allocation", "daily_fund_return"].includes(textValue(transaction, "transaction_kind")),
-    );
-    const showingCapitalActivity = fundActivityTab === "capital";
-    const activityTransactions = showingCapitalActivity ? capitalTransactions : workingTransactions;
-    const activityTitle = showingCapitalActivity ? "Capital Funds activity" : "Working Funds activity";
-    const activityDetail = showingCapitalActivity
-      ? "Owner contributions and Working Funds returns increase Capital Funds. Capital → Working transfers reduce the Capital balance by the same amount."
-      : "Shows Capital transfers, returns to Capital Funds, project support, Daily Fund allocations, completed-project repayments, and Daily Fund returns.";
 
+  const renderDashboard = () => {
+    const workingFunds = numberValue(currentFundBalances, "working_funds");
     return (
       <div className="space-y-5">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
-            <span>Reporting month</span>
+            <span>Month</span>
             <input className="input mt-1" type="month" value={month} onChange={(event) => changeReportingMonth(event.target.value)} />
           </label>
           <button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => void load()} disabled={loading}>
-            <RefreshCw size={14} className={loading ? "animate-spin" : undefined} /> Refresh funds
+            <RefreshCw size={14} className={loading ? "animate-spin" : undefined} /> Refresh
           </button>
         </div>
-
-        <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5">
-          <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-4">
-            <Metric label="Capital Funds balance" value={amount(currentFundBalances?.capital_funds)} detail="Current owner investment remaining after transfers" />
-            <Metric label="Beginning Working Funds" value={amount(snapshot?.beginning_working_funds)} detail={"Balance before " + month} />
-            <Metric label="Working Funds balance" value={amount(currentFundBalances?.working_funds)} detail="Current company operating pool" tone={numberValue(currentFundBalances, "working_funds") < 0 ? "negative" : "positive"} />
-            <Metric label="Completed-project repayments" value={amount(snapshot?.period_working_fund_repayment)} detail="Working Funds returned this period" tone="positive" />
-          </div>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <MetricCard><Metric label="Cash on hand" value={amount(projects.reduce((total, project) => total + numberValue(project, "available_balance"), 0) + numberValue(dailySnapshot, "daily_fund_balance"))} detail="Project balances + Daily Fund, as of today. Working Funds are not included." tone="positive" /></MetricCard>
+          <MetricCard><Metric label="Working Funds" value={amount(workingFunds)} detail="Company money ready to support projects, as of today." tone={workingFunds < 0 ? "negative" : "positive"} /></MetricCard>
+          <MetricCard><Metric label="Cash In" value={amount(snapshot?.period_cash_in)} detail={"Client payments approved for " + monthLabel(month) + "."} tone="positive" /></MetricCard>
+          <MetricCard><Metric label="Cash Out" value={amount(snapshot?.period_cash_out)} detail={"Project, Daily Fund, and commission payments for " + monthLabel(month) + "."} /></MetricCard>
         </div>
-
-        <Panel title="GM fund controls" detail="Capital Funds are owner investment. GM can transfer available money between Capital Funds and Working Funds.">
-          <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-            {gm ? <div className="flex flex-wrap gap-2"><button type="button" className="button-secondary inline-flex items-center gap-2 text-[11px]" onClick={() => setDialog("capital")}><Landmark size={14} /> Add Capital Funds</button><button type="button" className="button-primary inline-flex items-center gap-2 text-[11px]" onClick={() => setDialog("transfer")}><Wallet size={14} /> Transfer to Working Funds</button><button type="button" className="button-secondary inline-flex items-center gap-2 text-[11px]" onClick={() => setDialog("return_capital")}><Landmark size={14} /> Return to Capital Funds</button></div> : <span className="text-[11px] font-semibold text-[var(--color-text-secondary)]">GM controls required for fund changes</span>}
-          </div>
-        </Panel>
-
-        <div role="tablist" aria-label="Fund activity types" className="flex overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-1">
-          {([{ key: "capital", label: "Capital Funds activity" }, { key: "working", label: "Working Funds activity" }] as const).map((item) => {
-            const selected = fundActivityTab === item.key;
-            return <button key={item.key} type="button" role="tab" aria-selected={selected} onClick={() => setFundActivityTab(item.key)} className={"min-h-9 shrink-0 rounded-md px-3 text-[11px] font-semibold transition-colors " + (selected ? "bg-[var(--color-accent)] text-[var(--color-on-accent)]" : "text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-primary)]")}>{item.label}</button>;
-          })}
-        </div>
-
-        <Panel title={activityTitle} detail={activityDetail}>
-          <ActivityTable transactions={activityTransactions} canApprove={gm} onReview={(transaction) => { setReviewTransaction(transaction); setDecisionNote(""); }} onRevise={canOperate ? beginTransactionRevision : undefined} />
+        <p className="text-[12px] text-[var(--color-text-secondary)]">
+          Capital Funds <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(currentFundBalances?.capital_funds)}</strong>
+          <span className="mx-2" aria-hidden="true">·</span>
+          Daily Fund <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(dailySnapshot?.daily_fund_balance)}</strong>
+        </p>
+        {pendingItems.length ? (
+          <p role="status" className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-4 py-3 text-[12px] font-medium text-[var(--color-warning-text)]">
+            {pendingItems.length} {pendingItems.length === 1 ? "item is" : "items are"} waiting for GM approval. Balances change only after approval.
+          </p>
+        ) : null}
+        <Panel title="Waiting for GM approval">
+          <ApprovalTable items={pendingItems} canReview={gm} onTransactionReview={openTransactionReview} onWorkingReview={openWorkingReview} onDailyReview={openDailyReview} />
         </Panel>
       </div>
     );
   };
 
-  const renderDailyFund = () => {
-    const dailyTransactions = transactions.filter((transaction) => [
-      "daily_fund_allocation",
-      "operating_cash_out",
-      "daily_fund_return",
-    ].includes(textValue(transaction, "transaction_kind")));
+  const renderFunds = () => {
+    const capitalTransactions = transactions.filter((transaction) => belongsToView(transaction, "capital"));
+    const workingTransactions = transactions.filter((transaction) => belongsToView(transaction, "working"));
+    const showingCapitalActivity = fundActivityTab === "capital";
+    const activityTransactions = showingCapitalActivity ? capitalTransactions : workingTransactions;
+    const activityTitle = showingCapitalActivity ? "Capital Funds activity" : "Working Funds activity";
 
     return (
       <div className="space-y-5">
         <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5">
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            <Metric label="Daily Fund balance" value={amount(dailySnapshot?.daily_fund_balance)} detail="Available for all non-project Cash Out" tone={numberValue(dailySnapshot, "daily_fund_balance") < 0 ? "negative" : "positive"} />
-            <Metric label="Working Funds balance" value={amount(dailySnapshot?.working_funds_balance)} detail="Source of approved Daily Fund allocations" />
-            <Metric label="Pending requests" value={String(numberValue(dailySnapshot, "pending_requests"))} detail="Waiting for GM approval" tone={numberValue(dailySnapshot, "pending_requests") ? "warning" : "positive"} />
+          <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-4">
+            <Metric label="Capital Funds" value={amount(currentFundBalances?.capital_funds)} detail="Current owner investment remaining after transfers." />
+            <Metric label="Working Funds" value={amount(currentFundBalances?.working_funds)} detail="Company money ready to support projects, as of today." tone={numberValue(currentFundBalances, "working_funds") < 0 ? "negative" : "positive"} />
+            <Metric label="Working Funds at start of month" value={amount(snapshot?.beginning_working_funds)} detail={"Balance before " + monthLabel(month) + "."} />
+            <Metric label="Repaid by projects" value={amount(snapshot?.period_working_fund_repayment)} detail={"Working Funds returned in " + monthLabel(month) + "."} />
           </div>
+          {gm ? <div className="mt-5 flex flex-wrap gap-2 border-t border-[var(--color-border)] pt-4"><button type="button" className="button-primary inline-flex items-center gap-2" onClick={() => openFundDialog("capital")}><Landmark size={14} /> Add Capital Funds</button><button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => openFundDialog("transfer")}><Wallet size={14} /> Transfer to Working Funds</button><button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => openFundDialog("return_capital")}><Undo2 size={14} /> Return to Capital Funds</button></div> : null}
         </div>
 
-        <Panel title="Daily Fund requests" detail="Approved requests add to one shared Daily Fund pool. Non-project Cash Out uses the pool balance." action={<div className="flex flex-wrap items-end justify-end gap-3"><div>{financeDataPeriodControl}</div><button type="button" className="button-secondary inline-flex items-center gap-2 text-[11px]" onClick={() => { setDailyFundReturnRequest({}); setDailyFundReturnAmount(String(numberValue(dailySnapshot, "daily_fund_balance"))); }} disabled={!canOperate || numberValue(dailySnapshot, "daily_fund_balance") <= 0}><Undo2 size={14} className="button-icon" aria-hidden="true" />Return Daily Fund</button><button type="button" className="button-primary inline-flex items-center gap-2 text-[11px]" onClick={() => setDialog("daily_request")} disabled={!canOperate}><Plus size={14} /> Request Daily Fund</button></div>}>
-          {dailyFundRequests.length ? <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-[11px]"><thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Date</th><th className="px-4 py-3">Purpose</th><th className="px-4 py-3">Requested</th><th className="px-4 py-3">Approved</th><th className="px-4 py-3"></th></tr></thead><tbody>{visibleDailyFundRequests.map((request) => { const status = textValue(request, "status"); return <tr key={textValue(request, "id")} className="border-b border-[var(--color-border)] last:border-0"><td className="px-4 py-3 text-[var(--color-text-secondary)]">{dateLabel(request.fund_date)}</td><td className="max-w-[300px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{textValue(request, "purpose")}</p>{textValue(request, "note") ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{textValue(request, "note")}</p> : null}</td><td className="px-4 py-3">{amount(request.requested_amount)}</td><td className="px-4 py-3 font-semibold">{amount(request.approved_amount)}</td><td className="px-4 py-3"><TableActions><div className="flex justify-end">{gm && status === "pending" ? <ActionIcon label="Review" confirm={false} onClick={() => { setReviewDailyFundRequest(request); setApprovalAmount(textValue(request, "requested_amount")); setDecisionNote(""); }}><ClipboardCheck size={15} aria-hidden="true" /></ActionIcon> : null}</div></TableActions></td></tr>; })}</tbody></table><TablePagination page={activeDailyFundRequestPage} pageCount={dailyFundRequestPageCount} total={dailyFundRequests.length} onPageChange={setDailyFundRequestPage} label="Daily Fund request pagination" /></div> : <EmptyState>No Daily Fund requests yet.</EmptyState>}
-        </Panel>
+        <nav role="tablist" aria-label="Fund activity types" className="app-tabs overflow-x-auto border-b border-[var(--color-border)]">
+          {([{ key: "capital", label: "Capital Funds" }, { key: "working", label: "Working Funds" }] as const).map((item) => (
+            <button key={item.key} type="button" role="tab" aria-selected={fundActivityTab === item.key} onClick={() => setFundActivityTab(item.key)} className="app-tab whitespace-nowrap">{item.label}</button>
+          ))}
+        </nav>
 
-        <Panel title="Daily Fund activity" detail="This activity shows allocations from Working Funds, non-project Cash Out, and returns to Working Funds.">
-          <ActivityTable transactions={dailyTransactions} canApprove={gm} onReview={(transaction) => { setReviewTransaction(transaction); setDecisionNote(""); }} onRevise={canOperate ? beginTransactionRevision : undefined} />
+        <Panel title={activityTitle} action={financeDataPeriodControl}>
+          <ActivityTable transactions={activityTransactions} view={showingCapitalActivity ? "capital" : "working"} {...activityTableProps} />
         </Panel>
       </div>
     );
   };
 
-  const renderTransactions = () => (
+  const fundRequestRows: FundRequestRow[] = [
+    ...requests.map((request) => ({ kind: "working" as const, request, date: textValue(request, "requested_at") })),
+    ...dailyFundRequests.map((request) => ({ kind: "daily" as const, request, date: textValue(request, "requested_at") || textValue(request, "fund_date") })),
+  ].sort((left, right) => (Date.parse(right.date) || 0) - (Date.parse(left.date) || 0));
+
+  const canRepay = (request: Row) => {
+    const project = projects.find((item) => textValue(item, "project_fund_id") === textValue(request, "project_fund_id"));
+    const clientAvailableBalance = Math.max(numberValue(project, "client_cash_in") - numberValue(project, "cash_out") - numberValue(project, "working_fund_repaid"), 0);
+    return canOperate
+      && Boolean(project?.is_completed)
+      && ["approved", "partially_repaid"].includes(textValue(request, "status"))
+      && numberValue(request, "outstanding_amount") > 0
+      && clientAvailableBalance > 0;
+  };
+
+  const renderFundRequestTable = (rows: FundRequestRow[], emptyLabel: string) => rows.length ? (
+    <FinanceTable
+      label="Fund requests"
+      rows={rows}
+      rowKey={(row) => row.kind + textValue(row.request, "id")}
+      minWidth={900}
+      columns={[
+        { label: "Date", cell: (row) => dateLabel(row.date) },
+        { label: "Type", cell: (row) => row.kind === "working" ? "Working Fund" : "Daily Fund" },
+        {
+          label: "Description",
+          card: "title",
+          cell: (row) => <EntryDescription title={textValue(row.request, "purpose", "Fund request")} lines={[textValue(row.request, "project_name"), compactDescription(row.request.client_name, row.request.company_name)]} />,
+        },
+        { label: "Status", card: "status", cell: (row) => <FinanceStatus status={row.request.status} /> },
+        { label: "Requested", align: "right", cell: (row) => amount(row.request.requested_amount) },
+        { label: "Approved", align: "right", cell: (row) => numberValue(row.request, "approved_amount") > 0 ? amount(row.request.approved_amount) : null },
+      ]}
+      actions={(row) => (
+        <>
+          <RowButton label="Open" onClick={() => row.kind === "working" ? void openRequest(row.request) : setSelectedDailyHistoryRequest(row.request)} />
+          {gm && textValue(row.request, "status") === "pending" ? <RowButton primary label="Review" onClick={() => row.kind === "working" ? openWorkingReview(row.request) : openDailyReview(row.request)} /> : null}
+          {row.kind === "working" && canRepay(row.request) ? <RowButton label="Repay" onClick={() => startRepayment(row.request)} /> : null}
+        </>
+      )}
+    />
+  ) : <EmptyState>{emptyLabel}</EmptyState>;
+
+  const renderDailyFund = () => (
     <div className="space-y-5">
-      <Panel
-        title="Cash In & Cash Out"
-        detail="Only project Cash In, project Cash Out, Daily Fund Cash Out, and commission payout transactions are shown."
-        action={financeDataPeriodControl}
-      >
-        <ActivityTable
-          transactions={transactions.filter((transaction) => ["project_cash_in", "project_cash_out", "operating_cash_out", "commission_payout"].includes(textValue(transaction, "transaction_kind")))}
-          canApprove={gm}
-          onReview={(transaction) => { setReviewTransaction(transaction); setDecisionNote(""); }}
-          onRevise={canOperate ? beginTransactionRevision : undefined}
-        />
+      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <Metric label="Daily Fund" value={amount(dailySnapshot?.daily_fund_balance)} detail="Available for all non-project Cash Out." tone={numberValue(dailySnapshot, "daily_fund_balance") < 0 ? "negative" : "positive"} />
+          <Metric label="Working Funds" value={amount(dailySnapshot?.working_funds_balance)} detail="Source of approved Daily Fund requests." />
+          <Metric label="Pending requests" value={String(numberValue(dailySnapshot, "pending_requests"))} detail="Waiting for GM approval." tone={numberValue(dailySnapshot, "pending_requests") ? "warning" : "positive"} />
+        </div>
+      </div>
+      <Panel title="Daily Fund requests" action={<div className="flex flex-wrap items-end justify-end gap-3"><div>{financeDataPeriodControl}</div><button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => { setDailyFundReturnRequest({}); setDailyFundReturnAmount(String(numberValue(dailySnapshot, "daily_fund_balance"))); }} disabled={!canOperate || numberValue(dailySnapshot, "daily_fund_balance") <= 0}><Undo2 size={14} className="button-icon" aria-hidden="true" />Return Daily Fund</button><button type="button" className="button-primary inline-flex items-center gap-2" onClick={() => setDialog("daily_request")} disabled={!canOperate}><Plus size={14} /> Request Daily Fund</button></div>}>
+        {renderFundRequestTable(fundRequestRows.filter((row) => row.kind === "daily"), "No Daily Fund requests for this period.")}
+      </Panel>
+      <Panel title="Daily Fund activity">
+        <ActivityTable transactions={transactions.filter((transaction) => belongsToView(transaction, "daily"))} view="daily" {...activityTableProps} />
       </Panel>
     </div>
   );
 
+  const renderTransactions = () => (
+    <Panel title="Cash In & Cash Out" action={financeDataPeriodControl}>
+      {canOperate && olderCorrections ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-4 py-2.5 text-[12px] font-medium text-[var(--color-warning-text)] sm:px-5">
+          <span>{olderCorrections === 1 ? "1 entry" : olderCorrections + " entries"} from another month {olderCorrections === 1 ? "needs" : "need"} correction.</span>
+          <button type="button" className="button-secondary text-[11px]" onClick={() => changeFinanceDataPeriod("all")}>Show all time</button>
+        </div>
+      ) : null}
+      <ActivityTable transactions={transactions.filter((transaction) => belongsToView(transaction, "cash"))} view="cash" {...activityTableProps} />
+    </Panel>
+  );
+
   const renderRequests = () => (
-    <div className="space-y-5">
+    <div className="space-y-4">
+      <nav role="tablist" aria-label="Fund request types" className="app-tabs overflow-x-auto border-b border-[var(--color-border)]">
+        {([["all", "All"], ["working", "Working Fund"], ["daily", "Daily Fund"]] as const).map(([key, label]) => (
+          <button key={key} type="button" role="tab" aria-selected={requestFilter === key} onClick={() => setRequestFilter(key)} className="app-tab whitespace-nowrap">{label}</button>
+        ))}
+      </nav>
       <Panel
-        title="Working Fund requests"
-        detail="Request a selected project budget with an itemized breakdown. GM approval releases Working Funds to that project."
-        action={<div className="flex flex-wrap items-end justify-end gap-3"><div>{financeDataPeriodControl}</div><button type="button" className="button-primary inline-flex items-center gap-2 text-[11px]" onClick={() => setSelectedRequest({ new: true })} disabled={!canOperate}><Plus size={14} /> Request Working Funds</button></div>}
+        title="Fund requests"
+        action={<div className="flex flex-wrap items-end justify-end gap-3"><div>{financeDataPeriodControl}</div><button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => { setDailyFundReturnRequest({}); setDailyFundReturnAmount(String(numberValue(dailySnapshot, "daily_fund_balance"))); }} disabled={!canOperate || numberValue(dailySnapshot, "daily_fund_balance") <= 0}><Undo2 size={14} className="button-icon" aria-hidden="true" />Return Daily Fund</button><button type="button" className="button-primary inline-flex items-center gap-2" onClick={() => setSelectedRequest({ new: true })} disabled={!canOperate}><Plus size={14} /> Request Working Funds</button><button type="button" className="button-primary inline-flex items-center gap-2" onClick={() => setDialog("daily_request")} disabled={!canOperate}><Plus size={14} /> Request Daily Fund</button></div>}
       >
-        {requests.length ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-left text-[11px]">
-              <thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Description</th><th className="px-4 py-3">Breakdown</th><th className="px-4 py-3">Amount</th><th className="px-4 py-3"></th></tr></thead>
-              <tbody>
-                {visibleWorkingRequests.map((request) => {
-                  const project = projects.find((item) => textValue(item, "project_fund_id") === textValue(request, "project_fund_id"));
-                  const projectName = textValue(request, "project_name", textValue(project, "project_name", "Project"));
-                  const completed = Boolean(project?.is_completed);
-                  const clientAvailableBalance = Math.max(numberValue(project, "client_cash_in") - numberValue(project, "cash_out") - numberValue(project, "working_fund_repaid"), 0);
-                  return <tr key={textValue(request, "id")} className="border-b border-[var(--color-border)] last:border-0">
-                    <td className="max-w-[320px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{textValue(request, "purpose", "Working Fund request")}</p><p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{projectName}</p><ClientCompanyNames className="mt-1 text-[10px] text-[var(--color-text-secondary)]" clientName={textValue(request, "client_name") || textValue(project, "client_name")} companyName={textValue(request, "company_name") || textValue(project, "company_name")} excludeNames={[projectName]} /></td>
-                    <td className="px-4 py-3 text-[var(--color-text-secondary)]">{textValue(request, "breakdown_line_count", "0")} lines</td>
-                    <td className="px-4 py-3 font-semibold text-[var(--color-text-primary)]">{amount(request.approved_amount ?? request.requested_amount)}</td>
-                    <td className="px-4 py-3"><TableActions><div className="flex flex-wrap justify-end gap-2">{gm && textValue(request, "status") === "pending" ? <ActionIcon label="Review" confirm={false} onClick={() => { setReviewRequest(request); setApprovalAmount(textValue(request, "requested_amount")); setDecisionNote(""); }}><ClipboardCheck size={15} aria-hidden="true" /></ActionIcon> : null}{canOperate && completed && ["approved", "partially_repaid"].includes(textValue(request, "status")) && numberValue(request, "outstanding_amount") > 0 && clientAvailableBalance > 0 ? <ActionIcon label="Repay" confirm={false} onClick={() => startRepayment(request)}><RotateCcw size={15} aria-hidden="true" /></ActionIcon> : null}</div></TableActions></td>
-                  </tr>;
-                })}
-              </tbody>
-            </table>
-            <TablePagination page={activeWorkingRequestPage} pageCount={workingRequestPageCount} total={requests.length} onPageChange={setWorkingRequestPage} label="Working Fund request pagination" />
-          </div>
-        ) : <EmptyState>No Working Fund requests yet.</EmptyState>}
-      </Panel>
-      <Panel
-        title="Daily Fund requests"
-        detail="Request budget for non-project expenses. Approved requests transfer money from Working Funds into the Daily Fund."
-        action={<button type="button" className="button-primary inline-flex items-center gap-2 text-[11px]" onClick={() => setDialog("daily_request")} disabled={!canOperate}><Plus size={14} /> Request Daily Fund</button>}
-      >
-        {dailyFundRequests.length ? <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-[11px]"><thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Fund date</th><th className="px-4 py-3">Purpose</th><th className="px-4 py-3">Requested</th><th className="px-4 py-3">Approved</th></tr></thead><tbody>{visibleDailyFundRequests.map((request) => <tr key={textValue(request, "id")} className="border-b border-[var(--color-border)] last:border-0"><td className="px-4 py-3 text-[var(--color-text-secondary)]">{dateLabel(request.fund_date)}</td><td className="max-w-[300px] px-4 py-3 font-semibold text-[var(--color-text-primary)]">{textValue(request, "purpose")}</td><td className="px-4 py-3">{amount(request.requested_amount)}</td><td className="px-4 py-3 font-semibold">{amount(request.approved_amount)}</td></tr>)}</tbody></table><TablePagination page={activeDailyFundRequestPage} pageCount={dailyFundRequestPageCount} total={dailyFundRequests.length} onPageChange={setDailyFundRequestPage} label="Daily Fund request pagination" /></div> : <EmptyState>No Daily Fund requests yet.</EmptyState>}
+        {renderFundRequestTable(fundRequestRows.filter((row) => requestFilter === "all" || row.kind === requestFilter), "No fund requests for this period.")}
       </Panel>
     </div>
   );
 
   const renderCommissions = () => (
-    <div className="space-y-5">
-      <Panel
-        title="Commission Payables"
-        detail="A commission becomes payable only after approved project Cash In reaches the quotation total. GM approval posts the payout as Cash Out for that same project."
-        action={<div className="flex flex-wrap items-end justify-end gap-3"><div>{financeDataPeriodControl}</div><button type="button" className="button-secondary inline-flex items-center gap-2 text-[11px]" onClick={() => void load()} disabled={loading}><RefreshCw size={14} className={loading ? "animate-spin" : undefined} /> Refresh payables</button></div>}
-      >
-        {commissionPayables.length ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[1280px] text-left text-[11px]">
-              <thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Description</th><th className="px-4 py-3">Recipient</th><th className="px-4 py-3">Role</th><th className="px-4 py-3">Quotation</th><th className="px-4 py-3">Client Cash In</th><th className="px-4 py-3">Project balance</th><th className="px-4 py-3">Commission</th><th className="px-4 py-3"></th></tr></thead>
-              <tbody>
-                {visibleCommissionPayables.map((commission) => {
-                  const ready = Boolean(commission.ready_for_payout);
-                  const pending = textValue(commission, "payout_status") === "pending";
-                  const insufficient = textValue(commission, "eligibility_note").toLowerCase().includes("project balance");
-                  const projectName = textValue(commission, "project_name", "Project");
-                  return (
-                    <tr key={textValue(commission, "allocation_id")} className="border-b border-[var(--color-border)] last:border-0">
-                      <td className="px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{projectName}</p><ClientCompanyNames className="mt-1 text-[10px] text-[var(--color-text-secondary)]" clientName={commission.client_name} companyName={commission.company_name} excludeNames={[projectName]} /></td>
-                      <td className="px-4 py-3 text-[var(--color-text-primary)]">{textValue(commission, "recipient_name")}</td>
-                      <td className="px-4 py-3 text-[var(--color-text-secondary)]">{titleCase(commission.allocation_role)}</td>
-                      <td className="px-4 py-3 text-[var(--color-text-secondary)]"><p>{textValue(commission, "quotation_number", "—")}</p><p className="mt-1">{amount(commission.total_quotation)}</p></td>
-                      <td className="px-4 py-3 font-semibold text-[var(--color-success-text)]">{amount(commission.client_cash_in)}</td>
-                      <td className="px-4 py-3 font-semibold text-[var(--color-text-primary)]">{amount(commission.project_balance)}</td>
-                      <td className="px-4 py-3 font-semibold text-[var(--color-danger-text)]">{amount(commission.commission_amount)}</td>
-                      <td className="px-4 py-3"><TableActions><div className="flex flex-wrap justify-end gap-2">{ready && !pending ? <ActionIcon label="Request payout" confirm={false} disabled={saving} onClick={() => openCommissionPayout(commission)}><Send size={15} aria-hidden="true" /></ActionIcon> : null}{!ready && !pending && insufficient ? <ActionIcon label="Request Working Funds" confirm={false} disabled={saving} onClick={() => requestWorkingFundsForCommission(commission)}><Send size={15} aria-hidden="true" /></ActionIcon> : null}</div></TableActions></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            <TablePagination page={activeCommissionPage} pageCount={commissionPageCount} total={commissionPayables.length} onPageChange={setCommissionPage} label="Commission payable pagination" />
-          </div>
-        ) : <EmptyState>No unpaid commission allocations are available.</EmptyState>}
-      </Panel>
-    </div>
+    <Panel
+      title="Commission Payables"
+      action={<button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => void load()} disabled={loading}><RefreshCw size={14} className={loading ? "animate-spin" : undefined} /> Refresh</button>}
+    >
+      {commissionPayables.length ? (
+        <FinanceTable
+          label="Commission payables"
+          rows={commissionPayables}
+          rowKey={(commission) => textValue(commission, "allocation_id")}
+          minWidth={960}
+          columns={[
+            {
+              label: "Project",
+              card: "title",
+              cell: (commission) => <EntryDescription title={textValue(commission, "project_name", "Project")} lines={[textValue(commission, "quotation_number"), compactDescription(commission.client_name, commission.company_name)]} />,
+            },
+            { label: "Recipient", cell: (commission) => <EntryDescription title={textValue(commission, "recipient_name", "—")} lines={[commissionRoleLabel(commission.allocation_role)]} /> },
+            { label: "Client paid", align: "right", cell: (commission) => <>{amount(commission.client_cash_in)}<span className="block text-[11px] text-[var(--color-text-secondary)]">of {amount(commission.total_quotation)}</span></> },
+            { label: "Project balance", align: "right", cell: (commission) => amount(commission.project_balance) },
+            { label: "Commission", align: "right", cell: (commission) => <strong>{amount(commission.commission_amount)}</strong> },
+            { label: "Status", card: "status", cell: (commission) => <FinanceStatus {...commissionStatus(commission)} /> },
+          ]}
+          actions={(commission) => {
+            const pending = textValue(commission, "payout_status") === "pending";
+            const insufficient = textValue(commission, "eligibility_note").toLowerCase().includes("project balance");
+            if (!canOperate || pending) return "—";
+            if (commission.ready_for_payout) return <RowButton primary label="Request payout" disabled={saving} onClick={() => openCommissionPayout(commission)} />;
+            return insufficient ? <RowButton label="Request Working Funds" disabled={saving} onClick={() => requestWorkingFundsForCommission(commission)} /> : "—";
+          }}
+        />
+      ) : <EmptyState>No unpaid commissions.</EmptyState>}
+    </Panel>
   );
 
   const visibleProjects = useMemo(() => {
     const search = projectSearch.trim().toLowerCase();
-    const periodProjectIds = new Set([
-      ...transactions.map((transaction) => textValue(transaction, "project_fund_id")),
-      ...requests.map((request) => textValue(request, "project_fund_id")),
-    ].filter(Boolean));
-    const periodProjects = financeDataPeriod === "month"
-      ? projects.filter((project) =>
-        ["open", "on_hold"].includes(textValue(project, "project_status"))
-        || periodProjectIds.has(textValue(project, "project_fund_id")),
-      )
-      : projects;
+    const unsettled = (project: Row) =>
+      ["open", "on_hold"].includes(textValue(project, "project_status"))
+      || projectMoney(project).toCollect > 0
+      || numberValue(project, "outstanding_working_fund") > 0;
+    const shownProjects = projectScope === "active" ? projects.filter(unsettled) : projects;
     const filteredProjects = search
-      ? periodProjects.filter((project) => [
-        textValue(project, "project_name"),
-        textValue(project, "client_name"),
-        textValue(project, "company_name"),
-        textValue(project, "quotation_number"),
-      ].some((value) => value.toLowerCase().includes(search)))
-      : periodProjects;
-    const latestApprovedActivity = new Map<string, { transactionDate: number; createdAt: number }>();
-
+      ? shownProjects.filter((project) => [
+          textValue(project, "project_name"),
+          textValue(project, "client_name"),
+          textValue(project, "company_name"),
+          textValue(project, "quotation_number"),
+        ].some((value) => value.toLowerCase().includes(search)))
+      : shownProjects;
+    const latestApprovedActivity = new Map<string, number>();
     transactions.forEach((transaction) => {
-      if (textValue(transaction, "status") !== "approved") return;
       const projectFundId = textValue(transaction, "project_fund_id");
-      if (!projectFundId) return;
-      const activity = {
-        transactionDate: Date.parse(textValue(transaction, "transaction_date")) || 0,
-        createdAt: Date.parse(textValue(transaction, "created_at")) || 0,
-      };
-      const current = latestApprovedActivity.get(projectFundId);
-      if (!current || activity.transactionDate > current.transactionDate || (activity.transactionDate === current.transactionDate && activity.createdAt > current.createdAt)) {
-        latestApprovedActivity.set(projectFundId, activity);
-      }
+      if (!projectFundId || textValue(transaction, "status") !== "approved") return;
+      const activityAt = (Date.parse(textValue(transaction, "transaction_date")) || 0) + (Date.parse(textValue(transaction, "created_at")) || 0) / 1e6;
+      latestApprovedActivity.set(projectFundId, Math.max(latestApprovedActivity.get(projectFundId) ?? 0, activityAt));
     });
-
-    return [...filteredProjects].sort((left, right) => {
-      const leftActivity = latestApprovedActivity.get(textValue(left, "project_fund_id"));
-      const rightActivity = latestApprovedActivity.get(textValue(right, "project_fund_id"));
-      if (leftActivity && !rightActivity) return -1;
-      if (!leftActivity && rightActivity) return 1;
-      if (leftActivity && rightActivity) {
-        if (leftActivity.transactionDate !== rightActivity.transactionDate) {
-          return rightActivity.transactionDate - leftActivity.transactionDate;
-        }
-        if (leftActivity.createdAt !== rightActivity.createdAt) {
-          return rightActivity.createdAt - leftActivity.createdAt;
-        }
-      }
-      const statusOrder = textValue(left, "project_status").localeCompare(textValue(right, "project_status"));
-      if (statusOrder) return statusOrder;
-      return textValue(left, "project_name").localeCompare(textValue(right, "project_name"));
-    });
-  }, [financeDataPeriod, projectSearch, projects, requests, transactions]);
-
-  const projectPageCount = Math.max(1, Math.ceil(visibleProjects.length / TABLE_PAGE_SIZE));
-  const activeProjectPage = Math.min(projectPage, projectPageCount);
-  const visibleProjectRows = visibleProjects.slice(
-    (activeProjectPage - 1) * TABLE_PAGE_SIZE,
-    activeProjectPage * TABLE_PAGE_SIZE,
-  );
-  const workingRequestPageCount = Math.max(1, Math.ceil(requests.length / TABLE_PAGE_SIZE));
-  const activeWorkingRequestPage = Math.min(workingRequestPage, workingRequestPageCount);
-  const visibleWorkingRequests = requests.slice(
-    (activeWorkingRequestPage - 1) * TABLE_PAGE_SIZE,
-    activeWorkingRequestPage * TABLE_PAGE_SIZE,
-  );
-  const dailyFundRequestPageCount = Math.max(1, Math.ceil(dailyFundRequests.length / TABLE_PAGE_SIZE));
-  const activeDailyFundRequestPage = Math.min(dailyFundRequestPage, dailyFundRequestPageCount);
-  const visibleDailyFundRequests = dailyFundRequests.slice(
-    (activeDailyFundRequestPage - 1) * TABLE_PAGE_SIZE,
-    activeDailyFundRequestPage * TABLE_PAGE_SIZE,
-  );
-  const commissionPageCount = Math.max(1, Math.ceil(commissionPayables.length / TABLE_PAGE_SIZE));
-  const activeCommissionPage = Math.min(commissionPage, commissionPageCount);
-  const visibleCommissionPayables = commissionPayables.slice(
-    (activeCommissionPage - 1) * TABLE_PAGE_SIZE,
-    activeCommissionPage * TABLE_PAGE_SIZE,
-  );
-
-  const financeDataPeriodControl = (
-    <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
-      <span>Loaded activity</span>
-      <select
-        className="input mt-1"
-        value={financeDataPeriod}
-        onChange={(event) => changeFinanceDataPeriod(event.target.value as FinanceDataPeriod)}
-      >
-        <option value="month">Reporting month ({month})</option>
-        <option value="all">All time</option>
-      </select>
-    </label>
-  );
+    return [...filteredProjects].sort((left, right) =>
+      (latestApprovedActivity.get(textValue(right, "project_fund_id")) ?? 0) - (latestApprovedActivity.get(textValue(left, "project_fund_id")) ?? 0)
+      || textValue(right, "project_status").localeCompare(textValue(left, "project_status"))
+      || textValue(left, "project_name").localeCompare(textValue(right, "project_name")),
+    );
+  }, [projectScope, projectSearch, projects, transactions]);
 
   const renderProjects = () => (
     <Panel
-      title="Project Finance Monitoring"
-      detail={financeDataPeriod === "month" ? "All-time balances for active projects and projects with activity in the reporting month." : "All-time balances for every project fund."}
-      action={<div className="flex flex-wrap items-end justify-end gap-3"><div>{financeDataPeriodControl}</div><label className="block w-full max-w-sm text-[11px] font-medium text-[var(--color-text-primary)]"><span>Search projects</span><input className="input mt-1 w-full" value={projectSearch} onChange={(event) => { setProjectSearch(event.target.value); setProjectPage(1); }} placeholder="Search project, client, company, or quotation" /></label></div>}
-    >
-      {visibleProjectRows.length ? (
-        <div className="table-shell overflow-x-auto">
-          <table className="app-table w-full min-w-[1240px] text-left text-[11px]">
-            <thead>
-              <tr>
-                <th>Description</th>
-                <th>Quotation</th>
-                <th>Quotation Total</th>
-                <th>Total Direct Cost</th>
-                <th>Cash In</th>
-                <th>Cash Out</th>
-                <th>Project balance</th>
-                <th>Working Fund Due</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleProjectRows.map((project) => (
-                <tr key={textValue(project, "project_fund_id")} className="border-b border-[var(--color-border)] last:border-0">
-                  <td>
-                    <p className="font-semibold text-[var(--color-text-primary)]">{textValue(project, "project_name", "Project")}</p>
-                    <ClientCompanyNames className="mt-1 text-[10px] text-[var(--color-text-secondary)]" clientName={project.client_name} companyName={project.company_name} excludeNames={[textValue(project, "project_name", "Project")]} />
-                  </td>
-                  <td className="font-semibold text-[var(--color-text-primary)]">{textValue(project, "quotation_number", "—")}</td>
-                  <td className="font-semibold tabular-nums text-[var(--color-text-primary)]">{amount(project.total_quotation)}</td>
-                  <td className="font-semibold tabular-nums text-[var(--color-text-primary)]">{amount(project.total_direct_cost)}</td>
-                  <td className="font-semibold tabular-nums text-[var(--color-success-text)]">{amount(project.client_cash_in)}</td>
-                  <td className="font-semibold tabular-nums text-[var(--color-text-primary)]">{amount(project.cash_out)}</td>
-                  <td className={"font-semibold tabular-nums " + (numberValue(project, "available_balance") < 0 ? "text-[var(--color-danger-text)]" : "text-[var(--color-text-primary)]")}>{amount(project.available_balance)}</td>
-                  <td className={"font-semibold tabular-nums " + (numberValue(project, "outstanding_working_fund") ? "text-[var(--color-warning-text)]" : "text-[var(--color-success-text)]")}>{amount(project.outstanding_working_fund)}</td>
-                  <td className="whitespace-nowrap"><TableActions><ActionIcon label="Open breakdown" confirm={false} onClick={() => void openProject(project)}><ChevronRight size={15} aria-hidden="true" /></ActionIcon></TableActions></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <TablePagination page={activeProjectPage} pageCount={projectPageCount} total={visibleProjects.length} onPageChange={setProjectPage} label="Project Finance Monitoring pagination" />
+      title="Project Monitoring"
+      action={(
+        <div className="flex w-full flex-wrap items-end gap-3 sm:w-auto sm:justify-end">
+          <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
+            <span>Show</span>
+            <select className="input mt-1" value={projectScope} onChange={(event) => setProjectScope(event.target.value as "active" | "all")}>
+              <option value="active">Active or unsettled</option>
+              <option value="all">All projects</option>
+            </select>
+          </label>
+          <label className="block w-full text-[11px] font-medium text-[var(--color-text-primary)] sm:w-72"><span>Search projects</span><input className="input mt-1 w-full" value={projectSearch} onChange={(event) => setProjectSearch(event.target.value)} placeholder="Project, client, or quotation" /></label>
         </div>
-      ) : <EmptyState>{projectSearch.trim() ? "No projects match your search." : "No project funds are available for this organization."}</EmptyState>}
+      )}
+    >
+      {visibleProjects.length ? (
+        <FinanceTable
+          label="Project Monitoring"
+          rows={visibleProjects}
+          rowKey={(project) => textValue(project, "project_fund_id")}
+          minWidth={960}
+          columns={[
+            {
+              label: "Project",
+              card: "title",
+              cell: (project) => <EntryDescription title={textValue(project, "project_name", "Project")} lines={[textValue(project, "quotation_number"), compactDescription(project.client_name, project.company_name)]} />,
+            },
+            { label: "Quotation total", align: "right", cell: (project) => amount(project.total_quotation) },
+            { label: "Cash In", align: "right", cell: (project) => amount(project.client_cash_in) },
+            { label: "Still to collect", align: "right", cell: (project) => amount(projectMoney(project).toCollect) },
+            { label: "Cash Out", align: "right", cell: (project) => amount(project.cash_out) },
+            { label: "Project balance", align: "right", cell: (project) => <strong className={numberValue(project, "available_balance") < 0 ? "text-[var(--color-danger-text)]" : undefined}>{amount(project.available_balance)}</strong> },
+            { label: "Working Fund due", align: "right", cell: (project) => numberValue(project, "outstanding_working_fund") ? <span className="text-[var(--color-warning-text)]">{amount(project.outstanding_working_fund)}</span> : null },
+          ]}
+          actions={(project) => <RowButton label="Open" onClick={() => void openProject(project)} />}
+        />
+      ) : <EmptyState>{projectSearch.trim() ? "No projects match your search." : "No projects to show."}</EmptyState>}
     </Panel>
   );
 
@@ -2428,10 +2556,10 @@ export function FinanceRevisedWorkspace({
     });
 
     return (
-      <Panel title="Production payment forms" detail="Searchable history of the project forms submitted to Finance. Each form is one cashout batch.">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border)] px-5 py-3">
-          <p className="text-[11px] text-[var(--color-text-secondary)]">Open, download, or print the private PDF form.</p>
-          <label className="flex min-h-8 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-[11px] font-medium text-[var(--color-text-secondary)]">
+      <Panel
+        title="Production payment forms"
+        action={(
+          <label className="flex min-h-9 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-[11px] font-medium text-[var(--color-text-secondary)]">
             <Search size={13} aria-hidden="true" />
             <span className="sr-only">Search production payment forms</span>
             <input
@@ -2441,56 +2569,33 @@ export function FinanceRevisedWorkspace({
               className="w-44 border-0 bg-transparent p-0 text-[11px] text-[var(--color-text-primary)] outline-none"
             />
           </label>
-        </div>
+        )}
+      >
         {visibleForms.length ? (
-          <div className="table-shell overflow-x-auto">
-            <table className="app-table w-full min-w-[1000px] text-left text-[11px]">
-              <thead>
-                <tr>
-                  <th className="px-5 py-2">Control #</th>
-                  <th className="px-5 py-2">Project</th>
-                  <th className="px-5 py-2">Box Makers</th>
-                  <th className="px-5 py-2">Boxes</th>
-                  <th className="px-5 py-2 text-right">Total</th>
-                  <th className="px-5 py-2">Status</th>
-                  <th className="px-5 py-2">Submitted</th>
-                  <th className="px-5 py-2 text-right">PDF</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleForms.map((form) => {
-                  const formId = textValue(form, "id");
-                  const hasPdf = Boolean(textValue(form, "pdf_storage_path"));
-                  const status = textValue(form, "status", "unknown");
-                  return (
-                    <tr key={formId} className="border-t border-[var(--color-border)]">
-                      <td className="whitespace-nowrap px-5 py-3 font-semibold">{textValue(form, "control_number", "-")}</td>
-                      <td className="px-5 py-3">
-                        <p className="font-semibold">{textValue(form, "quotation_no", "Project")}</p>
-                        <p className="text-[10px] text-[var(--color-text-secondary)]">{textValue(form, "project_name")}</p>
-                      </td>
-                      <td className="px-5 py-3 text-center tabular-nums">{textValue(form, "box_maker_count", "0")}</td>
-                      <td className="px-5 py-3 text-center tabular-nums">{textValue(form, "item_count", "0")}</td>
-                      <td className="px-5 py-3 text-right font-semibold tabular-nums">{amount(form.total_requested)}</td>
-                      <td className="px-5 py-3">
-                        <span className="inline-flex rounded-full border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-2 py-0.5 text-[10px] font-medium">
-                          {status === "awaiting_finance" ? "Awaiting Finance" : titleCase(status)}
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap px-5 py-3 text-[var(--color-text-secondary)]">{dateLabel(form.requested_at)}</td>
-                      <td className="px-5 py-3"><TableActions>
-                        <div className="flex min-w-max justify-end gap-1.5">
-                          <ActionIcon label="Open" confirm={false} disabled={!hasPdf || paymentFormPdfBusyId === formId} onClick={() => void openProductionPaymentFormPdf(form)}><Eye size={15} aria-hidden="true" /></ActionIcon>
-                          <ActionIcon label="Download" confirm={false} disabled={!hasPdf || paymentFormPdfBusyId === formId} onClick={() => void openProductionPaymentFormPdf(form, { download: true })}><Download size={15} aria-hidden="true" /></ActionIcon>
-                          <ActionIcon label="Print" confirm={false} disabled={!hasPdf || paymentFormPdfBusyId === formId} onClick={() => void openProductionPaymentFormPdf(form, { print: true })}><Printer size={15} aria-hidden="true" /></ActionIcon>
-                        </div>
-                      </TableActions></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <FinanceTable
+            label="Production payment forms"
+            rows={visibleForms}
+            rowKey={(form) => textValue(form, "id")}
+            minWidth={900}
+            columns={[
+              { label: "Submitted", cell: (form) => dateLabel(form.requested_at) },
+              { label: "Payment form", card: "title", cell: (form) => <EntryDescription title={textValue(form, "control_number", "—")} lines={[compactDescription(form.quotation_no, form.project_name)]} /> },
+              { label: "Box Makers", cell: (form) => textValue(form, "box_maker_count", "0") },
+              { label: "Boxes", cell: (form) => textValue(form, "item_count", "0") },
+              { label: "Status", card: "status", cell: (form) => <FinanceStatus status={form.status} /> },
+              { label: "Total", align: "right", cell: (form) => amount(form.total_requested) },
+            ]}
+            actions={(form) => {
+              const disabled = !textValue(form, "pdf_storage_path") || paymentFormPdfBusyId === textValue(form, "id");
+              return (
+                <TableActions>
+                  <ActionIcon label="Open" confirm={false} disabled={disabled} onClick={() => void openProductionPaymentFormPdf(form)}><Eye size={15} aria-hidden="true" /></ActionIcon>
+                  <ActionIcon label="Download" confirm={false} disabled={disabled} onClick={() => void openProductionPaymentFormPdf(form, { download: true })}><Download size={15} aria-hidden="true" /></ActionIcon>
+                  <ActionIcon label="Print" confirm={false} disabled={disabled} onClick={() => void openProductionPaymentFormPdf(form, { print: true })}><Printer size={15} aria-hidden="true" /></ActionIcon>
+                </TableActions>
+              );
+            }}
+          />
         ) : (
           <EmptyState>{productionPaymentForms.length ? "No payment forms match your search." : "No Production payment forms have been submitted yet."}</EmptyState>
         )}
@@ -2499,53 +2604,47 @@ export function FinanceRevisedWorkspace({
   };
 
   const renderHistory = () => (
-    <div className="space-y-5">
-      <Panel
-        title="Transactions History"
-        action={<div className="flex flex-wrap items-end justify-end gap-3"><div>{financeDataPeriodControl}</div>{lastLoadedAt ? <p className="pb-2 text-[10px] text-[var(--color-text-secondary)]">Updated {timeLabel(lastLoadedAt) || "just now"}</p> : null}</div>}
-      >
-        <TransactionsHistoryTable
-          rows={filteredHistoryRows}
-          filters={historyFilters}
-          projects={projects}
-          actors={historyActorOptions}
-          canApprove={gm}
-          onFilterChange={(changes) => setHistoryFilters((current) => ({ ...current, ...changes }))}
-          onReview={(item) => {
-            if (item.kind === "transaction") {
-              setReviewTransaction(item.sourceRow);
-              setDecisionNote("");
-            } else if (item.kind === "working_request") {
-              setReviewRequest(item.sourceRow);
-              setApprovalAmount(textValue(item.sourceRow, "requested_amount"));
-              setDecisionNote("");
-            } else {
-              setReviewDailyFundRequest(item.sourceRow);
-              setApprovalAmount(textValue(item.sourceRow, "requested_amount"));
-              setDecisionNote("");
-            }
-          }}
-          onRevise={canOperate ? beginTransactionRevision : undefined}
-        />
-      </Panel>
-      {canOperate ? renderProductionPaymentFormHistory() : null}
+    <div className="space-y-4">
+      {canOperate ? (
+        <nav role="tablist" aria-label="History types" className="app-tabs overflow-x-auto border-b border-[var(--color-border)]">
+          {([["transactions", "Transactions"], ["payment_forms", "Payment forms"]] as const).map(([key, label]) => (
+            <button key={key} type="button" role="tab" aria-selected={historyTab === key} onClick={() => setHistoryTab(key)} className="app-tab whitespace-nowrap">{label}</button>
+          ))}
+        </nav>
+      ) : null}
+      {canOperate && historyTab === "payment_forms" ? renderProductionPaymentFormHistory() : (
+        <Panel title="Transactions History" action={financeDataPeriodControl}>
+          <TransactionsHistoryTable
+            rows={filteredHistoryRows}
+            filters={historyFilters}
+            projects={projects}
+            actors={historyActorOptions}
+            canApprove={gm}
+            onFilterChange={(changes) => setHistoryFilters((current) => ({ ...current, ...changes }))}
+            onOpen={(item) => {
+              if (item.kind === "transaction") setSelectedTransaction(item.sourceRow);
+              else if (item.kind === "working_request") void openRequest(item.sourceRow);
+              else setSelectedDailyHistoryRequest(item.sourceRow);
+            }}
+            onReview={(item) => {
+              if (item.kind === "transaction") openTransactionReview(item.sourceRow);
+              else if (item.kind === "working_request") openWorkingReview(item.sourceRow);
+              else openDailyReview(item.sourceRow);
+            }}
+            onRevise={canOperate ? beginTransactionRevision : undefined}
+          />
+        </Panel>
+      )}
     </div>
   );
 
   const renderApprovals = () => {
-    const pendingTransactions = transactions.filter((transaction) => textValue(transaction, "status") === "pending");
-    const pendingRequests = requests.filter((request) => textValue(request, "status") === "pending");
-    const pendingDailyFundRequests = dailyFundRequests.filter((request) => textValue(request, "status") === "pending");
-    const pendingItems = buildApprovalItems(pendingTransactions, pendingRequests, pendingDailyFundRequests);
-    const transactionCounts = {
+    const approvalCounts: Record<ApprovalTab, number> = {
+      all: pendingItems.length,
       cash_in: pendingItems.filter((item) => item.bucket === "cash_in").length,
       cash_out: pendingItems.filter((item) => item.bucket === "cash_out").length,
       working_funds: pendingItems.filter((item) => item.bucket === "working_funds").length,
       daily_fund: pendingItems.filter((item) => item.bucket === "daily_fund").length,
-    };
-    const approvalCounts: Record<ApprovalTab, number> = {
-      all: pendingItems.length,
-      ...transactionCounts,
     };
     const visibleItems = approvalTab === "all"
       ? pendingItems
@@ -2557,15 +2656,6 @@ export function FinanceRevisedWorkspace({
       { key: "working_funds", label: "Working Funds" },
       { key: "daily_fund", label: "Daily Fund" },
     ];
-    const approvalTitle = approvalTab === "cash_in"
-      ? "Pending Cash In"
-      : approvalTab === "cash_out"
-        ? "Pending Cash Out"
-        : approvalTab === "working_funds"
-          ? "Pending Working Fund activity"
-          : approvalTab === "daily_fund"
-            ? "Pending Daily Fund activity"
-          : "Pending Finance approvals";
 
     return (
       <div className="space-y-5">
@@ -2578,19 +2668,20 @@ export function FinanceRevisedWorkspace({
             </button>;
           })}
         </nav>
-        <Panel title={approvalTitle} detail="All approval types use one queue. Pending rows do not change a balance until the GM approves them.">
+        <Panel title="Waiting for GM approval">
           <ApprovalTable
             items={visibleItems}
             canReview={gm}
-            onTransactionReview={(transaction) => { setReviewTransaction(transaction); setDecisionNote(""); }}
-            onWorkingReview={(request) => { setReviewRequest(request); setApprovalAmount(textValue(request, "requested_amount")); setDecisionNote(""); }}
-            onDailyReview={(request) => { setReviewDailyFundRequest(request); setApprovalAmount(textValue(request, "requested_amount")); setDecisionNote(""); }}
+            onTransactionReview={openTransactionReview}
+            onWorkingReview={openWorkingReview}
+            onDailyReview={openDailyReview}
           />
         </Panel>
       </div>
     );
   };
 
+  const expenseCategoryNames = categories.filter((category) => textValue(category, "direction") === "expense").map((category) => textValue(category, "name"));
   const selectedCostingGroups = groupCostingLines(costingLines);
   const selectedCostingTotal = costingLines.length
     ? numberValue(costingLines[0], "total_direct_cost")
@@ -2699,12 +2790,7 @@ export function FinanceRevisedWorkspace({
         : [...new Set([...current.boxMakerRequestIds, ...form.requestIds])],
     }));
   };
-  const selectedWorkingFundRequest = selectedTransaction
-    ? requests.find((request) => textValue(request, "id") === textValue(selectedTransaction, "working_fund_request_id"))
-    : null;
-  const selectedDailyFundRequest = selectedTransaction
-    ? dailyFundRequests.find((request) => textValue(request, "id") === textValue(selectedTransaction, "daily_fund_request_id"))
-    : null;
+  const selectedMovement = historyTransactionMovement(selectedTransaction ?? {}, textValue(selectedTransaction, "project_name", "Project"));
   const voidTransactionKind = textValue(voidTransaction, "transaction_kind");
   const isVoidingCapitalContribution = voidTransactionKind === "capital_contribution";
   const isVoidingCapitalTransfer = voidTransactionKind === "capital_to_working";
@@ -2728,7 +2814,8 @@ export function FinanceRevisedWorkspace({
         ? "Reverse transfer"
       : "Reverse transaction";
 
-  if (loading && !snapshot && !projects.length && !transactions.length && !requests.length) {
+  const periodLoaded = loadedPeriod === (financeDataPeriod === "all" ? "all" : month) && snapshotMonth === month;
+  if (loading && !loadedPeriod) {
     return <LoadingState variant="section" label="Loading Accounting & Finance..." />;
   }
 
@@ -2737,10 +2824,69 @@ export function FinanceRevisedWorkspace({
       {notice ? <NotificationDialog message={notice} title="Finance update" tone="success" primaryLabel="Close" close={() => setNotice(null)} /> : null}
       {error ? <NotificationDialog message={error} title="Finance error" tone="error" primaryLabel="Close" close={() => setError(null)} /> : null}
 
-      {tab === "dashboard" ? renderDashboard() : tab === "funds" ? renderFunds() : tab === "daily_fund" ? renderDailyFund() : tab === "transactions" ? renderTransactions() : tab === "requests" ? renderRequests() : tab === "approvals" ? renderApprovals() : tab === "projects" ? renderProjects() : tab === "commissions" ? renderCommissions() : renderHistory()}
+      <ConfirmationDialog
+        open={Boolean(confirmAction)}
+        title={confirmAction?.title}
+        description={confirmAction?.description}
+        confirmLabel={confirmAction?.confirmLabel}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() => { const action = confirmAction; setConfirmAction(null); action?.run(); }}
+      />
+
+      {!periodLoaded && !loading ? (
+        <Panel title="Finance data could not be loaded">
+          <div className="space-y-3 p-4 text-[12px] sm:p-5">
+            <p className="text-[var(--color-text-secondary)]">Nothing was changed. Try again to see the latest numbers.</p>
+            <button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => void load()}><RefreshCw size={14} /> Try again</button>
+          </div>
+        </Panel>
+      ) : tab === "dashboard" ? renderDashboard() : tab === "funds" ? renderFunds() : tab === "daily_fund" ? renderDailyFund() : tab === "transactions" ? renderTransactions() : tab === "requests" ? renderRequests() : tab === "approvals" ? renderApprovals() : tab === "projects" ? renderProjects() : tab === "commissions" ? renderCommissions() : renderHistory()}
+
+      {selectedProject ? <Modal title={textValue(selectedProject, "project_name", "Project")} close={() => setSelectedProject(null)} wide dismissible>
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--color-text-secondary)]">
+              <FinanceStatus status={selectedProject.project_status} />
+              <span>{compactDescription(selectedProject.quotation_number, selectedProject.client_name, selectedProject.company_name)}</span>
+            </div>
+            <button type="button" className="button-secondary inline-flex items-center gap-2 text-[11px]" onClick={() => void generateProjectPdf()} disabled={saving || detailLoading || Boolean(costingError) || !projectEntries || Boolean(entriesError)}><Download size={14} /> Generate PDF</button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <MetricCard><Metric label="Still to collect" value={amount(projectMoney(selectedProject).toCollect)} detail={projectMoney(selectedProject).overpaid ? `Client paid ${amount(projectMoney(selectedProject).overpaid)} more than the quotation.` : `Quotation ${amount(selectedProject.total_quotation)} less Cash In ${amount(selectedProject.client_cash_in)}.`} /></MetricCard>
+            <MetricCard><Metric label="Project balance" value={amount(selectedProject.available_balance)} detail="All money in, less all money out." tone={numberValue(selectedProject, "available_balance") < 0 ? "negative" : "positive"} /></MetricCard>
+          </div>
+          {numberValue(selectedProject, "working_fund_support") || numberValue(selectedProject, "outstanding_working_fund") ? (
+            <p className="text-[12px] text-[var(--color-text-secondary)]">
+              Working Funds received <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.working_fund_support)}</strong>
+              <span className="mx-2" aria-hidden="true">·</span>
+              Repaid <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.working_fund_repaid)}</strong>
+              <span className="mx-2" aria-hidden="true">·</span>
+              Still due <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.outstanding_working_fund)}</strong>
+            </p>
+          ) : null}
+          <div>
+            <nav role="tablist" aria-label="Project details" className="app-tabs overflow-x-auto border-b border-[var(--color-border)]">
+              {([["transactions", "Transactions"], ["costing", "Costing"]] as const).map(([key, label]) => (
+                <button key={key} type="button" role="tab" aria-selected={projectTab === key} onClick={() => setProjectTab(key)} className="app-tab whitespace-nowrap">{label}</button>
+              ))}
+            </nav>
+            <div className="overflow-hidden rounded-b-lg border border-t-0 border-[var(--color-border)]">
+              {projectTab === "transactions" ? (
+                entriesError ? <div className="space-y-3 p-4 text-[12px]"><p className="text-[var(--color-danger-text)]">The transactions could not be loaded.</p><p className="text-[var(--color-text-secondary)]">{friendlyMessage(entriesError)}</p><button type="button" className="button-secondary" onClick={() => void load()} disabled={loading}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Try again</button></div>
+                  : projectEntries ? <ActivityTable transactions={projectEntries} view="project" {...activityTableProps} />
+                    : <LoadingState variant="section" label="Loading transactions..." />
+              ) : detailLoading ? <LoadingState variant="section" label="Loading submitted costing..." />
+                : costingError ? <div className="space-y-3 p-4 text-[12px]"><p className="text-[var(--color-danger-text)]">The costing breakdown could not be loaded, so PDF export is disabled.</p><p className="text-[var(--color-text-secondary)]">{friendlyMessage(costingError)}</p><button type="button" className="button-secondary" onClick={() => void loadCosting(selectedProject)}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry costing</button></div>
+                  : costingLines.length ? <CostingTable groups={selectedCostingGroups} total={selectedCostingTotal} />
+                    : <EmptyState>No submitted direct-cost lines are available for this quotation.</EmptyState>}
+            </div>
+          </div>
+        </div>
+      </Modal> : null}
 
       {dialog === "cash_in" ? <Modal title={revisionSource ? "Correct and resubmit Cash In" : "Record project Cash In"} close={closeTransactionDialog}>
-        <form className="grid gap-3 sm:grid-cols-2" onSubmit={handleCashIn}>
+        <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={handleCashIn}>
+          {revisionSource && textValue(revisionSource, "decision_note") ? <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px] sm:col-span-2"><p className="font-semibold text-[var(--color-warning-text)]">GM revision note</p><p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--color-text-primary)]">{textValue(revisionSource, "decision_note")}</p></div> : null}
           <label className="block text-[11px] font-medium text-[var(--color-text-primary)] sm:col-span-2"><span>Project</span><SearchableSelect options={cashInProjectOptions} value={cashIn.projectId} onChange={(value) => setCashIn((current) => ({ ...current, projectId: value }))} placeholder={cashInProjectOptions.length ? "Select project" : "No projects available"} searchPlaceholder="Search project, client, or quotation" noResultsLabel="No matching project found." ariaLabel="Cash In project" required clearable={false} disabled={!cashInProjectOptions.length} className="mt-1" /></label>
           <label className="block text-[11px] font-medium text-[var(--color-text-primary)] sm:col-span-2">
             <span>Cash In category</span>
@@ -2766,14 +2912,14 @@ export function FinanceRevisedWorkspace({
           {cashIn.projectId ? <BalancePreview currentLabel="Current project balance" current={cashInCurrentBalance} afterLabel="Balance after Cash In" after={cashInAfterBalance} /> : null}
           <Field label="Reference" value={cashIn.reference} onChange={(value) => setCashIn((current) => ({ ...current, reference: value }))} placeholder="Receipt or collection reference" />
           <Field label="Note" value={cashIn.note} onChange={(value) => setCashIn((current) => ({ ...current, note: value }))} placeholder="Optional detail" />
-          <div className="sm:col-span-2"><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Receipt image</span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose Cash In receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={cashIn.receiptFile ? [cashIn.receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB."); return; } setCashIn((current) => ({ ...current, receiptFile: file })); }} /></div>
-          {revisionSource && textValue(revisionSource, "decision_note") ? <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px] sm:col-span-2"><p className="font-semibold text-[var(--color-warning-text)]">GM revision note</p><p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--color-text-primary)]">{textValue(revisionSource, "decision_note")}</p></div> : null}
+          <div className="sm:col-span-2"><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Receipt image (required)</span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose Cash In receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={cashIn.receiptFile ? [cashIn.receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB."); return; } setCashIn((current) => ({ ...current, receiptFile: file })); }} /></div>
           <div className="flex justify-end gap-2 sm:col-span-2"><button type="button" className="button-secondary" onClick={closeTransactionDialog}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving}><ArrowDownToLine size={15} /> {revisionSource ? "Resubmit Cash In" : "Submit Cash In"}</button></div>
         </form>
       </Modal> : null}
 
       {dialog === "cash_out" && !commissionRevisionSource ? <Modal dataSize={cashOut.source === "box_maker"} title={cashOut.source === "box_maker" ? "Box Maker cashout" : revisionSource ? "Correct and resubmit Cash Out" : "Record Cash Out"} detail={cashOut.source === "box_maker" ? "Select complete submitted payment forms from one project. The transaction date is always today." : undefined} close={closeTransactionDialog}>
-        <form className="grid gap-3 sm:grid-cols-2" onSubmit={handleCashOut}>
+        <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={handleCashOut}>
+          {revisionSource && textValue(revisionSource, "decision_note") ? <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px] sm:col-span-2"><p className="font-semibold text-[var(--color-warning-text)]">GM revision note</p><p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--color-text-primary)]">{textValue(revisionSource, "decision_note")}</p></div> : null}
           <div className="sm:col-span-2">
             <span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Cash Out source</span>
             <div className="mt-1 grid grid-cols-3 gap-2" role="group" aria-label="Cash Out source">
@@ -2818,9 +2964,6 @@ export function FinanceRevisedWorkspace({
                   disabled={saving || !boxMakerCashoutProjectOptions.length}
                   className="mt-1"
                 />
-                <span className="mt-1 block text-[10px] font-normal text-[var(--color-text-secondary)]">
-                  Only projects with submitted payment forms awaiting cashout are listed.
-                </span>
               </label>
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-[11px]">
                 <span className="text-[var(--color-text-secondary)]">Submitted payment forms awaiting cashout</span>
@@ -2830,9 +2973,9 @@ export function FinanceRevisedWorkspace({
                     : "No forms selected"}
                 </span>
               </div>
-              <p className="text-[11px] leading-5 text-[var(--color-text-secondary)]">Select complete payment forms from one project. Finance pays the entire submitted form; individual lines cannot be cashed out separately. Finance can cash out on any day.</p>
+              <BalancePreview currentLabel="Daily Fund now" current={numberValue(dailySnapshot, "daily_fund_balance")} afterLabel="After cashout" after={numberValue(dailySnapshot, "daily_fund_balance") - selectedBoxMakerCashoutTotal} />
               <div>
-                <span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Cashout receipt image</span>
+                <span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Cashout receipt image (required)</span>
                 <FileUploadControl
                   accept="image/jpeg,image/png,image/webp"
                   ariaLabel="Choose Box Maker cashout receipt image"
@@ -2848,65 +2991,30 @@ export function FinanceRevisedWorkspace({
                     setCashOut((current) => ({ ...current, receiptFile: file }));
                   }}
                 />
-                <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">Required so Finance can keep the proof of this batch payment.</p>
               </div>
               {visibleBoxMakerPaymentFormGroups.length ? (
                 <div className="table-shell max-h-[390px] overflow-auto">
-                  <table className="app-table w-full min-w-[1180px] text-left text-[11px]">
-                    <thead className="sticky top-0 z-10">
-                      <tr>
-                        <th className="px-3 py-2">Select</th>
-                        <th className="px-3 py-2">Control #</th>
-                        <th className="px-3 py-2">Project</th>
-                        <th className="px-3 py-2">Box Makers</th>
-                        <th className="px-3 py-2">Boxes</th>
-                        <th className="px-3 py-2 text-right">Total</th>
-                        <th className="px-3 py-2">Status</th>
-                        <th className="px-3 py-2">PDF</th>
-                        <th className="px-3 py-2">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visibleBoxMakerPaymentFormGroups.map((form) => {
-                        const checked = form.requestIds.every((requestId) => cashOut.boxMakerRequestIds.includes(requestId));
-                        const pdfRow = form.lines[0];
-                        const makers = [...new Set(form.lines.map((line) => textValue(line, "box_maker_name")))].filter(Boolean).join(", ");
-                        const boxes = [...new Set(form.lines.map((line) => textValue(line, "box_name")))].filter(Boolean).join(", ");
-                        return (
-                          <tr key={form.key} className="border-t border-[var(--color-border)] align-top">
-                            <td className="px-3 py-3">
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => toggleBoxMakerCashoutForm(form)}
-                                aria-label={`Select ${form.controlNumber || "Box Maker payment form"}`}
-                              />
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-3 font-semibold">{form.controlNumber || "-"}</td>
-                            <td className="px-3 py-3"><p className="font-semibold">{form.quotationNo}</p><p className="text-[10px] text-[var(--color-text-secondary)]">{form.projectName}</p></td>
-                            <td className="max-w-48 px-3 py-3">{makers || "-"}</td>
-                            <td className="max-w-56 px-3 py-3">{boxes || "-"}<span className="block text-[10px] text-[var(--color-text-secondary)]">{form.itemCount} box line{form.itemCount === 1 ? "" : "s"}</span></td>
-                            <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums">{amount(form.totalRequested)}</td>
-                            <td className="whitespace-nowrap px-3 py-3 text-[var(--color-text-secondary)]">{form.paymentFormStatus === "awaiting_finance" ? "Awaiting Finance" : titleCase(form.paymentFormStatus)}</td>
-                            <td className="px-3 py-3"><TableActions>
-                              {form.pdfStoragePath ? (
-                                <div className="flex min-w-max gap-1.5">
-                                  <ActionIcon label="Open" confirm={false} disabled={paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(pdfRow)}><Eye size={15} aria-hidden="true" /></ActionIcon>
-                                  <ActionIcon label="Download" confirm={false} disabled={paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(pdfRow, { download: true })}><Download size={15} aria-hidden="true" /></ActionIcon>
-                                  <ActionIcon label="Print" confirm={false} disabled={paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(pdfRow, { print: true })}><Printer size={15} aria-hidden="true" /></ActionIcon>
-                                </div>
-                              ) : <span className="text-[var(--color-text-tertiary)]">Not attached</span>}
-                            </TableActions></td>
-                            <td className="px-3 py-3"><TableActions>
-                              {form.paymentFormId ? (
-                                <ActionIcon label="Return for revision" confirm={false} disabled={saving} onClick={() => { setPaymentFormToReturn(pdfRow); setPaymentFormReturnNote(""); }}><RotateCcw size={15} aria-hidden="true" /></ActionIcon>
-                              ) : <span className="text-[var(--color-text-tertiary)]">-</span>}
-                            </TableActions></td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                  <FinanceTable
+                    label="Payment forms awaiting cashout"
+                    rows={visibleBoxMakerPaymentFormGroups}
+                    rowKey={(form) => form.key}
+                    minWidth={820}
+                    columns={[
+                      { label: "Select", card: "status", cell: (form) => <input type="checkbox" className="size-4" checked={form.requestIds.every((requestId) => cashOut.boxMakerRequestIds.includes(requestId))} onChange={() => toggleBoxMakerCashoutForm(form)} aria-label={`Select ${form.controlNumber || "Box Maker payment form"}`} /> },
+                      { label: "Payment form", card: "title", cell: (form) => <EntryDescription title={form.controlNumber || "Payment form"} lines={[dateLabel(form.requestedAt)]} /> },
+                      { label: "Box Makers", cell: (form) => [...new Set(form.lines.map((line) => textValue(line, "box_maker_name")))].filter(Boolean).join(", ") || null },
+                      { label: "Boxes", cell: (form) => <>{[...new Set(form.lines.map((line) => textValue(line, "box_name")))].filter(Boolean).join(", ") || "—"}<span className="block text-[11px] text-[var(--color-text-secondary)]">{form.itemCount} box line{form.itemCount === 1 ? "" : "s"}</span></> },
+                      { label: "Total", align: "right", cell: (form) => <strong>{amount(form.totalRequested)}</strong> },
+                    ]}
+                    actions={(form) => (
+                      <TableActions>
+                        <ActionIcon label="Open" confirm={false} disabled={!form.pdfStoragePath || paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(form.lines[0])}><Eye size={15} aria-hidden="true" /></ActionIcon>
+                        <ActionIcon label="Download" confirm={false} disabled={!form.pdfStoragePath || paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(form.lines[0], { download: true })}><Download size={15} aria-hidden="true" /></ActionIcon>
+                        <ActionIcon label="Print" confirm={false} disabled={!form.pdfStoragePath || paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(form.lines[0], { print: true })}><Printer size={15} aria-hidden="true" /></ActionIcon>
+                        <ActionIcon label="Return for revision" confirm={false} disabled={saving || !form.paymentFormId} onClick={() => { setPaymentFormToReturn(form.lines[0]); setPaymentFormReturnNote(""); }}><RotateCcw size={15} aria-hidden="true" /></ActionIcon>
+                      </TableActions>
+                    )}
+                  />
                 </div>
               ) : (
                 <EmptyState>
@@ -2915,7 +3023,7 @@ export function FinanceRevisedWorkspace({
                     : "Select a project to view its submitted payment forms."}
                 </EmptyState>
               )}
-              <p className="text-[11px] text-[var(--color-text-secondary)]">Cashout date: <span className="font-medium text-[var(--color-text-primary)]">{dateLabel(localDate())}</span>. Finance can cash out on any day.</p>
+              <p className="text-[11px] text-[var(--color-text-secondary)]">Cashout date: <span className="font-medium text-[var(--color-text-primary)]">{dateLabel(localDate())}</span>. Each form is paid in full.</p>
             </div>
           ) : (
             <>
@@ -2943,12 +3051,11 @@ export function FinanceRevisedWorkspace({
               <Field label="Cash Out date" value={cashOut.date} onChange={(value) => setCashOut((current) => ({ ...current, date: value }))} type="date" required />
               {cashOut.source === "project" && cashOut.projectId ? <BalancePreview currentLabel="Current project balance" current={cashOutCurrentBalance} afterLabel="Balance after Cash Out" after={cashOutAfterBalance} /> : null}
               {cashOut.source === "non_project" ? <BalancePreview currentLabel="Current Daily Fund balance" current={cashOutCurrentBalance} afterLabel="Balance after Cash Out" after={cashOutAfterBalance} /> : null}
-              <div className="sm:col-span-2"><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Receipt image</span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose Cash Out receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={cashOut.receiptFile ? [cashOut.receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB."); return; } setCashOut((current) => ({ ...current, receiptFile: file })); }} /></div>
+              <div className="sm:col-span-2"><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Receipt image (required)</span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose Cash Out receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={cashOut.receiptFile ? [cashOut.receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB."); return; } setCashOut((current) => ({ ...current, receiptFile: file })); }} /></div>
             </>
           )}
           <Field label="Reference" value={cashOut.reference} onChange={(value) => setCashOut((current) => ({ ...current, reference: value }))} placeholder={cashOut.source === "box_maker" ? "Cashout reference (optional if note is filled)" : "Voucher or receipt reference"} />
           <div className="sm:col-span-2"><TextArea label="Note" value={cashOut.note} onChange={(value) => setCashOut((current) => ({ ...current, note: value }))} placeholder={cashOut.source === "box_maker" ? "Required when no reference is provided" : "What is this Cash Out for?"} /></div>
-          {revisionSource && textValue(revisionSource, "decision_note") ? <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px] sm:col-span-2"><p className="font-semibold text-[var(--color-warning-text)]">GM revision note</p><p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--color-text-primary)]">{textValue(revisionSource, "decision_note")}</p></div> : null}
           <div className="flex justify-end gap-2 sm:col-span-2"><button type="button" className="button-secondary" onClick={closeTransactionDialog}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving || (cashOut.source === "box_maker" && (!cashOut.boxMakerRequestIds.length || !cashOut.receiptFile))}><ArrowUpFromLine size={15} /> {cashOut.source === "box_maker" ? "Cash out selected forms" : revisionSource ? "Resubmit Cash Out" : "Submit Cash Out"}</button></div>
         </form>
       </Modal> : null}
@@ -2979,12 +3086,12 @@ export function FinanceRevisedWorkspace({
 
       {dialog === "cash_out" && commissionRevisionSource ? <Modal title="Correct and resubmit commission payout" detail="Update the payout date, reference, or note. The project and amount remain tied to the approved commission allocation." close={closeTransactionDialog}>
         <form className="space-y-4" onSubmit={handleCashOut}>
+          {revisionSource && textValue(revisionSource, "decision_note") ? <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px]"><p className="font-semibold text-[var(--color-warning-text)]">GM revision note</p><p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--color-text-primary)]">{textValue(revisionSource, "decision_note")}</p></div> : null}
           <div className="grid gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 sm:grid-cols-3"><Metric label="Project" value={transactionSourceLabel(revisionSource ?? {})} /><Metric label="Expense type" value="Commission payout" /><Metric label="Commission amount" value={amount(cashOut.amount)} /></div>
           <Field label="Cash Out date" value={cashOut.date} onChange={(value) => setCashOut((current) => ({ ...current, date: value }))} type="date" required />
           <Field label="Reference" value={cashOut.reference} onChange={(value) => setCashOut((current) => ({ ...current, reference: value }))} placeholder="Voucher or receipt reference" />
           <TextArea label="Note" value={cashOut.note} onChange={(value) => setCashOut((current) => ({ ...current, note: value }))} placeholder="What should be corrected?" />
-          <div><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Replacement receipt image</span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose replacement commission receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={cashOut.receiptFile ? [cashOut.receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB."); return; } setCashOut((current) => ({ ...current, receiptFile: file })); }} /></div>
-          {revisionSource && textValue(revisionSource, "decision_note") ? <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px]"><p className="font-semibold text-[var(--color-warning-text)]">GM revision note</p><p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--color-text-primary)]">{textValue(revisionSource, "decision_note")}</p></div> : null}
+          <div><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Replacement receipt image (required)</span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose replacement commission receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={cashOut.receiptFile ? [cashOut.receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB."); return; } setCashOut((current) => ({ ...current, receiptFile: file })); }} /></div>
           <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={closeTransactionDialog}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving}><ArrowUpFromLine size={15} /> Resubmit commission payout</button></div>
         </form>
       </Modal> : null}
@@ -3047,7 +3154,7 @@ export function FinanceRevisedWorkspace({
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <Metric label="Project" value={textValue(selectedCommission, "project_name", "—")} />
             <Metric label="Recipient" value={textValue(selectedCommission, "recipient_name", "—")} />
-            <Metric label="Role" value={titleCase(selectedCommission.allocation_role)} />
+            <Metric label="Role" value={commissionRoleLabel(selectedCommission.allocation_role)} />
             <Metric label="Quotation total" value={amount(selectedCommission.total_quotation)} />
             <Metric label="Client Cash In" value={amount(selectedCommission.client_cash_in)} tone="positive" />
             <Metric label="Project balance" value={amount(selectedCommission.project_balance)} />
@@ -3055,36 +3162,23 @@ export function FinanceRevisedWorkspace({
           </div>
           <div className="grid gap-3 sm:grid-cols-2"><Field label="Payout date" value={commissionForm.date} onChange={(value) => setCommissionForm((current) => ({ ...current, date: value }))} type="date" required /><Field label="Reference" value={commissionForm.reference} onChange={(value) => setCommissionForm((current) => ({ ...current, reference: value }))} placeholder="Optional voucher/reference" /></div>
           <TextArea label="Note" value={commissionForm.note} onChange={(value) => setCommissionForm((current) => ({ ...current, note: value }))} placeholder="Optional commission payout note" />
-          <div><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Receipt image</span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose commission payout receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={commissionForm.receiptFile ? [commissionForm.receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB."); return; } setCommissionForm((current) => ({ ...current, receiptFile: file })); }} /></div>
+          <div><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Receipt image (required)</span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose commission payout receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={commissionForm.receiptFile ? [commissionForm.receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB."); return; } setCommissionForm((current) => ({ ...current, receiptFile: file })); }} /></div>
           <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setSelectedCommission(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary" disabled={saving}><Send size={14} className="button-icon" aria-hidden="true" />Submit for GM approval</button></div>
         </form>
       </Modal> : null}
 
-      {dialog === "capital" ? <Modal title="Add Capital Funds" detail="Record owner investment. The GM action posts immediately to the Capital Funds ledger." close={() => setDialog(null)}>
-        <form className="grid gap-4" onSubmit={handleCapital}>
-          <Field label="Amount" value={capitalForm.amount} onChange={(value) => setCapitalForm((current) => ({ ...current, amount: value }))} type="number" min="0.01" step="0.01" required />
-          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setDialog(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary" disabled={saving}><Plus size={14} className="button-icon" aria-hidden="true" />Add Capital Funds</button></div>
-        </form>
-      </Modal> : null}
-
-      {dialog === "transfer" ? <Modal title="Transfer Capital to Working Funds" detail="This transfer reduces Capital Funds and increases Working Funds by the same amount." close={() => setDialog(null)}>
-        <form className="grid gap-4" onSubmit={handleWorkingTransfer}>
-          <div className="rounded-lg border border-[var(--color-accent-border)] bg-[var(--color-accent-subtle)] px-4 py-5 text-center"><p className="text-[10px] font-semibold uppercase tracking-[.08em] text-[var(--color-accent-text)]">Available Capital Funds</p><p className="mt-2 text-[28px] font-bold tracking-tight text-[var(--color-accent-text)]">{amount(currentFundBalances?.capital_funds)}</p></div>
-          <Field label="Transfer amount" value={workingForm.amount} onChange={(value) => setWorkingForm((current) => ({ ...current, amount: value }))} type="number" min="0.01" max={String(numberValue(currentFundBalances, "capital_funds"))} step="0.01" required />
-          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setDialog(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary" disabled={saving}><ArrowRightLeft size={14} className="button-icon" aria-hidden="true" />Transfer funds</button></div>
-        </form>
-      </Modal> : null}
-
-      {dialog === "return_capital" ? <Modal title="Return Working Funds to Capital Funds" detail="Return a chosen amount from the available Working Funds balance to Capital Funds." close={() => setDialog(null)}>
-        <form className="grid gap-4" onSubmit={handleWorkingReturn}>
-          <div className="rounded-lg border border-[var(--color-accent-border)] bg-[var(--color-accent-subtle)] px-4 py-5 text-center"><p className="text-[10px] font-semibold uppercase tracking-[.08em] text-[var(--color-accent-text)]">Available Working Funds</p><p className="mt-2 text-[28px] font-bold tracking-tight text-[var(--color-accent-text)]">{amount(currentFundBalances?.working_funds)}</p></div>
-          <Field label="Return amount" value={returnCapitalForm.amount} onChange={(value) => setReturnCapitalForm((current) => ({ ...current, amount: value }))} type="number" min="0.01" max={String(numberValue(currentFundBalances, "working_funds"))} step="0.01" required />
-          <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setDialog(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary" disabled={saving}><Undo2 size={14} className="button-icon" aria-hidden="true" />Return funds</button></div>
+      {fundMove ? <Modal title={fundMove.title} close={() => setDialog(null)}>
+        <form className="grid grid-cols-1 gap-4 sm:grid-cols-2" onSubmit={submitFundMove}>
+          <BalancePreview currentLabel={fundMove.balanceLabel} current={fundMove.balance} afterLabel={fundMove.afterLabel} after={fundMove.balance + fundMove.direction * (Number(fundForm.amount) || 0)} />
+          <Field label="Amount" value={fundForm.amount} onChange={(value) => setFundForm((current) => ({ ...current, amount: value }))} type="number" min="0.01" step="0.01" required />
+          <Field label="Reference (optional)" value={fundForm.reference} onChange={(value) => setFundForm((current) => ({ ...current, reference: value }))} placeholder="Bank or voucher reference" maxLength={160} />
+          <div className="sm:col-span-2"><TextArea label="Note (required)" value={fundForm.note} onChange={(value) => setFundForm((current) => ({ ...current, note: value }))} placeholder="Why is this money being moved?" required maxLength={2000} /></div>
+          <div className="flex justify-end gap-2 sm:col-span-2"><button type="button" className="button-secondary" onClick={() => setDialog(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary" disabled={saving}>{fundMove.icon}{fundMove.action}</button></div>
         </form>
       </Modal> : null}
 
       {dialog === "daily_request" ? <Modal title="Request Daily Fund" detail="Request a non-project expense budget. GM approval transfers the approved amount from Working Funds into Daily Fund." close={() => setDialog(null)}>
-        <form className="grid gap-3 sm:grid-cols-2" onSubmit={submitDailyFundRequest}>
+        <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={submitDailyFundRequest}>
           <Field label="Requested amount" value={dailyFundForm.amount} onChange={(value) => setDailyFundForm((current) => ({ ...current, amount: value }))} type="number" min="0.01" step="0.01" required />
           <Field label="Fund date" value={dailyFundForm.date} onChange={(value) => setDailyFundForm((current) => ({ ...current, date: value }))} type="date" required />
           <div className="sm:col-span-2"><Field label="Purpose" value={dailyFundForm.purpose} onChange={(value) => setDailyFundForm((current) => ({ ...current, purpose: value }))} placeholder="Daily office and operating expenses" required /></div>
@@ -3105,9 +3199,9 @@ export function FinanceRevisedWorkspace({
           <div className="grid gap-3 sm:grid-cols-2"><label className="block text-[11px] font-medium text-[var(--color-text-primary)]"><span>Project</span><SearchableSelect options={openProjectOptions} value={requestForm.projectId} onChange={(value) => setRequestForm((current) => ({ ...current, projectId: value }))} placeholder={openProjectOptions.length ? "Select project" : "No open projects available"} searchPlaceholder="Search project, client, or quotation" noResultsLabel="No matching project found." ariaLabel="Working Funds project" required clearable={false} disabled={!openProjectOptions.length} className="mt-1" /></label><Field label="Purpose" value={requestForm.purpose} onChange={(value) => setRequestForm((current) => ({ ...current, purpose: value }))} placeholder="Materials needed to continue..." required /></div>
           <TextArea label="Request note" value={requestForm.note} onChange={(value) => setRequestForm((current) => ({ ...current, note: value }))} placeholder="Optional context for the GM" />
           <div className="rounded-lg border border-[var(--color-border)]">
-            <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2"><p className="text-[11px] font-semibold text-[var(--color-text-primary)]">Expense breakdown</p><button type="button" className="button-secondary inline-flex items-center gap-1 text-[10px]" onClick={() => setRequestForm((current) => ({ ...current, lines: [...current.lines, { description: "", category: "Project expense", amount: "" }] }))}><Plus size={13} /> Add line</button></div>
+            <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2"><p className="text-[11px] font-semibold text-[var(--color-text-primary)]">Expense breakdown</p><button type="button" className="button-secondary inline-flex items-center gap-1 text-[10px]" onClick={() => setRequestForm((current) => ({ ...current, lines: [...current.lines, { description: "", category: "", amount: "" }] }))}><Plus size={13} /> Add line</button></div>
             <div className="space-y-2 p-3">
-              {requestForm.lines.map((line, index) => <div key={index} className="grid gap-2 sm:grid-cols-[1fr_170px_140px_auto]"><input className="input" value={line.description} onChange={(event) => setRequestForm((current) => ({ ...current, lines: current.lines.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item) }))} placeholder="Expense description" required /><input className="input" value={line.category} onChange={(event) => setRequestForm((current) => ({ ...current, lines: current.lines.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item) }))} placeholder="Category" /><input className="input" type="number" min="0.01" step="0.01" value={line.amount} onChange={(event) => setRequestForm((current) => ({ ...current, lines: current.lines.map((item, itemIndex) => itemIndex === index ? { ...item, amount: event.target.value } : item) }))} placeholder="Amount" required /><button type="button" className="button-secondary px-2" aria-label="Remove line" onClick={() => setRequestForm((current) => ({ ...current, lines: current.lines.length === 1 ? current.lines : current.lines.filter((_, itemIndex) => itemIndex !== index) }))}><X size={14} /></button></div>)}
+              {requestForm.lines.map((line, index) => <div key={index} className="grid gap-2 sm:grid-cols-[1fr_170px_140px_auto]"><input className="input" value={line.description} onChange={(event) => setRequestForm((current) => ({ ...current, lines: current.lines.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item) }))} placeholder="Expense description" required /><select className="input" aria-label="Expense category" value={line.category} required onChange={(event) => setRequestForm((current) => ({ ...current, lines: current.lines.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item) }))}><option value="">Select category</option>{[...new Set([line.category, ...expenseCategoryNames])].filter(Boolean).map((name) => <option key={name} value={name}>{name}</option>)}</select><input className="input" type="number" min="0.01" step="0.01" value={line.amount} onChange={(event) => setRequestForm((current) => ({ ...current, lines: current.lines.map((item, itemIndex) => itemIndex === index ? { ...item, amount: event.target.value } : item) }))} placeholder="Amount" required /><button type="button" className="button-secondary px-2" aria-label="Remove line" onClick={() => setRequestForm((current) => ({ ...current, lines: current.lines.length === 1 ? current.lines : current.lines.filter((_, itemIndex) => itemIndex !== index) }))}><X size={14} /></button></div>)}
             </div>
             <div className="flex justify-end border-t border-[var(--color-border)] px-3 py-3 text-[12px] font-semibold text-[var(--color-text-primary)]">Total: {amount(requestForm.lines.reduce((total, line) => total + (Number(line.amount) || 0), 0))}</div>
           </div>
@@ -3116,90 +3210,88 @@ export function FinanceRevisedWorkspace({
       </Modal> : null}
 
       {selectedRequest && !selectedRequest.new ? (
-        <Modal title={textValue(selectedRequest, "purpose")} detail={textValue(selectedRequest, "project_name") + " · " + dateLabel(selectedRequest.requested_at)} close={() => setSelectedRequest(null)}>
+        <Modal title="Working Fund request" close={() => setSelectedRequest(null)} dismissible>
           <div className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Metric label="Requested" value={amount(selectedRequest.requested_amount)} />
-              <Metric label="Approved" value={amount(selectedRequest.approved_amount)} />
-              <Metric label="Status" value={titleCase(selectedRequest.status)} />
-            </div>
-            <div className="grid gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-[11px] sm:grid-cols-2">
-              <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Requested by</p><p className="mt-1 break-all text-[var(--color-text-primary)]">{textValue(selectedRequest, "requested_by_name", textValue(selectedRequest, "requested_by", "Unknown"))}</p></div>
-              <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Requested at</p><p className="mt-1 text-[var(--color-text-primary)]">{dateLabel(selectedRequest.requested_at)}</p></div>
-              <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Reviewed by</p><p className="mt-1 break-all text-[var(--color-text-primary)]">{textValue(selectedRequest, "approved_by_name", textValue(selectedRequest, "approved_by", "Pending"))}</p></div>
-              <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Reviewed at</p><p className="mt-1 text-[var(--color-text-primary)]">{dateLabel(selectedRequest.approved_at)}</p></div>
-            </div>
-            <div className="rounded-lg border border-[var(--color-border)]">
-              <div className="border-b border-[var(--color-border)] px-3 py-2 text-[11px] font-semibold text-[var(--color-text-primary)]">Breakdown</div>
-              {requestLines.length ? <div className="divide-y divide-[var(--color-border)]">{requestLines.map((line) => <div key={textValue(line, "id")} className="flex items-center justify-between gap-3 px-3 py-2 text-[11px]"><span>{textValue(line, "description")} <span className="text-[10px] text-[var(--color-text-secondary)]"> · {textValue(line, "category")}</span></span><strong>{amount(line.amount)}</strong></div>)}</div> : <EmptyState>No breakdown lines found.</EmptyState>}
-            </div>
-            {textValue(selectedRequest, "note") ? <p className="text-[11px] leading-5 text-[var(--color-text-secondary)]">{textValue(selectedRequest, "note")}</p> : null}
-            {textValue(selectedRequest, "decision_note") ? <p className="text-[11px] leading-5 text-[var(--color-text-secondary)]">{textValue(selectedRequest, "decision_note")}</p> : null}
+            <FinanceFacts items={[
+              ["Status", <FinanceStatus key="status" status={selectedRequest.status} />],
+              ["Project", compactDescription(selectedRequest.project_name, selectedRequest.client_name, selectedRequest.company_name)],
+              ["Requested", amount(selectedRequest.requested_amount)],
+              ["Approved", numberValue(selectedRequest, "approved_amount") > 0 ? amount(selectedRequest.approved_amount) : ""],
+              ["Purpose", textValue(selectedRequest, "purpose")],
+              ["Still to repay", numberValue(selectedRequest, "outstanding_amount") > 0 ? amount(selectedRequest.outstanding_amount) : ""],
+              ["Requested by", compactDescription(personName(selectedRequest, "requested_by"), dateLabel(selectedRequest.requested_at))],
+              ["Reviewed by", textValue(selectedRequest, "approved_at") ? compactDescription(personName(selectedRequest, "approved_by"), dateLabel(selectedRequest.approved_at)) : ""],
+            ]} />
+            <RequestBreakdown lines={requestLines} error={requestLinesError} />
+            <NoteBlock label="Request note" value={selectedRequest.note} />
+            <NoteBlock label="GM note" value={selectedRequest.decision_note} />
           </div>
         </Modal>
       ) : null}
 
       {reviewRequest ? (
-        <Modal title="Review Working Fund request" detail={textValue(reviewRequest, "project_name") + " · " + textValue(reviewRequest, "purpose")} close={() => setReviewRequest(null)}>
+        <Modal title="Review Working Fund request" close={() => setReviewRequest(null)}>
           <div className="space-y-4">
-            <div className="grid gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-[11px] sm:grid-cols-2">
-              <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Requested by</p><p className="mt-1 break-all text-[var(--color-text-primary)]">{textValue(reviewRequest, "requested_by_name", textValue(reviewRequest, "requested_by", "Unknown"))}</p></div>
-              <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Requested at</p><p className="mt-1 text-[var(--color-text-primary)]">{dateLabel(reviewRequest.requested_at)}</p></div>
-              <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Reviewed by</p><p className="mt-1 break-all text-[var(--color-text-primary)]">{textValue(reviewRequest, "approved_by_name", textValue(reviewRequest, "approved_by", "Pending"))}</p></div>
-              <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Reviewed at</p><p className="mt-1 text-[var(--color-text-primary)]">{dateLabel(reviewRequest.approved_at)}</p></div>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Metric label="Requested amount" value={amount(reviewRequest.requested_amount)} />
-              <Field label="Approved amount" value={approvalAmount} onChange={setApprovalAmount} type="number" min="0.01" step="0.01" required />
-            </div>
-            <TextArea label="Decision note" value={decisionNote} onChange={setDecisionNote} placeholder="Optional note for Accounting & Finance" />
-            <div className="flex flex-wrap justify-end gap-2"><button type="button" className="button-secondary" onClick={() => void reviewRequestDecision("rejected")} disabled={saving}><XCircle size={14} className="button-icon" aria-hidden="true" />Reject</button><button type="button" className="button-primary inline-flex items-center gap-1" onClick={() => void reviewRequestDecision("approved")} disabled={saving}><Check size={14} /> Approve &amp; release</button></div>
+            <FinanceFacts items={[
+              ["Project", compactDescription(reviewRequest.project_name, reviewRequest.client_name, reviewRequest.company_name)],
+              ["Purpose", textValue(reviewRequest, "purpose")],
+              ["Requested by", compactDescription(personName(reviewRequest, "requested_by"), dateLabel(reviewRequest.requested_at))],
+              ["Requested amount", amount(reviewRequest.requested_amount)],
+            ]} />
+            <NoteBlock label="Request note" value={reviewRequest.note} />
+            <RequestBreakdown lines={requestLines} error={requestLinesError} />
+            <Field label="Approved amount" value={approvalAmount} onChange={setApprovalAmount} type="number" min="0.01" step="0.01" required />
+            <BalancePreview currentLabel="Working Funds now" current={numberValue(currentFundBalances, "working_funds")} afterLabel="After approval" after={numberValue(currentFundBalances, "working_funds") - (Number(approvalAmount) || 0)} />
+            <TextArea label="Decision note" value={decisionNote} onChange={setDecisionNote} placeholder="Required when rejecting, so Finance knows why" />
+            <div className="flex flex-wrap justify-end gap-2"><button type="button" className="button-secondary" onClick={() => void reviewRequestDecision("rejected")} disabled={saving || !decisionNote.trim()}><XCircle size={14} className="button-icon" aria-hidden="true" />Reject</button><button type="button" className="button-primary inline-flex items-center gap-1" onClick={() => void reviewRequestDecision("approved")} disabled={saving || !(Number(approvalAmount) > 0)}><Check size={14} /> Approve &amp; release</button></div>
           </div>
         </Modal>
       ) : null}
 
       {reviewDailyFundRequest ? (
-        <Modal title="Review Daily Fund request" detail={textValue(reviewDailyFundRequest, "purpose") + " · " + dateLabel(reviewDailyFundRequest.fund_date)} close={() => setReviewDailyFundRequest(null)}>
+        <Modal title="Review Daily Fund request" close={() => setReviewDailyFundRequest(null)}>
           <div className="space-y-4">
-            <div className="grid gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-[11px] sm:grid-cols-2">
-              <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Requested by</p><p className="mt-1 break-all text-[var(--color-text-primary)]">{textValue(reviewDailyFundRequest, "requested_by_name", textValue(reviewDailyFundRequest, "requested_by", "Unknown"))}</p></div>
-              <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Requested at</p><p className="mt-1 text-[var(--color-text-primary)]">{dateLabel(reviewDailyFundRequest.requested_at)}</p></div>
-              <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Reviewed by</p><p className="mt-1 break-all text-[var(--color-text-primary)]">{textValue(reviewDailyFundRequest, "approved_by_name", textValue(reviewDailyFundRequest, "approved_by", "Pending"))}</p></div>
-              <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Reviewed at</p><p className="mt-1 text-[var(--color-text-primary)]">{dateLabel(reviewDailyFundRequest.approved_at)}</p></div>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Metric label="Requested amount" value={amount(reviewDailyFundRequest.requested_amount)} />
-              <Field label="Approved amount" value={approvalAmount} onChange={setApprovalAmount} type="number" min="0.01" step="0.01" required />
-            </div>
-            {textValue(reviewDailyFundRequest, "note") ? <p className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-[11px] leading-5 text-[var(--color-text-secondary)]">{textValue(reviewDailyFundRequest, "note")}</p> : null}
-            <TextArea label="Decision note" value={decisionNote} onChange={setDecisionNote} placeholder="Optional note for Accounting & Finance" />
-            <div className="flex flex-wrap justify-end gap-2"><button type="button" className="button-secondary" onClick={() => void reviewDailyFundDecision("rejected")} disabled={saving}><XCircle size={14} className="button-icon" aria-hidden="true" />Reject</button><button type="button" className="button-primary inline-flex items-center gap-1" onClick={() => void reviewDailyFundDecision("approved")} disabled={saving}><Check size={14} /> Approve &amp; allocate</button></div>
+            <FinanceFacts items={[
+              ["Purpose", textValue(reviewDailyFundRequest, "purpose")],
+              ["Fund date", dateLabel(reviewDailyFundRequest.fund_date)],
+              ["Requested by", compactDescription(personName(reviewDailyFundRequest, "requested_by"), dateLabel(reviewDailyFundRequest.requested_at))],
+              ["Requested amount", amount(reviewDailyFundRequest.requested_amount)],
+              ["Daily Fund now", amount(dailySnapshot?.daily_fund_balance)],
+            ]} />
+            <NoteBlock label="Request note" value={reviewDailyFundRequest.note} />
+            <Field label="Approved amount" value={approvalAmount} onChange={setApprovalAmount} type="number" min="0.01" step="0.01" required />
+            <BalancePreview currentLabel="Working Funds now" current={numberValue(currentFundBalances, "working_funds")} afterLabel="After approval" after={numberValue(currentFundBalances, "working_funds") - (Number(approvalAmount) || 0)} />
+            <TextArea label="Decision note" value={decisionNote} onChange={setDecisionNote} placeholder="Required when rejecting, so Finance knows why" />
+            <div className="flex flex-wrap justify-end gap-2"><button type="button" className="button-secondary" onClick={() => void reviewDailyFundDecision("rejected")} disabled={saving || !decisionNote.trim()}><XCircle size={14} className="button-icon" aria-hidden="true" />Reject</button><button type="button" className="button-primary inline-flex items-center gap-1" onClick={() => void reviewDailyFundDecision("approved")} disabled={saving || !(Number(approvalAmount) > 0)}><Check size={14} /> Approve &amp; allocate</button></div>
           </div>
         </Modal>
       ) : null}
 
-      {reviewTransaction ? <Modal title="Review Finance transaction" detail={transactionLabel(reviewTransaction) + " · " + textValue(reviewTransaction, "project_name", "Working Funds")} close={() => setReviewTransaction(null)}>
-        <div className="space-y-4"><div className="grid gap-3 sm:grid-cols-3"><Metric label="Amount" value={amount(reviewTransaction.amount)} /><Metric label="Date" value={dateLabel(reviewTransaction.transaction_date)} /><Metric label="Reference" value={textValue(reviewTransaction, "reference_number", "—")} /></div>{textValue(reviewTransaction, "commission_allocation_id") ? <div className="grid gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 sm:grid-cols-3"><Metric label="Commission recipient" value={textValue(reviewTransaction, "commission_recipient_name", "—")} /><Metric label="Commission role" value={titleCase(reviewTransaction.commission_allocation_role)} /><Metric label="Project" value={textValue(reviewTransaction, "project_name", "—")} /></div> : null}{textValue(reviewTransaction, "receipt_storage_path") ? <div className="flex justify-end"><button type="button" className="button-secondary inline-flex items-center gap-1.5 text-[10px]" onClick={() => void openReceipt(textValue(reviewTransaction, "receipt_storage_path"))}><ReceiptText size={13} /> View receipt</button></div> : null}<TextArea label={canRequestTransactionRevision(reviewTransaction) ? "Decision note" : "Approval note"} value={decisionNote} onChange={setDecisionNote} placeholder={canRequestTransactionRevision(reviewTransaction) ? "Required when requesting a revision" : "Optional approval note"} /><div className="flex flex-wrap justify-end gap-2">{canRequestTransactionRevision(reviewTransaction) ? <button type="button" className="button-secondary" onClick={() => void reviewTransactionDecision("revision_requested")} disabled={saving || !decisionNote.trim()}><Send size={14} className="button-icon" aria-hidden="true" />Request revision</button> : null}<button type="button" className="button-primary inline-flex items-center gap-1" onClick={() => void reviewTransactionDecision("approved")} disabled={saving}><Check size={14} /> Approve &amp; post</button></div></div>
+      {reviewTransaction ? <Modal title={"Review " + transactionLabel(reviewTransaction)} close={() => setReviewTransaction(null)}>
+        <div className="space-y-4">
+          <FinanceFacts items={transactionFacts(reviewTransaction)} />
+          <NoteBlock label="Note" value={reviewTransaction.note} />
+          <BalancePreview {...transactionImpact(reviewTransaction)} />
+          {textValue(reviewTransaction, "receipt_storage_path") ? <button type="button" className="button-secondary inline-flex items-center gap-1.5 text-[11px]" onClick={() => void openReceipt(textValue(reviewTransaction, "receipt_storage_path"))}><ReceiptText size={13} /> View receipt</button> : <p className="text-[12px] text-[var(--color-text-secondary)]">No receipt is attached to this entry.</p>}
+          <TextArea label={canRequestTransactionRevision(reviewTransaction) ? "Decision note" : "Approval note"} value={decisionNote} onChange={setDecisionNote} placeholder={canRequestTransactionRevision(reviewTransaction) ? "Required when requesting a revision" : "Optional approval note"} />
+          <div className="flex flex-wrap justify-end gap-2">{canRequestTransactionRevision(reviewTransaction) ? <button type="button" className="button-secondary" onClick={() => void reviewTransactionDecision("revision_requested")} disabled={saving || !decisionNote.trim()}><Send size={14} className="button-icon" aria-hidden="true" />Request revision</button> : null}<button type="button" className="button-primary inline-flex items-center gap-1" onClick={() => void reviewTransactionDecision("approved")} disabled={saving}><Check size={14} /> Approve &amp; post</button></div>
+        </div>
       </Modal> : null}
 
-      {selectedDailyHistoryRequest ? <Modal title="Daily Fund request" detail={textValue(selectedDailyHistoryRequest, "purpose", "Non-project expense budget")} close={() => setSelectedDailyHistoryRequest(null)}>
+      {selectedDailyHistoryRequest ? <Modal title="Daily Fund request" close={() => setSelectedDailyHistoryRequest(null)} dismissible>
         <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Metric label="Fund date" value={dateLabel(selectedDailyHistoryRequest.fund_date)} />
-            <Metric label="Requested" value={amount(selectedDailyHistoryRequest.requested_amount)} />
-            <Metric label="Approved" value={amount(selectedDailyHistoryRequest.approved_amount)} />
-            <Metric label="Status" value={titleCase(selectedDailyHistoryRequest.status)} />
-          </div>
-          <div className="grid gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-[11px] sm:grid-cols-2">
-            <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">From</p><p className="mt-1 text-[var(--color-text-primary)]">Working Funds</p></div>
-            <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">To</p><p className="mt-1 text-[var(--color-text-primary)]">Daily Fund</p></div>
-            <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Requested by</p><p className="mt-1 break-all text-[var(--color-text-primary)]">{textValue(selectedDailyHistoryRequest, "requested_by_name", textValue(selectedDailyHistoryRequest, "requested_by", "Unknown"))}</p></div>
-            <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Reviewed by</p><p className="mt-1 break-all text-[var(--color-text-primary)]">{textValue(selectedDailyHistoryRequest, "approved_by_name", textValue(selectedDailyHistoryRequest, "approved_by", "Pending"))}</p></div>
-            <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Requested at</p><p className="mt-1 text-[var(--color-text-primary)]">{dateLabel(selectedDailyHistoryRequest.requested_at)}</p></div>
-            <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Reviewed at</p><p className="mt-1 text-[var(--color-text-primary)]">{dateLabel(selectedDailyHistoryRequest.approved_at)}</p></div>
-          </div>
-          {textValue(selectedDailyHistoryRequest, "note") ? <div><p className="text-[10px] font-semibold uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Note</p><p className="mt-1 whitespace-pre-wrap text-[11px] leading-5 text-[var(--color-text-primary)]">{textValue(selectedDailyHistoryRequest, "note")}</p></div> : null}
-          {textValue(selectedDailyHistoryRequest, "decision_note") ? <div><p className="text-[10px] font-semibold uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Decision note</p><p className="mt-1 whitespace-pre-wrap text-[11px] leading-5 text-[var(--color-text-primary)]">{textValue(selectedDailyHistoryRequest, "decision_note")}</p></div> : null}
+          <FinanceFacts items={[
+            ["Status", <FinanceStatus key="status" status={selectedDailyHistoryRequest.status} />],
+            ["Fund date", dateLabel(selectedDailyHistoryRequest.fund_date)],
+            ["Requested", amount(selectedDailyHistoryRequest.requested_amount)],
+            ["Approved", numberValue(selectedDailyHistoryRequest, "approved_amount") > 0 ? amount(selectedDailyHistoryRequest.approved_amount) : ""],
+            ["Purpose", textValue(selectedDailyHistoryRequest, "purpose")],
+            ["Money moves", "Working Funds to Daily Fund"],
+            ["Requested by", compactDescription(personName(selectedDailyHistoryRequest, "requested_by"), dateLabel(selectedDailyHistoryRequest.requested_at))],
+            ["Reviewed by", textValue(selectedDailyHistoryRequest, "approved_at") ? compactDescription(personName(selectedDailyHistoryRequest, "approved_by"), dateLabel(selectedDailyHistoryRequest.approved_at)) : ""],
+          ]} />
+          <NoteBlock label="Request note" value={selectedDailyHistoryRequest.note} />
+          <NoteBlock label="GM note" value={selectedDailyHistoryRequest.decision_note} />
         </div>
       </Modal> : null}
 
@@ -3207,77 +3299,84 @@ export function FinanceRevisedWorkspace({
         <form className="space-y-4" onSubmit={submitRepayment}><div className="grid gap-3 sm:grid-cols-2"><Metric label="Project" value={textValue(repaymentRequest, "project_name")} /><Field label="Repayment amount" value={repaymentAmount} onChange={setRepaymentAmount} type="number" min="0.01" step="0.01" required /></div><div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => setRepaymentRequest(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-primary" disabled={saving}><Send size={14} className="button-icon" aria-hidden="true" />Submit repayment</button></div></form>
       </Modal> : null}
 
-      {selectedTransaction && !["capital_contribution", "capital_to_working", "working_to_capital"].includes(textValue(selectedTransaction, "transaction_kind")) ? <Modal title={transactionLabel(selectedTransaction)} detail={textValue(selectedTransaction, "project_name", "Daily Fund")} close={() => setSelectedTransaction(null)}>
+      {selectedTransaction ? <Modal title={transactionLabel(selectedTransaction)} close={() => setSelectedTransaction(null)} dismissible>
         <div className="space-y-4">
-          {gm && textValue(selectedTransaction, "status") === "approved" && !textValue(selectedTransaction, "source_production_cash_advance_id") ? <div className="flex justify-end"><button type="button" className="button-danger text-[11px]" onClick={() => { setVoidTransaction(selectedTransaction); setVoidReason(""); setSelectedTransaction(null); }}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Reverse posted transaction</button></div> : null}
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Metric label="Status" value={titleCase(selectedTransaction.status)} />
-            <Metric label="Amount" value={amount(selectedTransaction.amount)} />
-            <Metric label="Transaction date" value={dateLabel(selectedTransaction.transaction_date)} />
-            <Metric label="Category" value={textValue(selectedTransaction, "category", "—")} />
-            <Metric label="Reference" value={textValue(selectedTransaction, "reference_number", "—")} />
-            <Metric label="Submitted at" value={dateLabel(selectedTransaction.submitted_at)} />
-            <Metric label="Reverses" value={textValue(selectedTransaction, "reversal_of_transaction_id", "—")} />
+          <FinanceFacts items={[
+            ["Status", <FinanceStatus key="status" status={selectedTransaction.status} />],
+            ...transactionFacts(selectedTransaction),
+            ["Money moves", selectedMovement.sourceAccount + " to " + selectedMovement.destinationAccount],
+            ["Reviewed by", textValue(selectedTransaction, "status") === "pending" ? "" : compactDescription(personName(selectedTransaction, "reviewed_by", "approved_by"), dateLabel(selectedTransaction.reviewed_at ?? selectedTransaction.approved_at))],
+          ]} />
+          <NoteBlock label="Note" value={selectedTransaction.note} />
+          <NoteBlock label="GM note" value={selectedTransaction.decision_note} />
+          <div className="flex flex-wrap justify-end gap-2">
+            {textValue(selectedTransaction, "working_fund_request_id") ? <button type="button" className="button-secondary text-[11px]" onClick={() => void openLinkedRequest("working", textValue(selectedTransaction, "working_fund_request_id"))}><Eye size={14} className="button-icon" aria-hidden="true" />View Working Fund request</button> : null}
+            {textValue(selectedTransaction, "daily_fund_request_id") ? <button type="button" className="button-secondary text-[11px]" onClick={() => void openLinkedRequest("daily", textValue(selectedTransaction, "daily_fund_request_id"))}><Eye size={14} className="button-icon" aria-hidden="true" />View Daily Fund request</button> : null}
+            {textValue(selectedTransaction, "receipt_storage_path") ? <button type="button" className="button-secondary inline-flex items-center gap-1.5 text-[11px]" onClick={() => void openReceipt(textValue(selectedTransaction, "receipt_storage_path"))}><ReceiptText size={13} /> View receipt</button> : null}
+            {gm && textValue(selectedTransaction, "status") === "approved" && textValue(selectedTransaction, "transaction_kind") !== "adjustment" && !textValue(selectedTransaction, "source_production_cash_advance_id") ? <button type="button" className="button-danger text-[11px]" onClick={() => { setVoidTransaction(selectedTransaction); setVoidReason(""); setSelectedTransaction(null); }}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Reverse posted transaction</button> : null}
           </div>
-          <div className="grid gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 sm:grid-cols-2">
-            <Metric label="From" value={historyTransactionMovement(selectedTransaction, textValue(selectedTransaction, "project_name", "Project")).sourceAccount} />
-            <Metric label="To" value={historyTransactionMovement(selectedTransaction, textValue(selectedTransaction, "project_name", "Project")).destinationAccount} />
-          </div>
-          {textValue(selectedTransaction, "receipt_storage_path") ? <div className="flex justify-end"><button type="button" className="button-secondary inline-flex items-center gap-1.5 text-[10px]" onClick={() => void openReceipt(textValue(selectedTransaction, "receipt_storage_path"))}><ReceiptText size={13} /> View receipt</button></div> : null}
-          {selectedWorkingFundRequest || selectedDailyFundRequest ? <div className="flex flex-wrap gap-2">
-            {selectedWorkingFundRequest ? <button type="button" className="button-secondary text-[10px]" onClick={() => { setSelectedTransaction(null); void openRequest(selectedWorkingFundRequest); }}><Eye size={14} className="button-icon" aria-hidden="true" />View Working Fund breakdown</button> : null}
-            {selectedDailyFundRequest ? <button type="button" className="button-secondary text-[10px]" onClick={() => { setSelectedTransaction(null); setSelectedDailyHistoryRequest(selectedDailyFundRequest); }}><Eye size={14} className="button-icon" aria-hidden="true" />View Daily Fund request</button> : null}
-          </div> : null}
-          <div className="grid gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-[11px] sm:grid-cols-2">
-            <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Submitted by</p><p className="mt-1 break-all text-[var(--color-text-primary)]">{textValue(selectedTransaction, "submitted_by_name", textValue(selectedTransaction, "submitted_by", "—"))}</p></div>
-            <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Reviewed by</p><p className="mt-1 break-all text-[var(--color-text-primary)]">{textValue(selectedTransaction, "reviewed_by_name", textValue(selectedTransaction, "approved_by_name", textValue(selectedTransaction, "reviewed_by", textValue(selectedTransaction, "approved_by", "Pending"))))}</p></div>
-            <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Reviewed at</p><p className="mt-1 text-[var(--color-text-primary)]">{dateLabel(selectedTransaction.reviewed_at ?? selectedTransaction.approved_at)}</p></div>
-            <div><p className="text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Daily Fund request</p><p className="mt-1 break-all text-[var(--color-text-primary)]">{textValue(selectedTransaction, "daily_fund_request_id", "—")}</p></div>
-          </div>
-          {textValue(selectedTransaction, "note") ? <div><p className="text-[10px] font-semibold uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Note</p><p className="mt-1 whitespace-pre-wrap text-[11px] leading-5 text-[var(--color-text-primary)]">{textValue(selectedTransaction, "note")}</p></div> : null}
-          {textValue(selectedTransaction, "decision_note") ? <div><p className="text-[10px] font-semibold uppercase tracking-[.06em] text-[var(--color-text-secondary)]">Decision note</p><p className="mt-1 whitespace-pre-wrap text-[11px] leading-5 text-[var(--color-text-primary)]">{textValue(selectedTransaction, "decision_note")}</p></div> : null}
         </div>
       </Modal> : null}
 
       {voidTransaction ? <Modal title={voidTitle} close={() => { setVoidTransaction(null); setVoidReason(""); }}>
         <form className="space-y-4" onSubmit={submitVoid}>
-          <TextArea label={voidReasonLabel} value={voidReason} onChange={setVoidReason} placeholder={voidReasonPlaceholder} />
+          <FinanceFacts items={[["Entry", transactionLabel(voidTransaction)], ["Amount", amount(voidTransaction.amount)], ["Project or fund", transactionSourceLabel(voidTransaction)], ["Date", dateLabel(voidTransaction.transaction_date)]]} />
+          <p className="text-[12px] leading-5 text-[var(--color-text-secondary)]">The entry stays in the history as Reversed, and an opposite entry returns the money.</p>
+          <TextArea label={voidReasonLabel + " (required)"} value={voidReason} onChange={setVoidReason} placeholder={voidReasonPlaceholder} required />
           <div className="flex justify-end gap-2"><button type="button" className="button-secondary" onClick={() => { setVoidTransaction(null); setVoidReason(""); }}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button><button type="submit" className="button-danger" disabled={saving || !voidReason.trim()}><Ban size={14} className="button-icon" aria-hidden="true" />{voidActionLabel}</button></div>
         </form>
       </Modal> : null}
 
-      {selectedProject ? <Modal title={textValue(selectedProject, "project_name")} detail={textValue(selectedProject, "client_name", "No client") + " · " + textValue(selectedProject, "company_name", "No company")} close={() => setSelectedProject(null)} wide>
-        <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-[10px] font-semibold uppercase tracking-[.08em] text-[var(--color-text-secondary)]">Project Finance Monitoring</p>
-            </div>
-            <button type="button" className="button-secondary inline-flex items-center gap-2 text-[11px]" onClick={() => void generateProjectPdf()} disabled={saving || detailLoading || Boolean(costingError)}><Download size={14} /> Generate PDF</button>
-          </div>
-          <dl className="grid gap-x-6 gap-y-3 border-y border-[var(--color-border)] py-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Metric label="Quotation" value={amount(selectedProject.total_quotation)} />
-            <Metric label="Client Cash In" value={amount(selectedProject.client_cash_in)} tone="positive" />
-            <Metric label="Project balance" value={amount(selectedProject.available_balance)} tone={numberValue(selectedProject, "available_balance") < 0 ? "negative" : "positive"} />
-            <Metric label="Project Cash Out" value={amount(selectedProject.cash_out)} />
-            <Metric label="Working Fund support" value={amount(selectedProject.working_fund_support)} />
-            <Metric label="Working Fund repaid" value={amount(selectedProject.working_fund_repaid)} tone="positive" />
-            <Metric label="Working Fund Due" value={amount(selectedProject.outstanding_working_fund)} tone={numberValue(selectedProject, "outstanding_working_fund") ? "warning" : "positive"} />
-          </dl>
-          <Panel title="Costing breakdown" detail="Pricing Officer submitted direct-cost lines grouped under each quotation product. GM markups, selling price, VAT, commission, and profit are excluded.">
-            {detailLoading ? <LoadingState variant="section" label="Loading submitted costing..." /> : costingError ? <div className="space-y-3 p-4 text-[11px]"><p className="text-[var(--color-danger)]">The costing breakdown could not be loaded, so PDF export is disabled.</p><p className="text-[var(--color-text-secondary)]">{friendlyMessage(costingError)}</p><button type="button" className="button-secondary" onClick={() => void openProject(selectedProject)} disabled={detailLoading}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry costing</button></div> : costingLines.length ? <div className="flex flex-col gap-4 p-4">
-              <div className="order-last flex items-center justify-between gap-3 border-t-2 border-b-0 border-[var(--color-border-strong)] pt-3"><span className="text-[11px] font-bold uppercase tracking-[.04em] text-[var(--color-text-primary)]">Total Direct Cost</span><span className="text-[15px] font-bold tabular-nums text-[var(--color-text-primary)]">{amount(selectedCostingTotal)}</span></div>
-              {selectedCostingGroups.map((group) => <div key={group.key} className="border-b border-[var(--color-border)] pb-4 last:border-0 last:pb-0">
-                <div className="flex flex-wrap items-baseline justify-between gap-2"><div><p className="text-[11px] font-semibold text-[var(--color-text-primary)]">{group.productDescription}</p><p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">Quotation quantity: {group.productQuantity}</p></div><span className="text-[11px] font-semibold tabular-nums text-[var(--color-text-primary)]">Product direct cost: {amount(group.totalDirectCost)}</span></div>
-                <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[600px] text-left text-[11px]"><thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-2 py-2">Description</th><th className="px-2 py-2">Qty</th><th className="px-2 py-2">Unit cost</th><th className="px-2 py-2">Line total</th></tr></thead><tbody>{group.lines.map((line) => <tr key={textValue(line, "line_id")} className="border-b border-[var(--color-border)] last:border-0"><td className="px-2 py-2">{textValue(line, "description")}</td><td className="px-2 py-2">{textValue(line, "quantity")}</td><td className="px-2 py-2">{amount(line.unit_cost)}</td><td className="px-2 py-2 font-semibold">{amount(line.line_total)}</td></tr>)}</tbody></table></div>
-              </div>)}
-            </div> : <EmptyState>No submitted direct-cost lines are available for this quotation.</EmptyState>}
-          </Panel>
-          <div className="grid gap-5 xl:grid-cols-2">
-            <Panel title="Project Cash In breakdown" detail="Approved and pending Cash In records for this project.">{transactions.filter((item) => textValue(item, "project_fund_id") === textValue(selectedProject, "project_fund_id") && textValue(item, "transaction_kind") === "project_cash_in").length ? <ActivityTable transactions={transactions.filter((item) => textValue(item, "project_fund_id") === textValue(selectedProject, "project_fund_id") && textValue(item, "transaction_kind") === "project_cash_in")} canApprove={gm} onReview={(transaction) => { setReviewTransaction(transaction); setDecisionNote(""); }} onRevise={canOperate ? beginTransactionRevision : undefined} /> : <EmptyState>No project Cash In records yet.</EmptyState>}</Panel>
-            <Panel title="Project Cash Out breakdown" detail="Approved and pending project expenses and commission payouts for this project.">{transactions.filter((item) => textValue(item, "project_fund_id") === textValue(selectedProject, "project_fund_id") && ["project_cash_out", "commission_payout"].includes(textValue(item, "transaction_kind"))).length ? <ActivityTable transactions={transactions.filter((item) => textValue(item, "project_fund_id") === textValue(selectedProject, "project_fund_id") && ["project_cash_out", "commission_payout"].includes(textValue(item, "transaction_kind")))} canApprove={gm} onReview={(transaction) => { setReviewTransaction(transaction); setDecisionNote(""); }} onRevise={canOperate ? beginTransactionRevision : undefined} /> : <EmptyState>No project Cash Out records yet.</EmptyState>}</Panel>
-          </div>
-        </div>
-      </Modal> : null}
+    </div>
+  );
+}
+
+function NoteBlock({ label, value }: { label: string; value: unknown }) {
+  const note = String(value ?? "").trim();
+  return note ? (
+    <div className="text-[12px]">
+      <p className="text-[11px] text-[var(--color-text-secondary)]">{label}</p>
+      <p className="mt-0.5 whitespace-pre-wrap break-words leading-5 text-[var(--color-text-primary)]">{note}</p>
+    </div>
+  ) : null;
+}
+
+function RequestBreakdown({ lines, error }: { lines: Row[] | null; error: string | null }) {
+  return (
+    <div className="rounded-lg border border-[var(--color-border)]">
+      <div className="border-b border-[var(--color-border)] px-3 py-2 text-[11px] font-semibold text-[var(--color-text-primary)]">Expense breakdown</div>
+      {error ? <p className="px-3 py-3 text-[12px] text-[var(--color-danger-text)]">The breakdown could not be loaded. {friendlyMessage(error)}</p>
+        : !lines ? <p className="px-3 py-3 text-[12px] text-[var(--color-text-secondary)]">Loading breakdown...</p>
+          : lines.length ? <div className="divide-y divide-[var(--color-border)]">{lines.map((line) => <div key={textValue(line, "id")} className="flex items-center justify-between gap-3 px-3 py-2 text-[12px]"><span className="min-w-0 break-words">{textValue(line, "description")} <span className="text-[11px] text-[var(--color-text-secondary)]"> · {textValue(line, "category")}</span></span><strong className="tabular-nums">{amount(line.amount)}</strong></div>)}</div>
+            : <p className="px-3 py-3 text-[12px] text-[var(--color-text-secondary)]">No breakdown was added.</p>}
+    </div>
+  );
+}
+
+function CostingTable({ groups, total }: { groups: CostingGroup[]; total: number }) {
+  return (
+    <div className="overflow-x-auto">
+      <p className="border-b border-[var(--color-border)] px-4 py-3 text-[11px] text-[var(--color-text-secondary)]">Pricing Officer direct costs only. Markups, VAT, commission, and profit are not included.</p>
+      <table className="w-full text-[12px]" aria-label="Costing breakdown">
+        <thead><tr><th scope="col" className="text-left!">Description</th><th scope="col" className="text-right!">Qty</th><th scope="col" className="text-right!">Unit cost</th><th scope="col" className="text-right!">Total</th></tr></thead>
+        {groups.map((group) => (
+          <tbody key={group.key}>
+            <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)]">
+              <th scope="rowgroup" colSpan={3} className="text-left! font-semibold text-[var(--color-text-primary)]">{group.productDescription}<span className="ml-2 font-normal text-[var(--color-text-secondary)]">Quotation quantity: {group.productQuantity}</span></th>
+              <td className="whitespace-nowrap text-right! font-semibold tabular-nums">{amount(group.totalDirectCost)}</td>
+            </tr>
+            {group.lines.map((line) => (
+              <tr key={textValue(line, "line_id")} className="border-b border-[var(--color-border)]">
+                <td className="text-left!">{textValue(line, "description")}</td>
+                <td className="text-right! tabular-nums">{textValue(line, "quantity")}</td>
+                <td className="whitespace-nowrap text-right! tabular-nums">{amount(line.unit_cost)}</td>
+                <td className="whitespace-nowrap text-right! tabular-nums">{amount(line.line_total)}</td>
+              </tr>
+            ))}
+          </tbody>
+        ))}
+        <tfoot><tr><th scope="row" colSpan={3} className="text-left! font-semibold text-[var(--color-text-primary)]">Total direct cost</th><td className="whitespace-nowrap text-right! text-[14px] font-bold tabular-nums">{amount(total)}</td></tr></tfoot>
+      </table>
     </div>
   );
 }
@@ -3286,6 +3385,7 @@ const historyTypeOptions = [
   { value: "project_cash_in", label: "Project Cash In" },
   { value: "project_cash_out", label: "Project Cash Out" },
   { value: "operating_cash_out", label: "Daily Fund Cash Out" },
+  { value: "commission_payout", label: "Commission payout" },
   { value: "capital_contribution", label: "Capital Funds" },
   { value: "capital_to_working", label: "Capital to Working Funds" },
   { value: "working_to_capital", label: "Working Funds to Capital Funds" },
@@ -3293,11 +3393,32 @@ const historyTypeOptions = [
   { value: "working_fund_repayment", label: "Working Fund repayment" },
   { value: "daily_fund_allocation", label: "Daily Fund allocation" },
   { value: "daily_fund_return", label: "Daily Fund return" },
-  { value: "commission_payout", label: "Commission payout" },
-  { value: "adjustment", label: "Reversal adjustment" },
+  { value: "adjustment", label: "Reversal" },
   { value: "working_fund_request", label: "Working Fund request" },
   { value: "daily_fund_request", label: "Daily Fund request" },
 ];
+
+const totalsNote = "Totals count approved entries only. A reversed entry and its reversal cancel out.";
+
+/** A reversal only has a system category, which its name already says. */
+const entryCategory = (row: Row) => textValue(row, "transaction_kind") === "adjustment" ? "" : textValue(row, "category");
+
+/** Amounts that do not count in the totals are shown lighter. */
+const entryAmount = (row: Row, value: number) =>
+  value ? <span className={movesLedger(row) ? undefined : "text-[var(--color-text-secondary)]"}>{amount(value)}</span> : null;
+
+function RowButton({ label, onClick, disabled, primary = false }: { label: string; onClick: () => void; disabled?: boolean; primary?: boolean }) {
+  return <Button type="button" size="xs" variant={primary ? "default" : "outline"} disabled={disabled} onClick={onClick}>{label}</Button>;
+}
+
+function EntryDescription({ title, lines }: { title: string; lines: string[] }) {
+  return (
+    <div className="mx-auto max-w-[320px] in-[li]:mx-0">
+      <p className="break-words font-semibold text-[var(--color-text-primary)]">{title}</p>
+      {[...new Set(lines)].filter((line) => line && line !== title).map((line) => <p key={line} className="mt-0.5 break-words text-[11px] text-[var(--color-text-secondary)]">{line}</p>)}
+    </div>
+  );
+}
 
 function TransactionsHistoryTable({
   rows,
@@ -3306,6 +3427,7 @@ function TransactionsHistoryTable({
   actors,
   canApprove,
   onFilterChange,
+  onOpen,
   onReview,
   onRevise,
 }: {
@@ -3315,18 +3437,16 @@ function TransactionsHistoryTable({
   actors: string[];
   canApprove: boolean;
   onFilterChange: (changes: Partial<HistoryFilters>) => void;
+  onOpen: (item: FinanceHistoryRow) => void;
   onReview: (item: FinanceHistoryRow) => void;
   onRevise?: (transaction: Row) => void;
 }) {
-  const [page, setPage] = useState(1);
-  const pageCount = Math.max(1, Math.ceil(rows.length / TABLE_PAGE_SIZE));
-  const activePage = Math.min(page, pageCount);
-  const visibleRows = rows.slice(
-    (activePage - 1) * TABLE_PAGE_SIZE,
-    activePage * TABLE_PAGE_SIZE,
-  );
+  const totals = ledgerTotals(rows.filter((row) => row.kind === "transaction").map((row) => row.sourceRow), "cash");
+  const movement = (row: FinanceHistoryRow) => row.kind === "transaction"
+    ? entryMovement(row.sourceRow, "cash")
+    : { in: 0, out: 0, transfer: row.amount };
   const historyProjectOptions: SearchableOption[] = [
-    { value: "all", label: "All projects and funds", searchText: "all projects funds" },
+    { value: "all", label: "All", searchText: "all projects funds" },
     { value: "non_project", label: "Non-project / fund activity", searchText: "non project fund activity" },
     ...projects.map((project) => {
       const projectName = textValue(project, "project_name");
@@ -3342,99 +3462,134 @@ function TransactionsHistoryTable({
   ];
   return (
     <>
-      <div className="border-b border-[var(--color-border)] p-4 sm:p-5">
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
-          <label className="block text-[11px] font-medium text-[var(--color-text-primary)] xl:col-span-2">
-            <span>Search</span>
-            <input className="input mt-1 w-full" value={filters.search} onChange={(event) => onFilterChange({ search: event.target.value })} placeholder="Search activity, project, fund, or actor" />
-          </label>
-          <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
-            <span>Date</span>
-            <select className="input mt-1 w-full" value={filters.period} onChange={(event) => onFilterChange({ period: event.target.value as HistoryFilters["period"] })}>
-              <option value="all">All dates</option>
-              <option value="today">Today</option>
-              <option value="month">Reporting month</option>
-            </select>
-          </label>
-          <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
-            <span>Movement</span>
-            <select className="input mt-1 w-full" value={filters.type} onChange={(event) => onFilterChange({ type: event.target.value })}>
-              <option value="all">All movements</option>
-              {historyTypeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
-          </label>
-          <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
-            <span>Status</span>
-            <select className="input mt-1 w-full" value={filters.status} onChange={(event) => onFilterChange({ status: event.target.value })}>
-              <option value="all">All statuses</option>
-              <option value="pending">Pending</option>
-              <option value="approved">Approved</option>
-              <option value="revision_requested">Revision requested</option>
-              <option value="voided">Voided</option>
-              <option value="repaid">Repaid</option>
-              <option value="partially_repaid">Partially repaid</option>
-              <option value="cancelled">Cancelled</option>
-            </select>
-          </label>
-          <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
-            <span>Project / fund</span>
-            <SearchableSelect options={historyProjectOptions} value={filters.project} onChange={(value) => onFilterChange({ project: value })} placeholder="All projects and funds" searchPlaceholder="Search project, client, or quotation" noResultsLabel="No matching project found." ariaLabel="Project or fund filter" clearable={false} className="mt-1" />
-          </label>
-          <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
-            <span>Actor</span>
-            <select className="input mt-1 w-full" value={filters.actor} onChange={(event) => onFilterChange({ actor: event.target.value })}>
-              <option value="all">Everyone</option>
-              {actors.map((actor) => <option key={actor} value={actor}>{actor}</option>)}
-            </select>
-          </label>
-        </div>
-        <p className="mt-3 text-[10px] text-[var(--color-text-secondary)]">{rows.length} finance activit{rows.length === 1 ? "y" : "ies"} shown</p>
+      <div className="grid grid-cols-2 gap-3 border-b border-[var(--color-border)] p-4 sm:p-5 xl:grid-cols-6">
+        <label className="col-span-2 block text-[11px] font-medium text-[var(--color-text-primary)]">
+          <span>Search</span>
+          <input className="input mt-1 w-full" value={filters.search} onChange={(event) => onFilterChange({ search: event.target.value })} placeholder="Project, category, reference, or person" />
+        </label>
+        <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
+          <span>Type</span>
+          <select className="input mt-1 w-full" value={filters.type} onChange={(event) => onFilterChange({ type: event.target.value })}>
+            <option value="all">All types</option>
+            {historyTypeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </label>
+        <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
+          <span>Status</span>
+          <select className="input mt-1 w-full" value={filters.status} onChange={(event) => onFilterChange({ status: event.target.value })}>
+            <option value="all">All statuses</option>
+            {["pending", "approved", "revision_requested", "rejected", "voided"].map((status) => <option key={status} value={status}>{financeStatusLabel(status)}</option>)}
+          </select>
+        </label>
+        <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
+          <span>Project / fund</span>
+          <SearchableSelect options={historyProjectOptions} value={filters.project} onChange={(value) => onFilterChange({ project: value })} placeholder="All projects and funds" searchPlaceholder="Search project, client, or quotation" noResultsLabel="No matching project found." ariaLabel="Project or fund filter" clearable={false} className="mt-1" />
+        </label>
+        <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
+          <span>Person</span>
+          <select className="input mt-1 w-full" value={filters.actor} onChange={(event) => onFilterChange({ actor: event.target.value })}>
+            <option value="all">Everyone</option>
+            {actors.map((actor) => <option key={actor} value={actor}>{actor}</option>)}
+          </select>
+        </label>
       </div>
-      {rows.length ? <div className="table-shell overflow-x-auto">
-        <table className="app-table w-full min-w-[1240px] text-left text-[11px]" aria-label="Finance money movement history">
-          <thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Date &amp; time</th><th className="px-4 py-3">Description</th><th className="px-4 py-3">From</th><th className="px-4 py-3">To</th><th className="px-4 py-3">Amount</th><th className="px-4 py-3"></th></tr></thead>
-          <tbody>{visibleRows.map((row) => <tr key={row.key} className="border-b border-[var(--color-border)] last:border-0">
-            <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]"><p>{dateLabel(row.activityDate)}</p>{timeLabel(row.activityTime) ? <p className="mt-1 text-[10px]">{timeLabel(row.activityTime)}</p> : null}</td>
-            <td className="max-w-[280px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{row.activity}</p>{row.projectName ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{row.projectName}</p> : null}<ClientCompanyNames className="mt-1 text-[10px] text-[var(--color-text-secondary)]" clientName={row.clientName} companyName={row.companyName} excludeNames={[row.projectName]} /></td>
-            <td className="px-4 py-3 text-[var(--color-text-secondary)]">{row.sourceAccount}</td>
-            <td className="px-4 py-3 text-[var(--color-text-secondary)]">{row.destinationAccount}</td>
-            <td className="whitespace-nowrap px-4 py-3 font-semibold tabular-nums text-[var(--color-text-primary)]">{amount(row.amount)}</td>
-            <td className="px-4 py-3 text-right"><TableActions><div className="flex justify-end gap-1">{canApprove && row.status === "pending" ? <ActionIcon label="Review" confirm={false} onClick={() => onReview(row)}><ClipboardCheck size={15} aria-hidden="true" /></ActionIcon> : null}{onRevise && row.kind === "transaction" && row.status === "revision_requested" && canRequestTransactionRevision(row.sourceRow) ? <ActionIcon label="Correct & resubmit" confirm={false} onClick={() => onRevise(row.sourceRow)}><Pencil size={15} aria-hidden="true" /></ActionIcon> : null}</div></TableActions></td>
-          </tr>)}</tbody>
-        </table>
-        <TablePagination page={activePage} pageCount={pageCount} total={rows.length} onPageChange={setPage} label="Finance history pagination" />
-      </div> : <EmptyState>No finance transactions match the selected filters.</EmptyState>}
+      {rows.length ? (
+        <>
+          <FinanceTotals
+            items={[
+              { label: "Cash In", value: amount(totals.in), className: "text-[var(--color-success-text)]" },
+              { label: "Cash Out", value: amount(totals.out) },
+              { label: "Difference", value: amount(totals.net), className: totals.net < 0 ? "text-[var(--color-danger-text)]" : undefined },
+            ]}
+            note={totalsNote + " Fund transfers only move money inside the company."}
+          />
+          <FinanceTable
+            label="Finance money movement history"
+            rows={rows}
+            rowKey={(row) => row.key}
+            minWidth={960}
+            columns={[
+              { label: "Date", cell: (row) => <>{dateLabel(row.activityDate)}{timeLabel(row.activityTime) ? <span className="block text-[11px] text-[var(--color-text-secondary)]">{timeLabel(row.activityTime)}</span> : null}</> },
+              { label: "Description", card: "title", cell: (row) => <EntryDescription title={row.activity} lines={[row.kind === "transaction" ? entryCategory(row.sourceRow) : textValue(row.sourceRow, "purpose"), compactDescription(row.projectName, row.clientName, row.companyName)]} /> },
+              { label: "Status", card: "status", cell: (row) => <FinanceStatus status={row.status} /> },
+              { label: "In", align: "right", cell: (row) => entryAmount(row.sourceRow, movement(row).in) },
+              { label: "Out", align: "right", cell: (row) => entryAmount(row.sourceRow, movement(row).out) },
+              { label: "Fund transfer", align: "right", cell: (row) => movement(row).transfer ? <>{entryAmount(row.sourceRow, movement(row).transfer)}<span className="block text-[11px] text-[var(--color-text-secondary)]">{row.sourceAccount} to {row.destinationAccount}</span></> : null },
+            ]}
+            actions={(row) => (
+              <>
+                <RowButton label="Open" onClick={() => onOpen(row)} />
+                {canApprove && row.status === "pending" ? <RowButton primary label="Review" onClick={() => onReview(row)} /> : null}
+                {onRevise && row.kind === "transaction" && row.status === "revision_requested" && canRequestTransactionRevision(row.sourceRow) ? <RowButton primary label="Correct & resubmit" onClick={() => onRevise(row.sourceRow)} /> : null}
+              </>
+            )}
+          />
+        </>
+      ) : <EmptyState>No finance transactions match the selected month and filters.</EmptyState>}
     </>
   );
 }
 
+/** Entries of one fund with In, Out, and totals that match its ledger. */
 function ActivityTable({
   transactions,
+  view,
   canApprove,
+  onOpen,
   onReview,
   onRevise,
 }: {
   transactions: Row[];
+  view: LedgerView;
   canApprove: boolean;
+  onOpen: (transaction: Row) => void;
   onReview: (transaction: Row) => void;
   onRevise?: (transaction: Row) => void;
 }) {
-  const [page, setPage] = useState(1);
-  const pageCount = Math.max(1, Math.ceil(transactions.length / TABLE_PAGE_SIZE));
-  const activePage = Math.min(page, pageCount);
-  const visibleTransactions = transactions.slice(
-    (activePage - 1) * TABLE_PAGE_SIZE,
-    activePage * TABLE_PAGE_SIZE,
-  );
-  if (!transactions.length) return <EmptyState>No revised Finance transactions yet.</EmptyState>;
+  if (!transactions.length) return <EmptyState>{view === "project" ? "No entries for this project yet." : "No entries for this period."}</EmptyState>;
+  const totals = ledgerTotals(transactions, view);
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[980px] text-left text-[11px]">
-        <thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Date</th><th className="px-4 py-3">Description</th><th className="px-4 py-3">Amount</th><th className="px-4 py-3"></th></tr></thead>
-        <tbody>{visibleTransactions.map((transaction) => <tr key={textValue(transaction, "id")} className="border-b border-[var(--color-border)] last:border-0"><td className="px-4 py-3 text-[var(--color-text-secondary)]">{dateLabel(transaction.transaction_date)}</td><td className="max-w-[320px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{transactionLabel(transaction)}</p>{textValue(transaction, "project_name") ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{textValue(transaction, "project_name")}</p> : null}<ClientCompanyNames className="mt-1 text-[10px] text-[var(--color-text-secondary)]" clientName={transaction.client_name} companyName={transaction.company_name} excludeNames={[textValue(transaction, "project_name")]} /></td><td className="px-4 py-3 font-semibold text-[var(--color-text-primary)]">{amount(transaction.amount)}</td><td className="px-4 py-3 text-right"><TableActions><div className="flex justify-end gap-1">{canApprove && textValue(transaction, "status") === "pending" ? <ActionIcon label="Review" confirm={false} onClick={() => onReview(transaction)}><ClipboardCheck size={15} aria-hidden="true" /></ActionIcon> : null}{onRevise && textValue(transaction, "status") === "revision_requested" && canRequestTransactionRevision(transaction) ? <ActionIcon label="Correct & resubmit" confirm={false} onClick={() => onRevise(transaction)}><Pencil size={15} aria-hidden="true" /></ActionIcon> : null}</div></TableActions></td></tr>)}</tbody>
-      </table>
-      <TablePagination page={activePage} pageCount={pageCount} total={transactions.length} onPageChange={setPage} label="Finance activity pagination" />
-    </div>
+    <>
+      <FinanceTotals
+        items={[
+          { label: "Total In", value: amount(totals.in), className: "text-[var(--color-success-text)]" },
+          { label: "Total Out", value: amount(totals.out) },
+          { label: view === "project" ? "Project balance" : "Difference", value: amount(totals.net), className: totals.net < 0 ? "text-[var(--color-danger-text)]" : undefined },
+        ]}
+        note={totalsNote}
+      />
+      <FinanceTable
+        label="Finance activity"
+        rows={transactions}
+        rowKey={(transaction) => textValue(transaction, "id")}
+        minWidth={820}
+        columns={[
+          { label: "Date", cell: (transaction) => dateLabel(transaction.transaction_date) },
+          {
+            label: "Description",
+            card: "title",
+            cell: (transaction) => (
+              <EntryDescription
+                title={view === "project" ? entryCategory(transaction) || transactionLabel(transaction) : transactionLabel(transaction)}
+                lines={view === "project"
+                  ? [transactionLabel(transaction), textValue(transaction, "note")]
+                  : [entryCategory(transaction), textValue(transaction, "project_fund_id") ? compactDescription(transaction.project_name, transaction.client_name, transaction.company_name) : "", textValue(transaction, "note")]}
+              />
+            ),
+          },
+          { label: "Status", card: "status", cell: (transaction) => <FinanceStatus status={transaction.status} /> },
+          { label: "In", align: "right", cell: (transaction) => entryAmount(transaction, entryMovement(transaction, view).in) },
+          { label: "Out", align: "right", cell: (transaction) => entryAmount(transaction, entryMovement(transaction, view).out) },
+        ]}
+        actions={(transaction) => (
+          <>
+            <RowButton label="Open" onClick={() => onOpen(transaction)} />
+            {canApprove && textValue(transaction, "status") === "pending" ? <RowButton primary label="Review" onClick={() => onReview(transaction)} /> : null}
+            {onRevise && textValue(transaction, "status") === "revision_requested" && canRequestTransactionRevision(transaction) ? <RowButton primary label="Correct & resubmit" onClick={() => onRevise(transaction)} /> : null}
+          </>
+        )}
+      />
+    </>
   );
 }
 
@@ -3451,31 +3606,31 @@ function ApprovalTable({
   onWorkingReview: (request: Row) => void;
   onDailyReview: (request: Row) => void;
 }) {
-  const [page, setPage] = useState(1);
-  const pageCount = Math.max(1, Math.ceil(items.length / TABLE_PAGE_SIZE));
-  const activePage = Math.min(page, pageCount);
-  const visibleItems = items.slice(
-    (activePage - 1) * TABLE_PAGE_SIZE,
-    activePage * TABLE_PAGE_SIZE,
-  );
-  if (!items.length) return <EmptyState>No pending Finance approvals.</EmptyState>;
+  if (!items.length) return <EmptyState>Nothing is waiting for approval.</EmptyState>;
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[1080px] text-left text-[11px]">
-        <thead><tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[.06em] text-[var(--color-text-secondary)]"><th className="px-4 py-3">Type</th><th className="px-4 py-3">Date</th><th className="px-4 py-3">Description</th><th className="px-4 py-3">Amount</th><th className="px-4 py-3"></th></tr></thead>
-        <tbody>{visibleItems.map((item) => <tr key={`${item.kind}-${item.id}`} className="border-b border-[var(--color-border)] last:border-0">
-          <td className="px-4 py-3 font-semibold text-[var(--color-text-primary)]">{item.kind === "transaction" ? "Transaction" : item.kind === "working_request" ? "Working Funds" : "Daily Fund"}</td>
-          <td className="px-4 py-3 text-[var(--color-text-secondary)]">{dateLabel(item.date)}</td>
-          <td className="max-w-[360px] px-4 py-3"><p className="font-semibold text-[var(--color-text-primary)]">{item.activity}</p>{item.project !== "—" ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{item.project}</p> : null}</td>
-          <td className="px-4 py-3 font-semibold text-[var(--color-text-primary)]">{amount(item.amount)}</td>
-          <td className="px-4 py-3 text-right"><TableActions><div className="flex justify-end gap-1">
-            {item.kind === "transaction" && item.transaction ? canReview ? <ActionIcon label="Review" confirm={false} onClick={() => onTransactionReview(item.transaction as Row)}><ClipboardCheck size={15} aria-hidden="true" /></ActionIcon> : null : null}
-            {item.kind === "working_request" && item.request ? canReview ? <ActionIcon label="Review" confirm={false} onClick={() => onWorkingReview(item.request as Row)}><ClipboardCheck size={15} aria-hidden="true" /></ActionIcon> : null : null}
-            {item.kind === "daily_request" && item.dailyRequest ? canReview ? <ActionIcon label="Review" confirm={false} onClick={() => onDailyReview(item.dailyRequest!)}><ClipboardCheck size={15} aria-hidden="true" /></ActionIcon> : <span className="text-[10px] text-[var(--color-text-secondary)]">GM review required</span> : null}
-          </div></TableActions></td>
-        </tr>)}</tbody>
-      </table>
-      <TablePagination page={activePage} pageCount={pageCount} total={items.length} onPageChange={setPage} label="Finance approval pagination" />
-    </div>
+    <FinanceTable
+      label="Finance approvals"
+      rows={items}
+      rowKey={(item) => `${item.kind}-${item.id}`}
+      minWidth={820}
+      columns={[
+        { label: "Date", cell: (item) => dateLabel(item.date) },
+        { label: "Type", cell: (item) => item.type },
+        { label: "Description", card: "title", cell: (item) => <EntryDescription title={item.activity} lines={[item.project]} /> },
+        { label: "Submitted by", cell: (item) => item.requestedBy },
+        { label: "Amount", align: "right", cell: (item) => <strong>{amount(item.amount)}</strong> },
+      ]}
+      actions={canReview ? (item) => (
+        <RowButton
+          primary
+          label="Review"
+          onClick={() => {
+            if (item.transaction) onTransactionReview(item.transaction);
+            else if (item.request) onWorkingReview(item.request);
+            else if (item.dailyRequest) onDailyReview(item.dailyRequest);
+          }}
+        />
+      ) : undefined}
+    />
   );
 }

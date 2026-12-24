@@ -33,10 +33,9 @@ test("Transactions History uses one unified revised Finance table", () => {
   assert.match(revisedWorkspace, /finance_revised_working_fund_request_feed/);
   assert.match(revisedWorkspace, /finance_revised_daily_fund_request_feed/);
   assert.match(revisedWorkspace, /function TransactionsHistoryTable/);
-  assert.match(revisedWorkspace, /<div className="table-shell overflow-x-auto">/);
-  assert.match(revisedWorkspace, /finance activit\{rows\.length === 1 \? "y" : "ies"\} shown/);
-  assert.match(revisedWorkspace, /<table className="app-table w-full min-w-\[1240px\] text-left text-\[11px\]" aria-label="Finance money movement history">/);
-  assert.match(revisedWorkspace, /Date &amp; time.*Description.*From.*To.*Amount/);
+  assert.match(revisedWorkspace, /<FinanceTable\s+label="Finance money movement history"/);
+  assert.match(revisedWorkspace, /label: "Date"[\s\S]*label: "Description"[\s\S]*label: "Status"[\s\S]*label: "In"[\s\S]*label: "Out"[\s\S]*label: "Fund transfer"/);
+  assert.match(revisedWorkspace, /ledgerTotals\(rows\.filter/);
   assert.doesNotMatch(revisedWorkspace, /Project \/ Client \/ Company.*Amount.*Status.*Actors/);
   assert.match(revisedWorkspace, /historyTransactionMovement/);
 });

@@ -46,9 +46,10 @@ test("GM Finance dashboard reads the revised project ledger", () => {
 test("GM dashboard renders the cash position and supporting financial metrics", () => {
   assert.match(workspace, /DynamicFinanceRevisedWorkspace[\s\S]*initialTab="dashboard"/);
   assert.match(revisedWorkspace, /<Metric label="Cash on hand"/);
-  assert.match(revisedWorkspace, /<Metric label="Period Cash In"/);
-  assert.match(revisedWorkspace, /<Metric label="Period Cash Out"/);
-  assert.match(revisedWorkspace, /<Metric label="Daily Fund total"/);
+  assert.match(revisedWorkspace, /<Metric label="Working Funds"/);
+  assert.match(revisedWorkspace, /<Metric label="Cash In"/);
+  assert.match(revisedWorkspace, /<Metric label="Cash Out"/);
+  assert.match(revisedWorkspace, /Capital Funds <strong[\s\S]*?Daily Fund <strong/);
 });
 
 test("GM dashboard does not expose the Monthly report navigation page", () => {

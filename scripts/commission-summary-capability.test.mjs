@@ -73,7 +73,7 @@ test("all commission pages default to Show all month filters", () => {
 });
 
 test("Pricing Officer commission rows do not duplicate allocation rates and amounts", () => {
-  assert.match(workspace, /"Sales Origin", "Co-Worker", "Grand Total", "Client payment"/);
+  assert.match(workspace, /label: "Officers"[\s\S]*label: "Commission amount"[\s\S]*label: "Client payment"[\s\S]*label: "Payout status"/);
   assert.doesNotMatch(workspace, /stackedCell/);
   assert.doesNotMatch(workspace, /share_rate\)\}% - \$\{peso\.format/);
 });

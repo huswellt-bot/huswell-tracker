@@ -72,7 +72,7 @@ test("Incomplete PDF drafts are cleaned up on failure and legacy requests stay o
 
 test("Finance Box Maker cashout stores the required private receipt", () => {
   assert.match(financeWorkspace, /Cashout receipt image/);
-  assert.match(financeWorkspace, /callReceiptRpc\(cashOut\.receiptFile/);
+  assert.match(financeWorkspace, /callReceiptRpc\(receiptFile, "cashout_production_box_maker_payments"/);
   assert.match(migration, /receipt_storage_path/);
   assert.match(migration, /finance_revised_validate_receipt/);
   assert.doesNotMatch(payrollMigration, /extract\(isodow/);
@@ -86,6 +86,8 @@ test("The generated payment form is a landscape printable PDF with the approved 
   assert.match(pdf, /CONTROL #/);
   assert.match(pdf, /REQUESTED BY:/);
   assert.match(pdf, /FINANCE VERIFIED \/ RECEIVED PAYMENT BY:/);
+  // The built-in Helvetica has no peso sign, so the total must use the registered font.
+  assert.doesNotMatch(pdf.match(/totalAmount: \{[\s\S]*?\n {2}\},/)?.[0] ?? "Helvetica", /fontFamily: "Helvetica/);
   assert.match(productionWorkspace, /renderProductionPaymentFormPdf\(form\)/);
   assert.match(productionWorkspace, /PRODUCTION_PAYMENT_FORM_BUCKET/);
   assert.match(productionWorkspace, /openFormPdf\(form, \{ download: true \}\)/);

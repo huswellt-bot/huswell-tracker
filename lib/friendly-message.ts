@@ -5,6 +5,7 @@ const LOGIN = "Please log in again to continue.";
 const PERMISSION = "You don't have permission to do this.";
 const INCOMPLETE = "Some information is missing or not correct. Please check the form.";
 const CONNECTION = "Can't connect. Please check your internet and try again.";
+const BUSY = "The system is taking too long to respond. Please wait a moment and try again.";
 const GENERIC = "Something went wrong. Please try again, or contact your administrator.";
 
 const rules: [RegExp, string][] = [
@@ -14,6 +15,7 @@ const rules: [RegExp, string][] = [
   [/duplicate key value|unique constraint/i, "This already exists. Please use a different name or number."],
   [/violates foreign key constraint/i, "This can't be removed because other records are using it."],
   [/violates (not-null|check) constraint|invalid input (syntax|value for)|value too long for|out of range for type/i, INCOMPLETE],
+  [/(statement|lock) timeout/i, BUSY],
   [/failed to fetch|fetch failed|networkerror|network request failed|^(typeerror: )?load failed$|\btimed? ?out\b|ECONNRE|ENOTFOUND|AbortError/i, CONNECTION],
   [/does not belong to (this|your) organization|not found for this organization/i, "This record couldn't be found. Please refresh the page."],
   [/(file name|storage path|file extension|metadata).*(invalid|does not match|incomplete)|path is invalid/i, "The file couldn't be saved. Please choose it again."],

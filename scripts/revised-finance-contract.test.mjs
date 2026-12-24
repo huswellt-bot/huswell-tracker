@@ -19,6 +19,7 @@ const migration = [
 ].join("\n");
 const integrityMigration = readFileSync(join(root, "supabase", "migrations", "20261111083110_revised_finance_integrity_fixes.sql"), "utf8");
 const fundModalMigration = readFileSync(join(root, "supabase", "migrations", "20261111091638_revised_finance_gm_fund_modal_simplification.sql"), "utf8");
+const fundNotesMigration = readFileSync(join(root, "supabase", "migrations", "20261224120000_finance_fund_notes_and_rejection_reasons.sql"), "utf8");
 const workingToCapitalMigration = readFileSync(migrationPath("_revised_finance_working_to_capital.sql"), "utf8");
 const actorVisibilityMigration = readFileSync(join(root, "supabase", "migrations", "20261111122521_revised_finance_actor_visibility.sql"), "utf8");
 const revisionMigration = readFileSync(join(root, "supabase", "migrations", "20261111135536_revised_finance_revision_flow.sql"), "utf8");
@@ -243,10 +244,9 @@ test("legacy Finance roles, capabilities, and RPCs are blocked", () => {
 });
 
 test("the visible Finance flow is project-ledger based", () => {
-  assert.match(workspace, /Project Finance Monitoring/);
-  assert.match(workspace, /Open breakdown/);
-  assert.match(workspace, /Project Cash In breakdown/);
-  assert.match(workspace, /Project Cash Out breakdown/);
+  assert.match(workspace, /Project Monitoring/);
+  assert.match(workspace, /<ActivityTable transactions=\{projectEntries\} view="project"/);
+  assert.match(workspace, /<CostingTable /);
   assert.match(workspace, /Commission Payables/);
   assert.match(workspace, /create_finance_revised_commission_payout/);
   assert.match(workspace, /Request Working Funds/);
@@ -265,10 +265,9 @@ test("the visible Finance flow is project-ledger based", () => {
   assert.match(workspace, /create_finance_revised_daily_fund_request/);
   assert.match(workspace, /create_finance_revised_daily_fund_pool_return/);
   assert.match(workspace, /<Metric label="Cash on hand"/);
-  assert.match(workspace, /<Metric label="Daily Fund total"/);
   assert.doesNotMatch(workspace, /Open commission payables/);
   assert.match(workspace, /submitted_by_name/);
-  assert.match(workspace, /unallocated Working Funds excluded/);
+  assert.match(workspace, /Working Funds are not included/);
   assert.doesNotMatch(workspace, /Collected \/ allocated/);
   assert.doesNotMatch(workspace, /Cash Out \/ used/);
   assert.match(host, /Finance Daily Fund/);
@@ -301,7 +300,9 @@ test("Cash In and Cash Out forms remain modal-only", () => {
 test("Finance Overview renders each metric in its own card", () => {
   assert.match(workspace, /function MetricCard\(/);
   assert.match(workspace, /<MetricCard><Metric label="Cash on hand"/);
-  assert.match(workspace, /<MetricCard><Metric label="Daily Fund total"/);
+  assert.match(workspace, /<MetricCard><Metric label="Working Funds"/);
+  assert.match(workspace, /<MetricCard><Metric label="Cash In"/);
+  assert.match(workspace, /<MetricCard><Metric label="Cash Out"/);
 });
 
 test("Finance pages do not repeat the sidebar page heading", () => {
@@ -312,7 +313,7 @@ test("costing errors block misleading project PDF exports", () => {
   assert.match(workspace, /costingError/);
   assert.match(workspace, /PDF export is disabled/);
   assert.match(workspace, /Retry costing/);
-  assert.match(workspace, /disabled=\{saving \|\| detailLoading \|\| Boolean\(costingError\)\}/);
+  assert.match(workspace, /disabled=\{saving \|\| detailLoading \|\| Boolean\(costingError\) \|\| !projectEntries \|\| Boolean\(entriesError\)\}/);
 });
 
 test("Finance notifications use dismissible modal dialogs", () => {
@@ -340,24 +341,41 @@ test("Cash Out uses an explicit Project or Non-project source toggle", () => {
   assert.match(workspace, /receiptFile/);
 });
 
-test("GM fund modals use automatic dates and only the required amount fields", () => {
-  const capitalStart = workspace.indexOf('{dialog === "capital"');
-  const transferStart = workspace.indexOf('{dialog === "transfer"');
-  const dailyStart = workspace.indexOf('{dialog === "daily_request"', transferStart);
-  assert.ok(capitalStart >= 0 && transferStart > capitalStart && dailyStart > transferStart);
-  const capitalModal = workspace.slice(capitalStart, transferStart);
-  const transferModal = workspace.slice(transferStart, dailyStart);
-  assert.match(capitalModal, /<Field label="Amount"/);
-  assert.doesNotMatch(capitalModal, /Quarter \/ period|Investment date|label="Reference"|label="Note"/);
-  assert.match(transferModal, /Available Capital Funds/);
-  assert.match(transferModal, /<Field label="Transfer amount"/);
-  assert.doesNotMatch(transferModal, /Transfer date|label="Reference"|label="Note"/);
-  assert.match(fundModalMigration, /create or replace function public\.create_finance_revised_capital_contribution/);
-  assert.match(fundModalMigration, /create or replace function public\.create_finance_revised_capital_to_working/);
+test("GM fund movements use automatic dates, a required note, and a confirmation", () => {
+  const start = workspace.indexOf("{fundMove ? <Modal");
+  const end = workspace.indexOf('{dialog === "daily_request"', start);
+  assert.ok(start >= 0 && end > start);
+  const modal = workspace.slice(start, end);
+  assert.match(modal, /<Field label="Amount"/);
+  assert.match(modal, /label="Reference \(optional\)"/);
+  assert.match(modal, /<TextArea label="Note \(required\)"[^\n]*\srequired\s/);
+  assert.match(modal, /<BalancePreview/);
+  assert.doesNotMatch(modal, /Quarter \/ period|Investment date|Transfer date/);
+  // The money moves only from the confirmation, never straight from the form.
+  const submit = workspace.slice(workspace.indexOf("const submitFundMove"), workspace.indexOf("const postFundMove"));
+  assert.match(submit, /setConfirmAction\(/);
+  assert.doesNotMatch(submit, /client\.rpc/);
   assert.match(fundModalMigration, /transaction_date,[\s\S]*current_date/);
-  assert.match(fundModalMigration, /period_label,[\s\S]*null/);
-  assert.match(fundModalMigration, /reference_number,[\s\S]*null/);
-  assert.match(fundModalMigration, /note,[\s\S]*null/);
+  assert.match(fundNotesMigration, /drop function public\.create_finance_revised_working_to_capital\(uuid, numeric\)/);
+  assert.equal(fundNotesMigration.match(/A note is required so this fund movement can be traced/g).length, 3);
+  assert.match(fundNotesMigration, /revoke all on function public\.create_finance_revised_working_to_capital\(uuid, numeric, text, text\)/i);
+});
+
+test("Finance pages open where the menu says and never hide older pending items", () => {
+  assert.match(workspace, /initialTab === "activity_history" \|\| initialTab === "history"/);
+  assert.match(host, /managementFinanceItems[\s\S]{0,500}view: "Finance Transactions History"/);
+  assert.match(workspace, /,status\.in\.\(pending,revision_requested\)`/);
+  assert.match(workspace, /setOlderCorrections\(/);
+  assert.match(workspace, /const renderRequests[\s\S]*?Return Daily Fund[\s\S]*?const renderCommissions/);
+  assert.match(workspace, /setOpenTransactions\(enrichedTransactions\.data\.filter\(isPending\)\)/);
+  // A failed refresh must not replace good numbers with zeros.
+  assert.match(workspace, /setError\(errors\[0\]\);\s*return;\s*\}\s*setLoadedPeriod/);
+});
+
+test("Finance rejections need a reason and forms survive an outside click", () => {
+  assert.equal(workspace.match(/Add a reason so Finance knows why the request was rejected/g).length, 2);
+  assert.match(workspace, /if \(dismissible && event\.target === event\.currentTarget\) close\(\)/);
+  assert.match(workspace, /"message" in value \? String\(value\.message\)/);
 });
 
 test("Capital Funds details stay concise and removal is balance-gated", () => {
@@ -401,7 +419,7 @@ test("GM approvals are organized into counted request tabs", () => {
   assert.match(workspace, /approvalCounts/);
   assert.match(workspace, /function ApprovalTable/);
   assert.match(workspace, /items=\{visibleItems\}/);
-  assert.match(workspace, /All approval types use one queue/);
+  assert.match(workspace, /buildApprovalItems\(openTransactions, openWorkingRequests, openDailyFundRequests\)/);
 });
 
 test("Cash In and Cash Out use approve or request-revision decisions", () => {
@@ -443,7 +461,7 @@ test("Finance audit actors are visible for transactions and fund requests", () =
   assert.match(workspace, /submitted_by_name/);
   assert.match(workspace, /requested_by_name/);
   assert.match(workspace, /approved_by_name/);
-  assert.match(workspace, /Requested at/);
+  assert.match(workspace, /Requested by/);
   assert.match(workspace, /Reviewed by/);
   assert.match(actorVisibilityMigration, /create or replace view public\.finance_revised_working_fund_request_feed/);
   assert.match(actorVisibilityMigration, /create or replace view public\.finance_revised_daily_fund_request_feed/);
@@ -509,11 +527,11 @@ test("Finance Monitoring uses a project table and the shared blue table treatmen
   const historyStart = workspace.indexOf("const renderHistory", projectsStart);
   assert.ok(projectsStart >= 0 && historyStart > projectsStart);
   const projectsRenderer = workspace.slice(projectsStart, historyStart);
-  assert.match(projectsRenderer, /<table className="app-table w-full min-w-\[1240px\] text-left text-\[11px\]">/);
-  assert.match(projectsRenderer, /<th>Description<\/th>/);
-  assert.match(projectsRenderer, /<th>Total Direct Cost<\/th>/);
-  assert.match(projectsRenderer, /<th>Project balance<\/th>/);
-  assert.match(projectsRenderer, /Open breakdown/);
+  assert.match(projectsRenderer, /<FinanceTable\s+label="Project Monitoring"/);
+  for (const label of ["Quotation total", "Cash In", "Still to collect", "Cash Out", "Project balance", "Working Fund due"]) {
+    assert.match(projectsRenderer, new RegExp(`label: "${label}", align: "right"`));
+  }
+  assert.match(projectsRenderer, /openProject\(project\)/);
   assert.doesNotMatch(projectsRenderer, /<article /);
   assert.doesNotMatch(projectsRenderer, /grid gap-4 sm:grid-cols-2/);
   assert.match(globalStyles, /\.finance-revised-workspace table thead/);
@@ -532,7 +550,7 @@ test("Finance Monitoring reads the submitted direct-cost payload by quotation pr
   assert.match(migration, /calculation_type = 'fixed_amount'/);
   assert.match(migration, /grant execute on function public\.list_finance_revised_costing_breakdown\(uuid, uuid\) to authenticated/);
   assert.match(workspace, /list_finance_revised_costing_breakdown/);
-  assert.match(workspace, /Total Direct Cost/);
-  assert.match(workspace, /Pricing Officer submitted direct-cost lines/);
-  assert.match(workspace, /GM markups, selling price, VAT, commission, and profit are excluded/);
+  assert.match(workspace, /Total direct cost/);
+  assert.match(workspace, /Pricing Officer direct costs only/);
+  assert.match(workspace, /Markups, VAT, commission, and profit are not included/);
 });

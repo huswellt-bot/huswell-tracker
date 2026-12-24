@@ -1,13 +1,23 @@
-import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+import { Document, Font, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+import { entryKind, entryMovement, financeStatusLabel, ledgerTotals, projectMoney } from "@/lib/finance-ledger";
 
 type PdfRow = Record<string, unknown>;
+
+// The built-in PDF fonts have no peso sign and print it as "±".
+Font.register({
+  family: "Huswell Finance",
+  fonts: [
+    { src: "/font/SFPRODISPLAYREGULAR.OTF", fontWeight: 400 },
+    { src: "/font/SFPRODISPLAYBOLD.OTF", fontWeight: 700 },
+  ],
+});
 
 const styles = StyleSheet.create({
   page: {
     padding: 34,
     fontSize: 9,
     color: "#17202a",
-    fontFamily: "Helvetica",
+    fontFamily: "Huswell Finance",
   },
   title: {
     fontSize: 18,
@@ -95,11 +105,15 @@ const dateLabel = (value: unknown) => {
 };
 
 const activityLabel = (activity: PdfRow) => {
-  if (text(activity.transaction_kind) === "commission_payout") {
-    return "Commission payout" + (text(activity.commission_recipient_name, "") ? " · " + text(activity.commission_recipient_name, "") : "");
-  }
-  return text(activity.transaction_kind).replaceAll("_", " ");
+  const kind = entryKind(activity);
+  const name = kind === "commission_payout" && text(activity.commission_recipient_name, "")
+    ? "Commission payout, " + text(activity.commission_recipient_name)
+    : kind.replaceAll("_", " ").replace(/\bcash (in|out)\b/, (match) => match.replace(/\b\w/g, (letter) => letter.toUpperCase())).replace(/^\w/, (letter) => letter.toUpperCase());
+  return text(activity.transaction_kind) === "adjustment" ? "Reversal of " + name : name;
 };
+
+/** Blank when the entry does not move money in this direction. */
+const movementLabel = (value: number) => (value ? amount(value) : "");
 
 type PdfCostingGroup = {
   key: string;
@@ -144,6 +158,7 @@ export function FinanceProjectPdf({
   costingLines: PdfRow[];
   activities: PdfRow[];
 }) {
+  const totals = ledgerTotals(activities, "project");
   const costingGroups = groupCostingLines(costingLines);
   const totalDirectCost = costingLines.length
     ? numberValue(costingLines[0], "total_direct_cost")
@@ -152,7 +167,7 @@ export function FinanceProjectPdf({
   return (
     <Document title={"Project Finance - " + text(project.project_name)}>
       <Page size="A4" style={styles.page}>
-        <Text style={styles.title}>Finance Monitoring</Text>
+        <Text style={styles.title}>Project Monitoring</Text>
         <Text style={styles.subtitle}>
           Generated {dateLabel(new Date().toISOString())} · Accounting & Finance ledger
         </Text>
@@ -186,7 +201,9 @@ export function FinanceProjectPdf({
             <View style={styles.metric}><Text style={styles.label}>Commission paid</Text><Text style={styles.value}>{amount(project.commission_paid)}</Text></View>
             <View style={styles.metric}><Text style={styles.label}>Commission remaining</Text><Text style={styles.value}>{amount(project.commission_remaining)}</Text></View>
             <View style={styles.metric}><Text style={styles.label}>Working Fund support</Text><Text style={styles.value}>{amount(project.working_fund_support)}</Text></View>
-            <View style={styles.metric}><Text style={styles.label}>Available balance</Text><Text style={styles.value}>{amount(project.available_balance)}</Text></View>
+            <View style={styles.metric}><Text style={styles.label}>Working Fund repaid</Text><Text style={styles.value}>{amount(project.working_fund_repaid)}</Text></View>
+            <View style={styles.metric}><Text style={styles.label}>Still to collect</Text><Text style={styles.value}>{amount(projectMoney(project).toCollect)}</Text></View>
+            <View style={styles.metric}><Text style={styles.label}>Project balance</Text><Text style={styles.value}>{amount(project.available_balance)}</Text></View>
           </View>
         </View>
 
@@ -224,23 +241,39 @@ export function FinanceProjectPdf({
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Cash In and Cash Out activity</Text>
+          <Text style={styles.sectionTitle}>Transactions</Text>
           <View style={styles.row}>
             <Text style={styles.headCell}>Date</Text>
-            <Text style={styles.headCell}>Activity</Text>
-            <Text style={styles.headCell}>Category</Text>
-            <Text style={styles.headCell}>Amount</Text>
+            <Text style={{ ...styles.headCell, flex: 2 }}>Description</Text>
             <Text style={styles.headCell}>Status</Text>
+            <Text style={{ ...styles.headCell, textAlign: "right" }}>In</Text>
+            <Text style={{ ...styles.headCell, textAlign: "right" }}>Out</Text>
           </View>
-          {activities.length ? activities.map((activity) => (
-            <View style={styles.row} key={text(activity.id)}>
-              <Text style={styles.cell}>{dateLabel(activity.transaction_date)}</Text>
-              <Text style={styles.cell}>{activityLabel(activity)}</Text>
-              <Text style={styles.cell}>{text(activity.category)}</Text>
-              <Text style={styles.cell}>{amount(activity.amount)}</Text>
-              <Text style={styles.cell}>{text(activity.status)}</Text>
+          {activities.length ? activities.map((activity) => {
+            const movement = entryMovement(activity, "project");
+            return (
+              <View style={styles.row} key={text(activity.id)} wrap={false}>
+                <Text style={styles.cell}>{dateLabel(activity.transaction_date)}</Text>
+                <Text style={{ ...styles.cell, flex: 2 }}>{[activityLabel(activity), text(activity.transaction_kind) === "adjustment" ? "" : text(activity.category, "")].filter(Boolean).join(" · ")}</Text>
+                <Text style={styles.cell}>{financeStatusLabel(activity.status)}</Text>
+                <Text style={{ ...styles.cell, textAlign: "right" }}>{movementLabel(movement.in)}</Text>
+                <Text style={{ ...styles.cell, textAlign: "right" }}>{movementLabel(movement.out)}</Text>
+              </View>
+            );
+          }) : <Text style={styles.small}>No Finance activity has been posted for this project.</Text>}
+          {activities.length ? (
+            <View wrap={false}>
+              <View style={styles.row}>
+                <Text style={{ ...styles.cell, flex: 4, fontWeight: 700 }}>Total of approved entries</Text>
+                <Text style={{ ...styles.cell, fontWeight: 700, textAlign: "right" }}>{amount(totals.in)}</Text>
+                <Text style={{ ...styles.cell, fontWeight: 700, textAlign: "right" }}>{amount(totals.out)}</Text>
+              </View>
+              <View style={styles.row}>
+                <Text style={{ ...styles.cell, flex: 5, fontWeight: 700 }}>Project balance</Text>
+                <Text style={{ ...styles.cell, fontWeight: 700, textAlign: "right" }}>{amount(totals.net)}</Text>
+              </View>
             </View>
-          )) : <Text style={styles.small}>No Finance activity has been posted for this project.</Text>}
+          ) : null}
         </View>
       </Page>
     </Document>

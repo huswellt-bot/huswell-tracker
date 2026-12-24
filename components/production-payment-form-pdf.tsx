@@ -209,7 +209,8 @@ const styles = StyleSheet.create({
     width: "39%",
     paddingHorizontal: 7,
     color: "#a40000",
-    fontFamily: "Helvetica-Bold",
+    // Helvetica has no peso sign and prints it as "±".
+    fontWeight: 700,
     fontSize: 10,
     textAlign: "right",
   },

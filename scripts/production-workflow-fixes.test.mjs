@@ -305,12 +305,13 @@ test("Production Monitoring stays current, flags overdue work, and preserves his
 
 test("Finance monitoring uses bounded activity queries, polling, and pagination", () => {
   assert.match(financeWorkspace, /type FinanceDataPeriod = "month" \| "all"/);
-  assert.match(financeWorkspace, /\.gte\("transaction_date", dataWindow\.start\)/);
-  assert.match(financeWorkspace, /\.gte\("requested_at", dataWindow\.startAt\)/);
-  assert.match(financeWorkspace, /\.gte\("fund_date", dataWindow\.start\)/);
+  assert.match(financeWorkspace, /orPending\("transaction_date", dataWindow\.start, dataWindow\.nextStart\)/);
+  assert.match(financeWorkspace, /orPending\("requested_at", dataWindow\.startAt, dataWindow\.nextStartAt\)/);
+  assert.match(financeWorkspace, /orPending\("fund_date", dataWindow\.start, dataWindow\.nextStart\)/);
   assert.doesNotMatch(financeWorkspace, /\.channel\(`finance-box-maker-cashout:/);
   assert.match(financeWorkspace, /window\.setInterval\(refreshWhenVisible, 60_000\)/);
-  assert.match(financeWorkspace, /TablePagination/);
+  assert.match(financeWorkspace, /<FinanceTable/);
+  assert.match(readFileSync(new URL("../components/finance-table.tsx", import.meta.url), "utf8"), /<TablePagination/);
 });
 
 test("Production return notes and the labor summary RPC remain authenticated-only", () => {

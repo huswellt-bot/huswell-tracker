@@ -110,6 +110,8 @@ import { MultiSelect, parseMultiSelectValue } from "@/components/ui/multi-select
 import { NumberInput } from "@/components/ui/number-input";
 import { RowActionsMenu } from "@/components/ui/row-actions-menu";
 import { NotificationDialog } from "@/components/ui/notification-dialog";
+import { FinanceFacts, FinanceStatus, FinanceTable } from "@/components/finance-table";
+import { commissionRoleLabel } from "@/lib/finance-ledger";
 import { ClientCompanyNames, ProjectIdentity } from "@/components/ui/client-company-names";
 import { SearchableLeadSelect, type SearchableLeadOption } from "@/components/ui/searchable-lead-select";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -27851,7 +27853,7 @@ function CommissionSummaryView({
   const [commissionQuery, setCommissionQuery] = useState("");
   const [commissionMonth, setCommissionMonth] = useState("");
   const [officerFilter, setOfficerFilter] = useState("all");
-  const [commissionPage, setCommissionPage] = useState(1);
+  const [openedSummary, setOpenedSummary] = useState<Row | null>(null);
 
   const userName = useCallback(
     (userId: unknown, fallback = "Sales & Pricing Officer") =>
@@ -27911,15 +27913,6 @@ function CommissionSummaryView({
     store.commission_summaries,
     userName,
   ]);
-  const commissionPageCount = Math.max(1, Math.ceil(filteredRows.length / TABLE_PAGE_SIZE));
-  const activeCommissionPage = Math.min(commissionPage, commissionPageCount);
-  const visibleCommissionRows = filteredRows.slice(
-    (activeCommissionPage - 1) * TABLE_PAGE_SIZE,
-    activeCommissionPage * TABLE_PAGE_SIZE,
-  );
-  useEffect(() => {
-    setCommissionPage(1);
-  }, [commissionMonth, commissionQuery, officerFilter]);
   const commissionTotal = filteredRows.reduce(
     (sum, summary) => sum + totalCommissionAmount(summary),
     0,
@@ -27929,6 +27922,29 @@ function CommissionSummaryView({
     0,
   );
 
+  // Unpaid must not look like good news, so the color follows the payout itself.
+  const payoutStatus = (summary: Row) => {
+    const label = formatStatus(summary);
+    return { label, status: label === "Paid" ? "paid" : label === "No payout required" ? "neutral" : "pending" };
+  };
+  const summaryDate = (summary: Row) => text(summary.created_at, "").slice(0, 10) || "—";
+  const summaryParty = (summary: Row) => {
+    const quotation = store.quotations.find((item) => item.id === summary.quotation_id);
+    return quotation
+      ? quotationParty(quotation, store)
+      : { clientName: text(summary.client_contact_name, "—"), companyName: text(summary.client_name, "—") };
+  };
+  const summaryOfficers = (summary: Row) =>
+    allocationRowsFor(summary).map((allocation) => {
+      return {
+        role: commissionRoleLabel(allocation.allocation_role),
+        name: text(allocation.recipient_name, userName(allocation.recipient_user_id)),
+        amount: n(allocation.amount),
+      };
+    });
+  const hasPaymentData = (summary: Row) => Object.prototype.hasOwnProperty.call(summary, "client_payment_status");
+  const summaryPaymentStatus = (summary: Row) =>
+    hasPaymentData(summary) ? text(summary.client_payment_status, "unpaid") : "payment_data_unavailable";
   const formatStatus = (summary: Row) => {
     const allocations = allocationRowsFor(summary);
     const hasOutstanding = allocations.some(
@@ -28037,68 +28053,21 @@ function CommissionSummaryView({
           )}
         </div>
         {filteredRows.length ? (
-          <>
-          <Table
-            labels={["Quotation", "Quotation date", "Client / Company", "Sales Origin", "Co-Worker", "Grand Total", "Client payment", "Pending payment", "Remaining client balance", "Commission amount", "Payout status"]}
-            minWidth={1640}
-            className="commission-summary-table table-fixed"
-            columnWidths={["10%", "8%", "20%", "12%", "11%", "11%", "9%", "9%", "10%", "10%", "9%"]}
-            alignRightLabels={["Grand Total", "Pending payment", "Remaining client balance", "Commission amount"]}
-          >
-            {visibleCommissionRows.map((summary) => {
-              const allocations = allocationRowsFor(summary);
-              const hasClientPaymentData = Object.prototype.hasOwnProperty.call(summary, "client_payment_status");
-              const clientPaymentStatus = hasClientPaymentData ? text(summary.client_payment_status, "unpaid") : "payment_data_unavailable";
-              const clientPendingPayment = hasClientPaymentData ? n(summary.client_pending_payment_amount) : 0;
-              const originAllocation = allocations.find((allocation) =>
-                ["originating_se", "self_handled_se"].includes(text(allocation.allocation_role)),
-              );
-              const coworkerAllocation = allocations.find(
-                (allocation) => text(allocation.allocation_role) === "costing_se",
-              );
-              const originName = originAllocation
-                ? text(originAllocation.recipient_name, userName(originAllocation.recipient_user_id))
-                : "—";
-              const selfHandled = text(originAllocation?.allocation_role) === "self_handled_se";
-              const coworkerName = selfHandled
-                ? "Self-handled"
-                : coworkerAllocation
-                  ? text(coworkerAllocation.recipient_name, userName(coworkerAllocation.recipient_user_id))
-                  : "—";
-              const quotation = store.quotations.find((item) => item.id === summary.quotation_id);
-              const party = quotation
-                ? quotationParty(quotation, store)
-                : {
-                    clientName: text(summary.client_contact_name, "—"),
-                    companyName: text(summary.client_name, "—"),
-                  };
-              return (
-                <tr key={text(summary.id)}>
-                  <td className="px-4 py-3">{text(summary.quotation_no, "—")}</td>
-                  <td className="px-4 py-3">{text(summary.created_at, "").slice(0, 10) || "—"}</td>
-                  <td className="px-4 py-3"><ClientCompanyNames clientName={party.clientName} companyName={party.companyName} /></td>
-                  <td className="px-4 py-3">{text(originName, "—")}</td>
-                  <td className="px-4 py-3">{text(coworkerName, "—")}</td>
-                  <td className="px-4 py-3 text-right font-medium">{peso.format(n(summary.grand_total))}</td>
-                  <td className="px-4 py-3"><Status value={clientPaymentStatus} /></td>
-                  <td className="px-4 py-3 text-right font-medium">{peso.format(clientPendingPayment)}</td>
-                  <td className="px-4 py-3 text-right font-medium">
-                    {hasClientPaymentData ? peso.format(n(summary.client_remaining_balance)) : "Unavailable"}
-                  </td>
-                  <td className="px-4 py-3 text-right font-semibold text-[#176b40]">{peso.format(totalCommissionAmount(summary))}</td>
-                  <td className="px-4 py-3"><Status value={formatStatus(summary)} /></td>
-                </tr>
-              );
-            })}
-          </Table>
-          <TablePagination
-            page={activeCommissionPage}
-            pageCount={commissionPageCount}
-            total={filteredRows.length}
-            onPageChange={setCommissionPage}
-            label="Commission summary pagination"
+          <FinanceTable
+            label="Commission summary"
+            rows={filteredRows}
+            rowKey={(summary) => text(summary.id)}
+            minWidth={900}
+            columns={[
+              { label: "Quotation", card: "title", cell: (summary) => <><span className="font-semibold">{text(summary.quotation_no, "—")}</span><span className="block text-[11px] text-[var(--color-text-secondary)]">{summaryDate(summary)}</span></> },
+              { label: "Client / Company", cell: (summary) => <div className="mx-auto max-w-[240px] whitespace-normal in-[li]:mr-0"><ClientCompanyNames {...summaryParty(summary)} /></div> },
+              { label: "Officers", cell: (summary) => summaryOfficers(summary).map((officer) => <span key={officer.role} className="block">{officer.name}</span>) },
+              { label: "Commission amount", align: "right", cell: (summary) => <span className="font-semibold text-[var(--color-success-text)]">{peso.format(totalCommissionAmount(summary))}</span> },
+              { label: "Client payment", cell: (summary) => <Status value={summaryPaymentStatus(summary)} /> },
+              { label: "Payout status", card: "status", cell: (summary) => <FinanceStatus {...payoutStatus(summary)} /> },
+            ]}
+            actions={(summary) => <Button secondary onClick={() => setOpenedSummary(summary)}>Open</Button>}
           />
-          </>
         ) : (
           <Empty>
             {store.commission_summaries.length
@@ -28109,7 +28078,30 @@ function CommissionSummaryView({
           </Empty>
         )}
       </Panel>
-
+      {openedSummary && (
+        <div className="fixed inset-0 z-[70] grid place-items-center bg-[var(--color-overlay)] p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpenedSummary(null); }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="commission-detail-title" className="max-h-[calc(100dvh-2rem)] w-full max-w-lg min-w-0 overflow-y-auto rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 shadow-none">
+          <div className="mb-4 flex items-center justify-between gap-4 border-b border-[var(--color-border)] pb-3">
+            <h2 id="commission-detail-title" className="text-[16px] font-semibold text-[var(--color-text-primary)]">{"Commission for " + text(openedSummary.quotation_no, "quotation")}</h2>
+            <button type="button" onClick={() => setOpenedSummary(null)} aria-label="Close" className="grid size-8 shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-primary)]"><X size={18} /></button>
+          </div>
+          <FinanceFacts
+            items={[
+              ["Quotation date", summaryDate(openedSummary)],
+              ["Client", summaryParty(openedSummary).clientName],
+              ["Company", summaryParty(openedSummary).companyName],
+              ...summaryOfficers(openedSummary).map((officer): [string, string] => [officer.role, officer.name + " · " + peso.format(officer.amount)]),
+              ["Grand Total", peso.format(n(openedSummary.grand_total))],
+              ["Client payment", <Status key="payment" value={summaryPaymentStatus(openedSummary)} />],
+              ["Pending payment", peso.format(n(openedSummary.client_pending_payment_amount))],
+              ["Remaining client balance", hasPaymentData(openedSummary) ? peso.format(n(openedSummary.client_remaining_balance)) : "Unavailable"],
+              ["Commission amount", peso.format(totalCommissionAmount(openedSummary))],
+              ["Payout status", <FinanceStatus key="payout" {...payoutStatus(openedSummary)} />],
+            ]}
+          />
+          </section>
+        </div>
+      )}
     </div>
   );
 }
@@ -29613,6 +29605,7 @@ export function HuswellWorkspace({
     { view: "Finance Funds", icon: Landmark },
     { view: "Finance Approvals", icon: ClipboardCheck, badge: sidebarBadge("finance") },
     { view: "Finance Monitoring", icon: CalendarDays },
+    { view: "Finance Transactions History", icon: ClipboardList },
   ];
   const accountingFinanceItems: {
     view: View;
@@ -29939,11 +29932,11 @@ export function HuswellWorkspace({
       detail: "Manage the revised project-ledger Finance flow.",
     },
     "Finance Reports": {
-      title: "Finance Monitoring",
+      title: "Project Monitoring",
       detail: "Review each project’s client collections, direct expenses, Working Fund support, costing, and remaining balance.",
     },
     "Finance Monitoring": {
-      title: "Finance Monitoring",
+      title: "Project Monitoring",
       detail: "Review each project’s collections, direct-cost costing, Cash Out, support, and remaining balance.",
     },
     "Finance Approvals": {
@@ -29971,7 +29964,7 @@ export function HuswellWorkspace({
       detail: "Submit project-linked commission payouts after full client collection and monitor GM approval.",
     },
     "Finance Supplier Costing": {
-      title: "Project Finance Monitoring",
+      title: "Project Monitoring",
       detail: "Review project costing and project-ledger totals.",
     },
     "Finance Payables": {
@@ -30034,7 +30027,7 @@ export function HuswellWorkspace({
         : "Review every pending management decision from one queue.",
     },
     "Payment Monitoring": {
-      title: "Project Finance Monitoring",
+      title: "Project Monitoring",
       detail: "View isolated project balances, Cash In/Cash Out activity, costing, and exportable project reports.",
     },
     "Payment Reviews": {
@@ -30422,8 +30415,8 @@ export function HuswellWorkspace({
             ? "Suppliers"
         : isManagementRole && view === "Production"
               ? "Production"
-        : isManagementRole && view === "Finance Monitoring"
-              ? "Finance Status"
+        : view === "Finance Monitoring"
+              ? "Project Monitoring"
         : view === "Production"
               ? "Production Monitoring"
               : view === "Finance Overview"

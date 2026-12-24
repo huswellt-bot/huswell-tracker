@@ -133,7 +133,7 @@
   --color-warning: #d97706;
   --color-danger-text: var(--color-danger);
   --color-success-text: var(--color-success);
-  --color-warning-text: var(--color-warning);
+  --color-warning-text: #b45309;
   --color-danger-subtle: color-mix(in srgb, var(--color-danger) 8%, white);
   --color-danger-border: color-mix(in srgb, var(--color-danger) 30%, white);
   --color-success-subtle: color-mix(in srgb, var(--color-success) 8%, white);
@@ -312,7 +312,7 @@ html.dark {
   --color-sidebar-icon: #94a3b8;
   --color-accent-subtle: color-mix(in srgb, var(--brand) 18%, var(--color-surface-subtle));
   --color-accent-border: color-mix(in srgb, var(--brand) 55%, var(--color-border));
-  --color-accent-text: color-mix(in srgb, var(--brand) 72%, white);
+  --color-accent-text: color-mix(in srgb, var(--brand) 45%, white);
   --color-danger-text: #fca5a5;
   --color-success-text: #86efac;
   --color-warning-text: #fbbf24;
@@ -1676,6 +1676,11 @@ select option[value=""] {
 .super-admin-console a,
 .quotation-pdf-viewer a {
   color: var(--color-accent);
+}
+
+/* The brand red is too dark to read on dark surfaces. */
+:where(html.dark) .compact-ui a:not(.sidebar-shell a) {
+  color: var(--color-accent-text);
 }
 
 .app-tabs {

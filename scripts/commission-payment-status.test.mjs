@@ -60,9 +60,9 @@ test("commission summaries expose client payment status and remaining balance", 
   assert.match(migration, /client_remaining_balance numeric/);
   assert.match(migration, /payment\.status = 'verified'/);
   assert.match(migration, /payment\.status = 'pending'/);
-  assert.match(workspace, /"Client payment", "Pending payment", "Remaining client balance", "Commission amount", "Payout status"/);
-  assert.match(workspace, /summary\.client_remaining_balance/);
-  assert.match(workspace, /summary\.client_pending_payment_amount/);
+  assert.match(workspace, /\["Pending payment", [\s\S]*\["Remaining client balance", [\s\S]*\["Commission amount", /);
+  assert.match(workspace, /openedSummary\.client_remaining_balance/);
+  assert.match(workspace, /openedSummary\.client_pending_payment_amount/);
 });
 
 test("Internal Finance commission payout no longer waits three days", () => {

@@ -38,8 +38,8 @@ test("Box Maker cashout is a Finance-only, multi-selection posting boundary", ()
   assert.doesNotMatch(payrollMigration, /extract\(isodow/);
   assert.match(financeWorkspace, /type CashOutSource = "project" \| "non_project" \| "box_maker"/);
   assert.match(financeWorkspace, /cashout_production_box_maker_payments/);
-  assert.match(financeWorkspace, /Select complete payment forms from one project/);
-  assert.match(financeWorkspace, /Finance can cash out on any day/);
+  assert.match(financeWorkspace, /Each form is paid in full/);
+  assert.match(financeWorkspace, /confirmLabel: "Cash out",\s*run: \(\) => void postBoxMakerCashout/);
   assert.doesNotMatch(financeWorkspace, /Tuesdays and Fridays/);
   const boxMakerBranch = financeWorkspace.match(/cashOut\.source === "box_maker" \? \(([\s\S]*?)\) : \(/)?.[1] ?? "";
   assert.ok(boxMakerBranch, "the Finance modal should have a dedicated Box Maker branch");
@@ -79,7 +79,7 @@ test("Completed payment correction paths stay blocked from generic Finance revis
   assert.match(migration, /prevent_production_payment_revision_or_void/);
   assert.match(migration, /Box Maker payments require the dedicated audited correction process/);
   assert.match(financeWorkspace, /!textValue\(row, "source_production_cash_advance_id"\)/);
-  assert.match(financeWorkspace, /textValue\(selectedTransaction, "status"\) === "approved" && !textValue\(selectedTransaction, "source_production_cash_advance_id"\)/);
+  assert.match(financeWorkspace, /textValue\(selectedTransaction, "status"\) === "approved" && textValue\(selectedTransaction, "transaction_kind"\) !== "adjustment" && !textValue\(selectedTransaction, "source_production_cash_advance_id"\)/);
 });
 
 test("HP Operator cannot inherit Production access from stale capabilities", () => {

@@ -12,6 +12,7 @@ const cases = {
   'update or delete on table "a" violates foreign key constraint "b" on table "c"': "This can't be removed because other records are using it.",
   'null value in column "name" of relation "x" violates not-null constraint': "Some information is missing or not correct. Please check the form.",
   'invalid input syntax for type uuid: ""': "Some information is missing or not correct. Please check the form.",
+  "canceling statement due to statement timeout": "The system is taking too long to respond. Please wait a moment and try again.",
   "TypeError: Failed to fetch": "Can't connect. Please check your internet and try again.",
   "Could not find the function public.x(a) in the schema cache": generic,
   "Cannot read properties of undefined (reading 'id')": generic,

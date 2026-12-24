@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import {
+  entryMovement,
+  financeStatusLabel,
+  ledgerTotals,
+  movesLedger,
+  projectMoney, commissionRoleLabel } from "../lib/finance-ledger.ts";
+
+const row = (transaction_kind, amount, status = "approved", extra = {}) => ({ transaction_kind, amount, status, ...extra });
+
+test("only posted entries count in totals", () => {
+  const rows = [
+    row("project_cash_in", 100),
+    row("project_cash_in", 40, "pending"),
+    row("project_cash_out", 30),
+    row("project_cash_out", 7, "rejected"),
+    row("operating_cash_out", 5, "revision_requested"),
+  ];
+  assert.deepEqual(ledgerTotals(rows, "cash"), { in: 100, out: 30, transfer: 0, net: 70 });
+});
+
+test("a reversed entry and its reversal cancel out", () => {
+  const rows = [
+    row("project_cash_out", 900, "voided"),
+    row("adjustment", 900, "approved", { original_kind: "project_cash_out" }),
+  ];
+  assert.deepEqual(ledgerTotals(rows, "cash"), { in: 0, out: 0, transfer: 0, net: 0 });
+  // Like the ledger, the original month keeps the entry and the reversal month carries the opposite.
+  assert.equal(ledgerTotals(rows.slice(0, 1), "cash").out, 900);
+  assert.equal(ledgerTotals(rows.slice(1), "cash").out, -900);
+});
+
+test("moving money between funds is not Cash In or Cash Out", () => {
+  assert.deepEqual(entryMovement(row("capital_to_working", 50), "cash"), { in: 0, out: 0, transfer: 50 });
+  assert.deepEqual(entryMovement(row("capital_to_working", 50), "capital"), { in: 0, out: 50, transfer: 0 });
+  assert.deepEqual(entryMovement(row("capital_to_working", 50), "working"), { in: 50, out: 0, transfer: 0 });
+  assert.deepEqual(entryMovement(row("daily_fund_return", 8), "daily"), { in: 0, out: 8, transfer: 0 });
+  assert.deepEqual(entryMovement(row("daily_fund_return", 8), "working"), { in: 8, out: 0, transfer: 0 });
+});
+
+test("project entries include Working Fund support and repayment", () => {
+  const rows = [row("project_cash_in", 90), row("working_fund_support", 20), row("project_cash_out", 60), row("commission_payout", 5), row("working_fund_repayment", 10)];
+  assert.equal(ledgerTotals(rows, "project").net, 35);
+});
+
+test("totals do not drift by fractions of a centavo", () => {
+  assert.equal(ledgerTotals([row("project_cash_in", 0.1), row("project_cash_in", 0.2)], "cash").in, 0.3);
+});
+
+test("project money shows what is still to collect", () => {
+  assert.deepEqual(projectMoney({ total_quotation: 180, client_cash_in: 90 }), { toCollect: 90, overpaid: 0 });
+  assert.deepEqual(projectMoney({ total_quotation: 100, client_cash_in: 120 }), { toCollect: 0, overpaid: 20 });
+});
+
+test("statuses use plain words", () => {
+  assert.equal(financeStatusLabel("revision_requested"), "Needs correction");
+  assert.equal(financeStatusLabel("voided"), "Reversed");
+  assert.equal(financeStatusLabel("partially_repaid"), "Partly repaid");
+  assert.equal(financeStatusLabel("awaiting_finance"), "Awaiting Finance");
+  assert.equal(movesLedger(row("project_cash_in", 1, "voided")), true);
+  assert.equal(movesLedger(row("project_cash_in", 1, "pending")), false);
+});
+
+test("fund notes and rejection reasons are enforced by the database", () => {
+  const sql = readFileSync(new URL("../supabase/migrations/20261224120000_finance_fund_notes_and_rejection_reasons.sql", import.meta.url), "utf8");
+  assert.equal(sql.match(/A note is required so this fund movement can be traced/g)?.length, 3);
+  assert.equal(sql.match(/A reason is required when rejecting a request/g)?.length, 2);
+  assert.match(sql, /drop function public\.create_finance_revised_working_to_capital\(uuid, numeric\)/);
+  assert.match(sql, /revoke all on function public\.create_finance_revised_working_to_capital\(uuid, numeric, text, text\) from public, anon/);
+});
+
+test("commission shares use the words shown in the CRM", () => {
+  assert.equal(commissionRoleLabel("originating_se"), "Sales Origin");
+  assert.equal(commissionRoleLabel("costing_se"), "Co-Worker");
+  assert.equal(commissionRoleLabel("self_handled_se"), "Sales Origin (self-handled)");
+});
