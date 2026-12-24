@@ -24,8 +24,8 @@ const directWorkflowMigration = readFileSync(
   join(repoRoot, "supabase", "migrations", "20261105135427_lead_costing_direct_cost_pricing_workflow.sql"),
   "utf8",
 );
-const printingQuotation = readFileSync(
-  join(repoRoot, "components", "lead-costing-printing-quotation.tsx"),
+const printingCostingMigration = readFileSync(
+  join(repoRoot, "supabase", "migrations", "20261224090000_printing_costing_workflow.sql"),
   "utf8",
 );
 const printingQuotationMigration = readFileSync(
@@ -106,14 +106,10 @@ test("calculator is direct-cost only and quotation pricing stays in the GM workf
   assert.match(indexMigration, /"printerCosts":\[/);
   assert.match(indexMigration, /Saturn Digital/);
   assert.match(indexMigration, /Brand Maximizers Inc\. \(BMI\)/);
-  assert.match(printingQuotation, /Printing Quotations/);
-  assert.match(printingQuotation, /Collateral type/);
-  assert.match(printingQuotation, /production_cost: productionCost/);
-  assert.match(printingQuotation, /submit_lead_costing_printing_quotation/);
-  assert.match(printingQuotation, /Stock readiness/);
-  assert.match(printingQuotation, /manual_stock_confirmed/);
-  assert.match(costingWorkspace, /createPrintingQuotationFromCalculator/);
-  assert.match(printingQuotation, /LeadCostingPrintingQuotationPrefill/);
+  // Printing Quotations are retired: no screen, and the database refuses new ones.
+  assert.doesNotMatch(costingWorkspace, /Printing Quotation/);
+  assert.match(printingCostingMigration, /revoke execute on function public\.save_lead_costing_printing_quotation/);
+  assert.match(printingCostingMigration, /revoke execute on function public\.submit_lead_costing_printing_quotation/);
   assert.match(printingQuotationMigration, /quotation_source/);
   assert.match(printingQuotationMigration, /pending_gm_approval/);
   assert.match(printingQuotationMigration, /costing_metadata/);
@@ -147,8 +143,6 @@ test("calculator is direct-cost only and quotation pricing stays in the GM workf
   assert.match(calculator, /layoutValid/);
   assert.match(calculator, /requiredSheets/);
   assert.match(sheetInventoryMigration, /add column if not exists available_sheets/);
-  assert.match(printingQuotation, /inventoryByMaterial/);
-  assert.match(printingQuotation, /calculateProductionReadiness\(input, material, inventoryByMaterial/);
   assert.match(inventoryAndRevisionGuardsMigration, /lead_coordinator/);
   assert.match(inventoryAndRevisionGuardsMigration, /validate_lead_costing_printing_inventory/);
   assert.match(inventoryAndRevisionGuardsMigration, /validate_lead_costing_direct_layout/);

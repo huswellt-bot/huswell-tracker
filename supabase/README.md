@@ -172,22 +172,6 @@ Every application table has Row Level Security enabled. Members can access only 
 
 Keep `SUPABASE_SERVICE_ROLE_KEY` server-only in `.env.local` (without the `NEXT_PUBLIC_` prefix). It is required only for the secure server route that creates and manages workspace authentication accounts; never expose it in browser code.
 
-## Confirmed chatbot leads
-
-After running migration `062_chatbot_lead_intake_and_assignment.sql`, add these server-only deployment variables:
-
-```text
-CHATBOT_LEAD_WEBHOOK_SECRET=<a long random value shared only with the chatbot server>
-CHATBOT_LEAD_ORGANIZATION_ID=<the Huswell organization UUID>
-```
-
-The chatbot should POST its already-confirmed lead payload to
-`/api/integrations/chatbot/leads` with `Authorization: Bearer <shared secret>`.
-The endpoint accepts the chatbot's existing `leadId`, `capturedAt`, `fields`, and
-`fieldTypes` payload, stores it once, and returns `{ "ok": true }` on both an
-initial delivery and a safe retry. Chatbot leads are initially unassigned; a
-General Manager assigns them from the existing **Leads** workspace.
-
 ## If the first run failed
 
 Use the latest local copy of `001_initial_schema.sql` and run the entire file again. It is safe to re-run: it recreates policies and triggers without dropping tables or business records.

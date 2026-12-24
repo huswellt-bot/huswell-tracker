@@ -117,6 +117,8 @@ import { TABLE_PAGE_SIZE, TablePagination } from "@/components/ui/table-paginati
 import { ThemeToggle } from "@/components/theme-provider";
 import { LetterRequestWorkspace } from "@/components/letter-request-workspace";
 import { PrintingWorkspace } from "@/components/printing-workspace";
+import { PrintingCosting, PrintingCostingDialog, PrintingMarkupSettings, PrintingSummary, usePrintingRequests } from "@/components/printing-costing";
+import type { RequestRow as PrintingRequestRow } from "@/components/printing-workspace";
 import { LaborPaymentSummary } from "@/components/labor-payment-summary";
 import {
   PRODUCTION_PAYMENT_FORM_BUCKET,
@@ -197,6 +199,9 @@ type View =
   | "Payroll & Leave"
   | "Letter Request"
   | "Printing"
+  | "Printing Summary"
+  | "Printing Costing"
+  | "Printing Suppliers"
   | "Directory"
   | "Targets"
   | "Approvals"
@@ -232,6 +237,13 @@ const financeSidebarViews: View[] = [
   ...accountingFinanceSidebarViews,
   // Kept as an internal alias so old links can be redirected into Requests.
   "Finance Daily Fund",
+];
+
+const hpLatexMenuViews: View[] = [
+  "Printing Summary",
+  "Printing",
+  "Printing Costing",
+  "Printing Suppliers",
 ];
 
 type SidebarQueueCountKey =
@@ -393,22 +405,40 @@ type ApprovalQueueTab =
   | "calendar_completions"
   | "box_edits"
   | "lead_unendorsements"
+  | "printing"
   | "other";
-type ApprovalCenterTab = "all" | ApprovalQueueTab;
+type ApprovalCenterTab = "all" | "quotations" | "printing" | "production" | "others";
+const approvalTabs: { key: ApprovalCenterTab; label: string; includes: ApprovalQueueTab[] }[] = [
+  { key: "all", label: "All", includes: [] },
+  { key: "quotations", label: "Quotations", includes: ["quotations", "price_revisions", "costings", "revisions"] },
+  { key: "printing", label: "Printing", includes: ["printing"] },
+  { key: "production", label: "Production", includes: ["calendar_projects", "calendar_revisions", "calendar_completions", "box_edits", "projects"] },
+  { key: "others", label: "Leads & Others", includes: ["leads", "lead_unendorsements", "other"] },
+];
 type ApprovalQueueItem = {
   key: string;
   tab: ApprovalQueueTab;
   category: string;
   title: string;
   detail: string;
+  party?: string;
   requester: string;
   submittedAt: unknown;
+  note?: { label: string; open: () => void };
   selectable: boolean;
   bulkDecisions?: ApprovalDecision[];
   bulkAction?: (
     decision: ApprovalDecision,
   ) => Promise<{ error?: { message?: string } | null }>;
-  action: ReactNode;
+  /** Requests with their own review window open it here. */
+  review?: () => void;
+  /** Every other request uses the shared details window. */
+  details?: {
+    id: unknown;
+    fields: [label: string, value: ReactNode][];
+    quotation?: Row;
+    decide: (decision: ApprovalDecision) => Promise<void>;
+  };
 };
 export type QuotationPdfRow = Row;
 export type QuotationPdfStore = Pick<
@@ -2236,7 +2266,7 @@ const workspaceViewTables = (
       "quotation_payment_records",
       "pricing_officer_project_types",
     ];
-  if (view === "Supplier's List") return ["suppliers", "supplier_supplies"];
+  if (view === "Supplier's List" || view === "Printing Suppliers") return ["suppliers", "supplier_supplies"];
   // The Production page reads through its access-controlled RPCs. Do not
   // preload the legacy production tables for users who only have the new
   // Production page view.
@@ -2260,7 +2290,7 @@ const workspaceViewTables = (
     return ["employees", "payroll_periods", "payroll_entries", "leave_requests"];
   if (view === "Letter Request")
     return ["employee_requests", "employee_request_events"];
-  if (view === "Printing") return [];
+  if (view === "Printing" || view === "Printing Summary" || view === "Printing Costing") return [];
   if (view === "Directory") return ["customers", "suppliers", "employees"];
   if (view === "Targets") return ["target_goals"];
   if (view === "Payment Monitoring" || view === "Payment Reviews")
@@ -2358,7 +2388,7 @@ const workspaceViewCriticalTables = (
       "organization_members",
       "pricing_officer_project_types",
     ];
-  } else if (view === "Supplier's List")
+  } else if (view === "Supplier's List" || view === "Printing Suppliers")
     criticalTables = ["suppliers", "supplier_supplies"];
   else if (view === "Production" || view === "Labor Payment Summary" || view === "BM Payroll") criticalTables = [];
   else if (view === "Catalog" || view === "Inventory") criticalTables = ["inventory_items"];
@@ -2367,7 +2397,7 @@ const workspaceViewCriticalTables = (
   else if (view === "Commissions") criticalTables = ["commission_summaries", "profiles"];
   else if (view === "Payroll & Leave") criticalTables = ["employees", "payroll_periods", "payroll_entries", "leave_requests"];
   else if (view === "Letter Request") criticalTables = ["employee_requests", "employee_request_events"];
-  else if (view === "Printing") criticalTables = [];
+  else if (view === "Printing" || view === "Printing Summary" || view === "Printing Costing") criticalTables = [];
   else if (view === "Directory") criticalTables = ["customers", "suppliers", "employees"];
   else if (view === "Targets") criticalTables = ["target_goals"];
   else if (view === "Payment Monitoring" || view === "Payment Reviews") criticalTables = [
@@ -2863,6 +2893,7 @@ function Button({
   small = false,
   disabled = false,
   loading = false,
+  expanded,
   confirm = false,
   confirmationText,
 }: {
@@ -2874,6 +2905,7 @@ function Button({
   small?: boolean;
   disabled?: boolean;
   loading?: boolean;
+  expanded?: boolean;
   confirm?: boolean;
   confirmationText?: string;
 }) {
@@ -2893,6 +2925,7 @@ function Button({
         type="button"
         disabled={disabled || loading}
         aria-busy={loading || undefined}
+        aria-expanded={expanded}
         onClick={trigger}
         style={{ fontSize: small ? "11px" : "var(--font-size-body)", lineHeight: small ? "1.1" : "var(--line-height-body)" }}
         className={`${secondary ? "border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-primary)] hover:border-[var(--color-border-strong)] hover:bg-[var(--color-surface-subtle)]" : tone === "green" ? "bg-[var(--color-success)] text-white hover:bg-[color-mix(in_srgb,var(--color-success)_85%,black)]" : tone === "red" ? "bg-[var(--color-danger)] text-white hover:bg-[color-mix(in_srgb,var(--color-danger)_85%,black)]" : "bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)]"} inline-flex ${small ? "min-h-6 px-2" : `${compact ? "min-h-7 py-0.5" : "min-h-8"} px-3`} items-center ${small ? "gap-1" : "gap-1.5"} rounded-[var(--radius-control)] ${small ? "text-[11px]" : "text-[13px]"} font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-accent)]`}
@@ -4829,7 +4862,7 @@ function Table({
   return (
     <div className="table-shell overflow-hidden">
       <div
-        className={scrollable ? `${scrollContainerClassName ?? "max-h-[656px]"} overflow-x-auto overflow-y-auto overscroll-x-contain` : "overflow-x-hidden"}
+        className={scrollable ? `${scrollContainerClassName ?? "max-h-[656px]"} table-scroll-edges overflow-x-auto overflow-y-auto overscroll-x-contain` : "overflow-x-hidden"}
       >
         <table
           className={`app-table w-full text-left text-[12px] ${className ?? ""}`}
@@ -5638,7 +5671,7 @@ function LeadImportDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="lead-import-title"
-        className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-[14px] border border-[#d9e0e9] bg-white p-3 shadow-xl sm:p-4"
+        className="modal-size-data-full max-h-[92vh] w-full overflow-y-auto rounded-[14px] border border-[#d9e0e9] bg-white p-3 shadow-xl sm:p-4"
       >
         <header className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -5705,11 +5738,11 @@ function LeadImportDialog({
               ))}
             </div>
             <div className="mt-4 overflow-hidden rounded-lg border border-[#d6dee8]">
-              <div className="max-h-[330px] overflow-auto">
+              <div className="table-scroll-edges max-h-[330px] overflow-auto">
                 <table className="w-full min-w-[1720px] text-left text-[12px]">
                   <thead className="sticky top-0 z-20 border-y border-[#1F4E79] bg-[#1F4E79] text-white">
                     <tr>
-                      <th className="sticky left-0 z-30 w-[72px] min-w-[72px] bg-[#1F4E79] px-3 py-2.5 font-semibold">#</th>
+                      <th className="sticky-edge-start sticky left-0 z-30 w-[72px] min-w-[72px] bg-[#1F4E79] px-3 py-2.5 font-semibold">#</th>
                       <th className="w-[135px] min-w-[135px] whitespace-nowrap px-3 py-2.5 font-semibold">Date recorded</th>
                       <th className="w-[260px] min-w-[260px] whitespace-nowrap px-3 py-2.5 font-semibold">Client / Company</th>
                       <th className="w-[240px] min-w-[240px] whitespace-nowrap px-3 py-2.5 font-semibold">Company address</th>
@@ -5718,13 +5751,13 @@ function LeadImportDialog({
                       <th className="w-[135px] min-w-[135px] whitespace-nowrap px-3 py-2.5 font-semibold">Date contacted</th>
                       <th className="w-[145px] min-w-[145px] whitespace-nowrap px-3 py-2.5 font-semibold">Outbound method</th>
                       <th className="w-[215px] min-w-[215px] whitespace-nowrap px-3 py-2.5 font-semibold">Lead status</th>
-                      <th className="w-[175px] min-w-[175px] whitespace-nowrap px-3 py-2.5 font-semibold">Result</th>
+                      <th className="sticky-edge-end sticky right-0 z-30 w-[175px] min-w-[175px] whitespace-nowrap bg-[#1F4E79] px-3 py-2.5 font-semibold">Result</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#edf0f5]">
                     {visibleRows.map((row, index) => (
                       <tr key={row.row_number} className="align-top">
-                        <td className="sticky left-0 z-10 bg-white px-3 py-2 text-[#687386]">
+                        <td className="sticky-edge-start sticky left-0 z-10 bg-white px-3 py-2 text-[#687386]">
                           <span className="font-semibold text-[#202938]">{index + 1}</span>
                         </td>
                         <td className="whitespace-normal break-words px-3 py-2 text-[#344054]">{row.date_sent || "—"}</td>
@@ -5737,7 +5770,7 @@ function LeadImportDialog({
                         <td className="whitespace-normal break-words px-3 py-2 text-[#344054]">{row.date_contacted || "—"}</td>
                         <td className="whitespace-normal break-words px-3 py-2 text-[#344054]">{row.contact_method || "—"}</td>
                         <td className="whitespace-normal break-words px-3 py-2 text-[#344054]">{evaluationLabel(row.evaluation_number)}</td>
-                        <td className="px-3 py-2">
+                        <td className="sticky-edge-end sticky right-0 z-10 bg-white px-3 py-2">
                           <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${row.status === "ready" ? "bg-[#edf9f2] text-[#218b55]" : row.status === "duplicate" ? "bg-[#fff8e9] text-[#a76605]" : "bg-[#fef3f2] text-[#b42318]"}`}>
                             {row.status === "ready" ? "Ready" : row.status === "duplicate" ? "Duplicate" : "Invalid"}
                           </span>
@@ -9139,7 +9172,7 @@ function QuotationPaymentDialog({
           role="dialog"
           aria-modal="true"
           aria-labelledby="quotation-payment-title"
-          className="flex max-h-[calc(100dvh-2rem)] w-full max-w-6xl flex-col overflow-hidden rounded-[8px] border border-[#d9e0e9] bg-white shadow-none sm:max-h-[calc(100dvh-3.5rem)]"
+          className="flex max-h-[calc(100dvh-2rem)] modal-size-data w-full flex-col overflow-hidden rounded-[8px] border border-[#d9e0e9] bg-white shadow-none sm:max-h-[calc(100dvh-3.5rem)]"
         >
           <header className="flex items-start justify-between gap-4 border-b border-[#e1e6ee] px-4 py-4 sm:px-5">
             <div className="min-w-0">
@@ -11855,6 +11888,7 @@ function SupplierDetailPage({
   supplies,
   orgId,
   canManage,
+  canDelete,
   reload,
   notice,
   onBack,
@@ -11863,6 +11897,7 @@ function SupplierDetailPage({
   supplies: Row[];
   orgId: string;
   canManage: boolean;
+  canDelete: boolean;
   reload: () => Promise<void>;
   notice: (message: string) => void;
   onBack: () => void;
@@ -12016,7 +12051,7 @@ function SupplierDetailPage({
     await reload();
   };
   const deleteSupply = async (supply: Row) => {
-    if (!canManage || !supply.id) return;
+    if (!canDelete || !supply.id) return;
     setSaving(true);
     const { error } = await createClient()
       .from("supplier_supplies")
@@ -12116,15 +12151,17 @@ function SupplierDetailPage({
                         >
                           <Pencil size={14} />
                         </ActionIcon>
-                        <ActionIcon
-                          label={"Delete " + text(supply.material_substrate)}
-                          tone="red"
-                          disabled={saving}
-                          confirmationDescription="This removes the reference price row for this supplier."
-                          onClick={() => void deleteSupply(supply)}
-                        >
-                          <Trash2 size={14} />
-                        </ActionIcon>
+                        {canDelete ? (
+                          <ActionIcon
+                            label={"Delete " + text(supply.material_substrate)}
+                            tone="red"
+                            disabled={saving}
+                            confirmationDescription="This removes the reference price row for this supplier."
+                            onClick={() => void deleteSupply(supply)}
+                          >
+                            <Trash2 size={14} />
+                          </ActionIcon>
+                        ) : null}
                       </div>
                     ) : (
                       <span className="text-center text-[#8b92a1]">—</span>
@@ -12166,12 +12203,15 @@ function SupplierList({
   reload,
   notice,
   canManageSupplierList,
+  canEditSupplierList,
 }: {
   store: Store;
   orgId: string;
   reload: () => Promise<void>;
   notice: (message: string) => void;
+  /** Managers can also delete records and export the backup. */
   canManageSupplierList: boolean;
+  canEditSupplierList: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Row | null>(null);
@@ -12185,31 +12225,28 @@ function SupplierList({
   const [countryOptions, setCountryOptions] = useState<string[]>(() =>
     supplierCountryOptions(store.business_settings[0]?.supplier_countries),
   );
-  const canCreate = canManageSupplierList;
-  const canManage = canManageSupplierList;
+  const canManage = canEditSupplierList;
+  const canDelete = canManageSupplierList;
 
   useEffect(() => {
-    if (!canManageSupplierList) {
+    if (!canEditSupplierList) {
       setCountryOptions([]);
       return;
     }
     let active = true;
     void createClient()
-      .from("business_settings")
-      .select("supplier_countries")
-      .eq("organization_id", orgId)
-      .maybeSingle()
+      .rpc("get_supplier_countries", { p_organization_id: orgId })
       .then(({ data, error }) => {
         if (active) {
           setCountryOptions(
-            error ? [] : supplierCountryOptions(data?.supplier_countries),
+            error ? [] : supplierCountryOptions(data),
           );
         }
       });
     return () => {
       active = false;
     };
-  }, [canManageSupplierList, orgId]);
+  }, [canEditSupplierList, orgId]);
 
   const fields: Field[] = [
     { key: "contact_name", label: "Name" },
@@ -12270,7 +12307,7 @@ function SupplierList({
     );
 
   const exportSuppliersBackup = async () => {
-    if (!canManage || exportingBackup) return;
+    if (!canDelete || exportingBackup) return;
     setExportingBackup(true);
     try {
       const count = await downloadWorkspaceBackup("suppliers");
@@ -12409,7 +12446,7 @@ function SupplierList({
     await reload();
   };
   const deleteSupplier = async (supplier: Row) => {
-    if (!canManage || !supplier.id) return;
+    if (!canDelete || !supplier.id) return;
     const supplierId = text(supplier.id, "");
     const hasDependencies = [
       store.inventory_items.some((item) => text(item.supplier_id, "") === supplierId),
@@ -12478,6 +12515,7 @@ function SupplierList({
         )}
         orgId={orgId}
         canManage={canManage}
+        canDelete={canDelete}
         reload={reload}
         notice={notice}
         onBack={() => setSelectedSupplierId(null)}
@@ -12493,9 +12531,9 @@ function SupplierList({
         variant="page"
         hideHeading
         action={
-          canCreate ? (
+          canManage ? (
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {canManage && (
+              {canDelete && (
                 <Button
                   secondary
                   disabled={exportingBackup}
@@ -12520,7 +12558,9 @@ function SupplierList({
             <b className="text-[15px] text-[#151922]">{filteredSuppliers.length}</b>
           </span>
           <span className="text-[11px] text-[#8b92a1]">
-            {canManage
+            {canManage && !canDelete
+              ? "You can add and edit records. Only supplier managers can delete them."
+              : canManage
               ? "Assigned supplier managers can add, edit, and delete records."
               : "Everyone can view supplier records; assigned managers can make changes."}
           </span>
@@ -12581,7 +12621,7 @@ function SupplierList({
                           <Pencil size={15} />
                         </ActionIcon>
                       )}
-                      {canManage && (
+                      {canDelete && (
                         <ActionIcon
                           label={`Delete ${text(supplier.company_name)}`}
                           tone="red"
@@ -18357,7 +18397,7 @@ function PriceQuotationReview({
   */
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden bg-[#151922]/35 p-4">
-      <section className="mx-auto my-4 w-full max-w-6xl rounded-[14px] border border-[#d9e0e9] bg-white p-5 shadow-xl">
+      <section className="mx-auto my-4 modal-size-data w-full rounded-[14px] border border-[#d9e0e9] bg-white p-5 shadow-xl">
         <div className="flex items-start justify-between gap-4 border-b border-[#edf0f5] pb-4">
           <div>
             <h2 className="text-[17px] font-semibold text-[#202938]">{readOnly ? "View" : "Review"} {documentLabel}</h2>
@@ -19295,6 +19335,77 @@ function ProductionBoxEditReview({
   );
 }
 
+/** Details and decision for requests that need only Approve or Reject. */
+function ApprovalRequestReview({
+  item,
+  saving,
+  close,
+  openQuotation,
+}: {
+  item: ApprovalQueueItem;
+  saving: boolean;
+  close: () => void;
+  openQuotation: (quotation: Row, print: boolean) => void;
+}) {
+  const [confirmReject, setConfirmReject] = useState(false);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !saving) close();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [close, saving]);
+  const details = item.details;
+  if (!details) return null;
+  const quotation = details.quotation;
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-[var(--color-overlay)] p-4">
+      <section role="dialog" aria-modal="true" aria-labelledby="approval-request-title" className="mx-auto my-8 w-full max-w-xl rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-xl">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--color-border)] pb-4">
+          <div className="min-w-0">
+            <h2 id="approval-request-title" className="text-[16px] font-semibold text-[var(--color-text-primary)]">{item.category}</h2>
+            <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
+              Requested by {item.requester} · {day(item.submittedAt)}
+            </p>
+          </div>
+          <button type="button" onClick={close} disabled={saving} aria-label="Close review" className="grid size-8 shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-primary)]">
+            <X size={18} />
+          </button>
+        </div>
+        <dl className="grid gap-x-4 gap-y-3 py-4 sm:grid-cols-2">
+          {details.fields.map(([label, value]) => (
+            <div key={label} className="min-w-0">
+              <dt className="meta-label">{label}</dt>
+              <dd className="mt-1 break-words text-[13px] text-[var(--color-text-primary)]">{value || "—"}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--color-border)] pt-4">
+          {quotation && (
+            <div className="mr-auto flex flex-wrap gap-2">
+              <Button secondary disabled={saving} onClick={() => openQuotation(quotation, false)}><FileText size={14} /> Quotation PDF</Button>
+              <Button secondary disabled={saving} onClick={() => openQuotation(quotation, true)}><Printer size={14} /> Print</Button>
+            </div>
+          )}
+          <Button secondary loading={saving} disabled={saving} onClick={() => setConfirmReject(true)}><X size={14} /> Reject</Button>
+          <Button tone="green" loading={saving} disabled={saving} onClick={() => void details.decide("approved")}><Check size={14} /> Approve</Button>
+        </div>
+      </section>
+      <ConfirmationDialog
+        open={confirmReject}
+        title="Reject this request?"
+        description={`${item.category}: ${item.title}`}
+        confirmLabel="Reject"
+        onCancel={() => setConfirmReject(false)}
+        onConfirm={() => {
+          setConfirmReject(false);
+          void details.decide("rejected");
+        }}
+      />
+    </div>
+  );
+}
+
 function Submissions({
   store,
   orgId,
@@ -19323,6 +19434,12 @@ function Submissions({
   const [approvalQuery, setApprovalQuery] = useState("");
   const [approvalMonth, setApprovalMonth] = useState("");
   const [approvalOfficerFilter, setApprovalOfficerFilter] = useState("all");
+  const [approvalType, setApprovalType] = useState("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [openedAt] = useState(() => Date.now());
+  const [reviewKey, setReviewKey] = useState<string | null>(null);
+  const [printingReview, setPrintingReview] = useState<PrintingRequestRow | null>(null);
+  const { requests: printingRequests, reload: reloadPrinting } = usePrintingRequests(orgId, notice, "approvals-printing");
   const [selectedApprovalKeys, setSelectedApprovalKeys] = useState<Set<string>>(
     () => new Set(),
   );
@@ -19684,7 +19801,7 @@ function Submissions({
       );
       await reload();
     } catch (error) {
-      notice(error instanceof Error ? error.message : "Project review could not be saved.");
+      notice(caughtErrorMessage(error, "Project review could not be saved."));
     } finally {
       setSavingId(null);
     }
@@ -19711,11 +19828,7 @@ function Submissions({
       );
       await reload();
     } catch (error) {
-      notice(
-        error instanceof Error
-          ? error.message
-          : "Project schedule revision could not be reviewed.",
-      );
+      notice(caughtErrorMessage(error, "Project schedule revision could not be reviewed."));
     } finally {
       setSavingId(null);
     }
@@ -19742,11 +19855,7 @@ function Submissions({
       );
       await reload();
     } catch (error) {
-      notice(
-        error instanceof Error
-          ? error.message
-          : "Project completion could not be reviewed.",
-      );
+      notice(caughtErrorMessage(error, "Project completion could not be reviewed."));
     } finally {
       setSavingId(null);
     }
@@ -19937,16 +20046,47 @@ function Submissions({
     setPdfWindow(nextWindow);
     setPdfQuote(quotation);
   };
-  const pendingTotal = visiblePendingPriceQuotations.length + visiblePendingPriceQuotationRevisions.length + visiblePendingCostings.length + visiblePendingQuotationRevisions.length + visiblePendingProjectSchedules.length + visiblePendingProjectScheduleRevisions.length + visiblePendingProjectScheduleCompletions.length + visiblePendingProjectEdits.length + visiblePendingLeadChanges.length + visiblePendingLeadUnendorsements.length + visiblePendingApprovalRequests.length + visiblePendingBoxEditRequests.length;
+  const visiblePendingPrintings = printingRequests.filter((request) =>
+    !productionOnly &&
+    request.costing_status === "pending_gm" &&
+    matchesApprovalFilters(
+      request.updated_at,
+      request.requested_by,
+      request.job_order_no,
+      request.receipt_no,
+      request.client_name,
+      request.company_name,
+      request.requester_name,
+    ),
+  );
+  const partyLabel = (...names: unknown[]) =>
+    [...new Set(names.map((name) => text(name, "").trim()))]
+      .filter((name) => name && name !== "-" && name !== "—")
+      .join(" · ");
+  const scheduleParty = (schedule?: Row) => {
+    const quotation = store.quotations.find((item) => item.id === schedule?.quotation_id);
+    if (!quotation) return partyLabel(schedule?.client_contact_name, schedule?.client_name);
+    const party = quotationParty(quotation, store);
+    return partyLabel(party.clientName, party.companyName);
+  };
+  const quotationPartyLabel = (quotation?: Row) => {
+    if (!quotation) return "";
+    const party = quotationParty(quotation, store);
+    return partyLabel(party.clientName, party.companyName);
+  };
   const pendingQueueItems: ApprovalQueueItem[] = [
-    ...visiblePendingPriceQuotations.map((quotation) => ({
+    ...visiblePendingPriceQuotations.map((quotation): ApprovalQueueItem => ({
       key: `price-${text(quotation.id)}`,
       tab: "quotations" as const,
       category: "Price quotation",
       title: text(quotation.quotation_no, "Price Quotation"),
       detail: text(quotation.project_name),
+      party: quotationPartyLabel(quotation),
       requester: officerName(quotation),
       submittedAt: quotation.submitted_at,
+      note: text(quotation.pricing_submission_note, "").trim()
+        ? { label: "View Pricing Officer note", open: () => setSubmissionNoteQuotation(quotation) }
+        : undefined,
       selectable: true,
       bulkDecisions: ["approved"] as ApprovalDecision[],
       bulkAction: async (decision: ApprovalDecision) => {
@@ -19962,9 +20102,9 @@ function Submissions({
           p_quotation_id: text(quotation.id),
         });
       },
-      action: <ActionIcon label="Review Price Quotation" confirm={false} onClick={() => setSelectedPriceQuotation(quotation)}><FileText size={15} /></ActionIcon>,
+      review: () => setSelectedPriceQuotation(quotation),
     })),
-    ...visiblePendingPriceQuotationRevisions.map((request) => {
+    ...visiblePendingPriceQuotationRevisions.map((request): ApprovalQueueItem => {
       const quotation = store.quotations.find((item) => item.id === request.quotation_id);
       return {
         key: `price-revision-${text(request.id)}`,
@@ -19972,6 +20112,7 @@ function Submissions({
         category: "Price revision",
         title: text(quotation?.quotation_no, "Price Quotation"),
         detail: text(quotation?.project_name),
+        party: quotationPartyLabel(quotation),
         requester: projectOfficerName(request),
         submittedAt: request.submitted_at,
         selectable: true,
@@ -19979,21 +20120,32 @@ function Submissions({
           p_request_id: text(request.id),
           p_decision: decision,
         }),
-        action: <span className="flex items-center gap-1"><ActionIcon label="Approve Price Quotation revision" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decidePriceQuotationRevision(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject Price Quotation revision" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decidePriceQuotationRevision(request, "rejected")}><X size={15} /></ActionIcon></span>,
+        details: {
+          id: request.id,
+          fields: [
+            ["Price Quotation", text(quotation?.quotation_no, "—")],
+            ["Project", text(quotation?.project_name, "—")],
+            ["Client / Company", quotationPartyLabel(quotation)],
+            ["Request", "Reopen the Price Quotation for revision"],
+          ],
+          quotation,
+          decide: (decision: ApprovalDecision) => decidePriceQuotationRevision(request, decision),
+        },
       };
     }),
-    ...visiblePendingCostings.map((quotation) => ({
+    ...visiblePendingCostings.map((quotation): ApprovalQueueItem => ({
       key: `costing-${text(quotation.id)}`,
       tab: "costings" as const,
       category: "Costing breakdown",
       title: text(quotation.quotation_no, "Costing Breakdown"),
       detail: text(quotation.project_name),
+      party: quotationPartyLabel(quotation),
       requester: officerName(quotation),
       submittedAt: quotation.submitted_at,
       selectable: false,
-      action: <ActionIcon label="Review costing breakdown" confirm={false} onClick={() => setSelected(quotation)}><FileText size={15} /></ActionIcon>,
+      review: () => setSelected(quotation),
     })),
-    ...visiblePendingQuotationRevisions.map((request) => {
+    ...visiblePendingQuotationRevisions.map((request): ApprovalQueueItem => {
       const costing = store.quotations.find((item) => item.id === request.costing_id);
       return {
         key: `costing-revision-${text(request.id)}`,
@@ -20001,6 +20153,7 @@ function Submissions({
         category: "Costing revision",
         title: text(costing?.quotation_no, "Costing Breakdown"),
         detail: text(costing?.project_name),
+        party: quotationPartyLabel(costing),
         requester: projectOfficerName(request),
         submittedAt: request.submitted_at,
         selectable: true,
@@ -20008,15 +20161,25 @@ function Submissions({
           p_request_id: text(request.id),
           p_decision: decision,
         }),
-        action: <span className="flex items-center gap-1"><ActionIcon label="Approve costing revision" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideQuotationRevision(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject costing revision" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideQuotationRevision(request, "rejected")}><X size={15} /></ActionIcon></span>,
+        details: {
+          id: request.id,
+          fields: [
+            ["Costing Breakdown", text(costing?.quotation_no, "—")],
+            ["Project", text(costing?.project_name, "—")],
+            ["Client / Company", quotationPartyLabel(costing)],
+            ["Request", "Reopen the Costing Breakdown for revision"],
+          ],
+          decide: (decision: ApprovalDecision) => decideQuotationRevision(request, decision),
+        },
       };
     }),
-    ...visiblePendingProjectSchedules.map((schedule) => ({
+    ...visiblePendingProjectSchedules.map((schedule): ApprovalQueueItem => ({
       key: `production-${text(schedule.id)}`,
       tab: "calendar_projects" as const,
       category: "Production request",
       title: text(schedule.quotation_no, "Production request"),
-      detail: text(schedule.client_name, text(schedule.product_name)),
+      detail: text(schedule.project_name, text(schedule.product_name)),
+      party: scheduleParty(schedule),
       requester: scheduleOfficerName(schedule),
       submittedAt: schedule.created_at,
       selectable: true,
@@ -20024,16 +20187,31 @@ function Submissions({
         p_schedule_id: text(schedule.id),
         p_decision: decision,
       }),
-      action: <span className="flex items-center gap-1"><ActionIcon label="View Price Quotation PDF" confirm={false} disabled={bulkSaving} onClick={() => openQuotationPdf(store.quotations.find((item) => item.id === schedule.quotation_id))}><FileText size={15} /></ActionIcon><ActionIcon label="Print Price Quotation" confirm={false} disabled={bulkSaving} onClick={() => openQuotationPdf(store.quotations.find((item) => item.id === schedule.quotation_id), true)}><Printer size={15} /></ActionIcon><ActionIcon label="Approve production request" tone="green" loading={savingId === schedule.id} disabled={savingId === schedule.id || bulkSaving} onClick={() => void decideProjectSchedule(schedule, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject production request" tone="red" loading={savingId === schedule.id} disabled={savingId === schedule.id || bulkSaving} onClick={() => void decideProjectSchedule(schedule, "rejected")}><X size={15} /></ActionIcon></span>,
+      details: {
+        id: schedule.id,
+        fields: [
+          ["Price Quotation", text(schedule.quotation_no, "—")],
+          ["Client / Company", scheduleParty(schedule)],
+          ["Project type", text(schedule.product_name, "—")],
+          ["Quantity", n(schedule.quantity).toLocaleString()],
+          ["Start date", day(schedule.start_date)],
+          ["Due date", day(schedule.due_date)],
+          ["Assigned Box Makers", assignedBoxMakerLabel(schedule)],
+          ["Agreement", <AgreementAction key="agreement" storagePath={schedule.agreement_storage_path} notice={notice} />],
+        ],
+        quotation: store.quotations.find((item) => item.id === schedule.quotation_id),
+        decide: (decision: ApprovalDecision) => decideProjectSchedule(schedule, decision),
+      },
     })),
-    ...visiblePendingProjectScheduleRevisions.map((request) => {
+    ...visiblePendingProjectScheduleRevisions.map((request): ApprovalQueueItem => {
       const schedule = store.project_schedules.find((item) => item.id === request.schedule_id);
       return {
         key: `schedule-revision-${text(request.id)}`,
         tab: "calendar_revisions" as const,
         category: "Schedule revision",
         title: text(schedule?.quotation_no, "Project schedule"),
-        detail: text(schedule?.client_name, text(schedule?.product_name)),
+        detail: text(schedule?.project_name, text(schedule?.product_name)),
+        party: scheduleParty(schedule),
         requester: projectOfficerName(request),
         submittedAt: request.submitted_at,
         selectable: true,
@@ -20041,17 +20219,32 @@ function Submissions({
           p_request_id: text(request.id),
           p_decision: decision,
         }),
-        action: <span className="flex items-center gap-1"><ActionIcon label="Approve schedule revision" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideProjectScheduleRevision(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject schedule revision" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideProjectScheduleRevision(request, "rejected")}><X size={15} /></ActionIcon></span>,
+        details: {
+          id: request.id,
+          fields: [
+            ["Quotation code", text(schedule?.quotation_no, "—")],
+            ["Client / Company", scheduleParty(schedule)],
+            ["Project type", text(schedule?.product_name, "—")],
+            ["Quantity", n(schedule?.quantity).toLocaleString()],
+            ["Current start", day(schedule?.start_date)],
+            ["Proposed start", day(request.proposed_start_date)],
+            ["Current due", day(schedule?.due_date)],
+            ["Proposed due", day(request.proposed_due_date)],
+          ],
+          quotation: store.quotations.find((item) => item.id === schedule?.quotation_id),
+          decide: (decision: ApprovalDecision) => decideProjectScheduleRevision(request, decision),
+        },
       };
     }),
-    ...visiblePendingProjectScheduleCompletions.map((request) => {
+    ...visiblePendingProjectScheduleCompletions.map((request): ApprovalQueueItem => {
       const schedule = store.project_schedules.find((item) => item.id === request.schedule_id);
       return {
         key: `completion-${text(request.id)}`,
         tab: "calendar_completions" as const,
         category: "Project completion",
         title: text(schedule?.quotation_no, "Project completion"),
-        detail: text(schedule?.client_name, text(schedule?.product_name)),
+        detail: text(schedule?.project_name, text(schedule?.product_name)),
+        party: scheduleParty(schedule),
         requester: projectOfficerName(request),
         submittedAt: request.submitted_at,
         selectable: true,
@@ -20059,45 +20252,62 @@ function Submissions({
           p_request_id: text(request.id),
           p_decision: decision,
         }),
-        action: <span className="flex items-center gap-1"><ActionIcon label="Approve project completion" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideProjectScheduleCompletion(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject project completion" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideProjectScheduleCompletion(request, "rejected")}><X size={15} /></ActionIcon></span>,
+        details: {
+          id: request.id,
+          fields: [
+            ["Quotation code", text(schedule?.quotation_no, "—")],
+            ["Client / Company", scheduleParty(schedule)],
+            ["Project type", text(schedule?.product_name, "—")],
+            ["Quantity", n(schedule?.quantity).toLocaleString()],
+            ["Start date", day(schedule?.start_date)],
+            ["Due date", day(schedule?.due_date)],
+          ],
+          quotation: store.quotations.find((item) => item.id === schedule?.quotation_id),
+          decide: (decision: ApprovalDecision) => decideProjectScheduleCompletion(request, decision),
+        },
       };
     }),
-    ...visiblePendingProjectEdits.map((request) => {
+    ...visiblePendingProjectEdits.map((request): ApprovalQueueItem => {
       const project = store.leads.find((lead) => lead.id === request.project_id);
       return {
         key: `project-edit-${text(request.id)}`,
         tab: "projects" as const,
         category: "Project change",
-        title: text(project?.project_name, "Project edit"),
-        detail: text(project?.client_name, "Requested project changes"),
+        title: Object.keys((request.proposed_changes ?? {}) as Record<string, unknown>).map((change) => change.replaceAll("_", " ")).join(", ") || "Project edit",
+        detail: text(project?.project_name, "Project"),
+        party: partyLabel(project?.contact_name, project?.client_name),
         requester: projectOfficerName(request),
         submittedAt: request.submitted_at,
         selectable: false,
-        action: <ActionIcon label="Review project edit" confirm={false} onClick={() => setSelectedProjectEdit(request)}><FileText size={15} /></ActionIcon>,
+        review: () => setSelectedProjectEdit(request),
       };
     }),
-    ...visiblePendingLeadChanges.map((request) => {
+    ...visiblePendingLeadChanges.map((request): ApprovalQueueItem => {
       const lead = store.leads.find((item) => item.id === request.lead_id);
       return {
         key: `lead-change-${text(request.id)}`,
         tab: "leads" as const,
         category: "Lead change",
-        title: text(lead?.project_name, "Lead change"),
-        detail: text(lead?.client_name, "Requested lead changes"),
+        title: text(request.change_type, "") === "delete"
+          ? "Deletion request"
+          : Object.keys((request.proposed_changes ?? {}) as Record<string, unknown>).map((change) => change.replaceAll("_", " ")).join(", ") || "Lead change",
+        detail: text(lead?.project_name, "Lead"),
+        party: partyLabel(lead?.contact_name, lead?.client_name),
         requester: projectOfficerName(request),
         submittedAt: request.submitted_at,
         selectable: false,
-        action: <ActionIcon label="Review lead change" confirm={false} onClick={() => setSelectedLeadChange(request)}><FileText size={15} /></ActionIcon>,
+        review: () => setSelectedLeadChange(request),
       };
     }),
-    ...visiblePendingLeadUnendorsements.map((request) => {
+    ...visiblePendingLeadUnendorsements.map((request): ApprovalQueueItem => {
       const lead = store.leads.find((item) => item.id === request.lead_id);
       return {
         key: `lead-unendorsement-${text(request.id)}`,
         tab: "lead_unendorsements" as const,
         category: "Lead unendorsement",
-        title: text(lead?.project_name, "Lead unendorsement"),
-        detail: `Original owner: ${approvalStaffName(request.requested_by)} · Endorsed officer: ${approvalStaffName(request.endorsed_to)}`,
+        title: `Return from ${approvalStaffName(request.endorsed_to)}`,
+        detail: text(lead?.project_name, "Lead"),
+        party: partyLabel(lead?.contact_name, lead?.client_name),
         requester: approvalStaffName(request.requested_by),
         submittedAt: request.requested_at ?? request.created_at,
         selectable: true,
@@ -20105,21 +20315,31 @@ function Submissions({
           p_request_id: text(request.id),
           p_decision: decision,
         }),
-        action: <span className="flex items-center gap-1"><ActionIcon label="Approve lead unendorsement" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideLeadUnendorsement(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject lead unendorsement" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideLeadUnendorsement(request, "rejected")}><X size={15} /></ActionIcon></span>,
+        details: {
+          id: request.id,
+          fields: [
+            ["Lead", text(lead?.project_name, "—")],
+            ["Client / Company", partyLabel(lead?.contact_name, lead?.client_name)],
+            ["Original owner", approvalStaffName(request.requested_by)],
+            ["Endorsed officer", approvalStaffName(request.endorsed_to)],
+          ],
+          decide: (decision: ApprovalDecision) => decideLeadUnendorsement(request, decision),
+        },
       };
     }),
-    ...visiblePendingBoxEditRequests.map((request) => ({
+    ...visiblePendingBoxEditRequests.map((request): ApprovalQueueItem => ({
       key: "box-edit-" + text(request.id),
       tab: "box_edits" as const,
       category: request.request_kind === "transfer" ? "Production Box Maker transfer" : "Production box edit",
       title: text(request.quotation_no, "Project") + " · " + text(request.box_name, "Box"),
-      detail: text(request.current_box_maker_name, "Box Maker") + " → " + text(request.proposed_box_maker_name, "Box Maker") + (request.request_kind === "transfer" ? ` · ${text(request.transfer_quantity, "0")} unit(s)` : ""),
+      detail: text(request.project_name, "Project"),
+      party: text(request.current_box_maker_name, "Box Maker") + " → " + text(request.proposed_box_maker_name, "Box Maker") + (request.request_kind === "transfer" ? ` · ${text(request.transfer_quantity, "0")} unit(s)` : ""),
       requester: text(request.requester_name, "Team member"),
       submittedAt: request.requested_at,
       selectable: false,
-        action: <ActionIcon label={request.request_kind === "transfer" ? "Review Production Box Maker transfer" : "Review Production box edit"} confirm={false} onClick={() => setBoxEditReview(request)}><FileText size={15} /></ActionIcon>,
+      review: () => setBoxEditReview(request),
     })),
-    ...visiblePendingApprovalRequests.map((request) => ({
+    ...visiblePendingApprovalRequests.map((request): ApprovalQueueItem => ({
       key: `approval-${text(request.id)}`,
       tab: "other" as const,
       category: "Other approval",
@@ -20132,34 +20352,63 @@ function Submissions({
         p_request_id: text(request.id),
         p_decision: decision,
       }),
-      action: <span className="flex items-center gap-1"><ActionIcon label="Approve request" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideApprovalRequest(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject request" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideApprovalRequest(request, "rejected")}><X size={15} /></ActionIcon></span>,
+      details: {
+        id: request.id,
+        fields: [
+          ["Request", titleCase(text(request.resource_type, "Approval request").replaceAll("_", " "))],
+          ["Request ID", text(request.resource_id, "—")],
+        ],
+        decide: (decision: ApprovalDecision) => decideApprovalRequest(request, decision),
+      },
     })),
   ];
-  const approvalQueueItems = productionOnly
-    ? pendingQueueItems.filter((item) =>
-        ["calendar_projects", "calendar_revisions", "calendar_completions"].includes(item.tab),
-      )
-    : pendingQueueItems;
-  const approvalPendingTotal = productionOnly
-    ? approvalQueueItems.length
-    : pendingTotal;
-  const pendingQueueItemByKey = new Map(
-    approvalQueueItems.map((item) => [item.key, item]),
-  );
-  const currentApprovalItems = tab === "all"
-    ? approvalQueueItems
-    : approvalQueueItems.filter((item) => item.tab === tab);
+  const visibleQueueItems = [
+    ...pendingQueueItems.filter((item) =>
+      !productionOnly ||
+      ["calendar_projects", "calendar_revisions", "calendar_completions"].includes(item.tab),
+    ),
+    ...visiblePendingPrintings.map((request): ApprovalQueueItem => ({
+      key: `printing-${request.id}`,
+      tab: "printing",
+      category: "Print costing",
+      title: text(request.job_order_no, "Job Order"),
+      detail: text(request.client_name, "Client"),
+      party: text(request.company_name, ""),
+      requester: text(request.requester_name, "Team member"),
+      submittedAt: request.updated_at,
+      selectable: false,
+      review: () => setPrintingReview(request),
+    })),
+  ];
+  // Oldest first, so nothing waits unseen at the bottom.
+  const approvalQueueItems = visibleQueueItems
+    .filter((item) => approvalType === "all" || item.category === approvalType)
+    .sort((left, right) => text(left.submittedAt, "9999").localeCompare(text(right.submittedAt, "9999")));
+  const approvalTypes = [...new Set([...visibleQueueItems.map((item) => item.category), ...(approvalType === "all" ? [] : [approvalType])])].sort();
+  const tabItems = (key: ApprovalCenterTab) => {
+    const includes = approvalTabs.find((item) => item.key === key)?.includes ?? [];
+    return key === "all" ? approvalQueueItems : approvalQueueItems.filter((item) => includes.includes(item.tab));
+  };
+  const currentApprovalItems = tabItems(productionOnly ? "all" : tab);
+  const reviewItem = reviewKey ? approvalQueueItems.find((item) => item.key === reviewKey) : undefined;
+  const activeFilterCount = [approvalType !== "all", Boolean(approvalMonth), approvalOfficerFilter !== "all"].filter(Boolean).length;
+  const clearApprovalFilters = () => {
+    setApprovalQuery("");
+    setApprovalMonth("");
+    setApprovalOfficerFilter("all");
+    setApprovalType("all");
+  };
+  const waitingLabel = (submittedAt: unknown) => {
+    const since = new Date(text(submittedAt, "")).getTime();
+    if (Number.isNaN(since)) return "—";
+    const days = Math.max(0, Math.floor((openedAt - since) / 86_400_000));
+    return days === 0 ? "Today" : `${days} day${days === 1 ? "" : "s"}`;
+  };
   const currentSelectableItems = currentApprovalItems.filter(
     (item) => item.selectable && item.bulkAction,
   );
   const selectedCurrentApprovalItems = currentSelectableItems.filter((item) =>
     selectedApprovalKeys.has(item.key),
-  );
-  const canBulkApproveCurrent = currentSelectableItems.some((item) =>
-    (item.bulkDecisions ?? ["approved", "rejected"]).includes("approved"),
-  );
-  const canBulkRejectCurrent = currentSelectableItems.some((item) =>
-    (item.bulkDecisions ?? ["approved", "rejected"]).includes("rejected"),
   );
   const selectedCanBulkApprove =
     selectedCurrentApprovalItems.length > 0 &&
@@ -20247,86 +20496,85 @@ function Submissions({
       setBulkSaving(false);
     }
   };
-  const renderSelectionCell = (key: string) => {
-    const item = pendingQueueItemByKey.get(key);
-    return (
-      <td className="px-5 py-3">
-        {item?.selectable && item.bulkAction ? (
-          <SelectionCheckbox
-            checked={selectedApprovalKeys.has(key)}
-            disabled={bulkSaving}
-            label={`Select ${item.category}: ${item.title}`}
-            onChange={() => toggleApprovalSelection(key)}
-          />
-        ) : (
-          <span
-            className="text-[11px] text-[#8b92a1]"
-            title="This request requires individual review"
-          >
-            —
-          </span>
-        )}
-      </td>
-    );
-  };
+  const selectionCheckbox = (item: ApprovalQueueItem) =>
+    item.selectable && item.bulkAction ? (
+      <SelectionCheckbox
+        checked={selectedApprovalKeys.has(item.key)}
+        disabled={bulkSaving}
+        label={`Select ${item.category}: ${item.title}`}
+        onChange={() => toggleApprovalSelection(item.key)}
+      />
+    ) : null;
+  const reviewButton = (item: ApprovalQueueItem) => (
+    <div className="flex items-center justify-end gap-1">
+      {item.note && <NoteAction label={item.note.label} tone="amber" onClick={item.note.open} />}
+      <Button compact secondary disabled={bulkSaving} onClick={() => (item.review ? item.review() : setReviewKey(item.key))}>
+        Review<span className="sr-only"> {item.category}: {item.title}</span>
+      </Button>
+    </div>
+  );
   return (
     <Panel
       title={productionOnly ? "Production Approval Center" : "Management Approval Center"}
       detail={
         productionOnly
           ? "One queue for production requests, schedule revisions, and project completion requests."
-          : "One queue for management decisions across quotations, production, project changes, leads, and other approval requests."
+          : "One queue for management decisions across quotations, printing, production, project changes, leads, and other approval requests."
       }
       hideHeading
     >
-      <div className="app-tabs px-5">
-        <button type="button" onClick={() => setTab("all")} aria-current={tab === "all" ? "page" : undefined} className="app-tab">All Pending ({approvalPendingTotal})</button>
-        {!productionOnly && (
-          <>
-            <button type="button" onClick={() => setTab("quotations")} aria-current={tab === "quotations" ? "page" : undefined} className="app-tab">Price Quotations ({visiblePendingPriceQuotations.length})</button>
-            <button type="button" onClick={() => setTab("price_revisions")} aria-current={tab === "price_revisions" ? "page" : undefined} className="app-tab">Quotation Revisions ({visiblePendingPriceQuotationRevisions.length})</button>
-            <button type="button" onClick={() => setTab("costings")} aria-current={tab === "costings" ? "page" : undefined} className="app-tab">Costing Breakdowns ({visiblePendingCostings.length})</button>
-            <button type="button" onClick={() => setTab("revisions")} aria-current={tab === "revisions" ? "page" : undefined} className="app-tab">Costing Revisions ({visiblePendingQuotationRevisions.length})</button>
-          </>
-        )}
-        <button type="button" onClick={() => setTab("calendar_projects")} aria-current={tab === "calendar_projects" ? "page" : undefined} className="app-tab">Production Requests ({visiblePendingProjectSchedules.length})</button>
-        <button type="button" onClick={() => setTab("calendar_revisions")} aria-current={tab === "calendar_revisions" ? "page" : undefined} className="app-tab">Project Revisions ({visiblePendingProjectScheduleRevisions.length})</button>
-        <button type="button" onClick={() => setTab("calendar_completions")} aria-current={tab === "calendar_completions" ? "page" : undefined} className="app-tab">Project Completion ({visiblePendingProjectScheduleCompletions.length})</button>
-        {!productionOnly && (
-          <button type="button" onClick={() => setTab("box_edits")} aria-current={tab === "box_edits" ? "page" : undefined} className="app-tab">Box Edits ({visiblePendingBoxEditRequests.length})</button>
-        )}
-        {!productionOnly && (
-          <>
-            <button type="button" onClick={() => setTab("projects")} aria-current={tab === "projects" ? "page" : undefined} className="app-tab">Project Edits ({visiblePendingProjectEdits.length})</button>
-            <button type="button" onClick={() => setTab("leads")} aria-current={tab === "leads" ? "page" : undefined} className="app-tab">Lead Changes ({visiblePendingLeadChanges.length})</button>
-            <button type="button" onClick={() => setTab("lead_unendorsements")} aria-current={tab === "lead_unendorsements" ? "page" : undefined} className="app-tab">Lead Unendorsements ({visiblePendingLeadUnendorsements.length})</button>
-            <button type="button" onClick={() => setTab("other")} aria-current={tab === "other" ? "page" : undefined} className="app-tab">Other ({visiblePendingApprovalRequests.length})</button>
-          </>
+      {!productionOnly && (
+        <div className="app-tabs px-5">
+          {approvalTabs.map(({ key, label }) => (
+            <button key={key} type="button" onClick={() => setTab(key)} aria-current={tab === key ? "page" : undefined} className="app-tab">
+              {label} ({tabItems(key).length})
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="border-b border-[var(--color-border)] px-5 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="relative min-w-0 flex-1 sm:max-w-sm">
+            <Search className="search-icon pointer-events-none absolute left-3 text-[#8b92a1]" size={15} />
+            <span className="sr-only">Search approvals</span>
+            <input
+              type="search"
+              value={approvalQuery}
+              onChange={(event) => setApprovalQuery(event.target.value)}
+              placeholder="Search request, client, project, or requester"
+              className="search-input min-h-9 w-full rounded-lg border border-[#d9e0e9] bg-white py-2 pl-9 pr-3 text-[12px] outline-none focus:border-[#c43b43]"
+            />
+          </label>
+          <Button secondary expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
+            <SlidersHorizontal size={14} /> Filter{activeFilterCount ? ` (${activeFilterCount})` : ""}
+          </Button>
+          {(approvalQuery || activeFilterCount > 0) && (
+            <Button secondary onClick={clearApprovalFilters}><Eraser size={14} className="button-icon" aria-hidden="true" /> Clear</Button>
+          )}
+        </div>
+        {filtersOpen && (
+          <div className="mt-3 grid gap-3 sm:max-w-2xl sm:grid-cols-3">
+            <label className="text-[12px] font-medium text-[var(--color-text-primary)]">Type
+              <select className="input mt-1" value={approvalType} onChange={(event) => setApprovalType(event.target.value)}>
+                <option value="all">All types</option>
+                {approvalTypes.map((type) => <option key={type} value={type}>{type}</option>)}
+              </select>
+            </label>
+            <label className="text-[12px] font-medium text-[var(--color-text-primary)]">Month
+              <input type="month" className="input mt-1" value={approvalMonth} onClick={(event) => event.currentTarget.showPicker?.()} onChange={(event) => setApprovalMonth(event.target.value)} />
+            </label>
+            <label className="text-[12px] font-medium text-[var(--color-text-primary)]">Officer
+              <select className="input mt-1" value={approvalOfficerFilter} onChange={(event) => setApprovalOfficerFilter(event.target.value)}>
+                <option value="all">All officers</option>
+                {approvalOfficers.map((officer) => <option key={officer.id} value={officer.id}>{officer.name}</option>)}
+              </select>
+            </label>
+          </div>
         )}
       </div>
-      <div className="px-5">
-        <WorkspaceListFilters
-          query={approvalQuery}
-          onQueryChange={setApprovalQuery}
-          queryPlaceholder="Search quotation, client, project, or requester"
-          month={approvalMonth}
-          onMonthChange={setApprovalMonth}
-          monthLabel="Submission month"
-          showOfficer
-          officerFilter={approvalOfficerFilter}
-          onOfficerChange={setApprovalOfficerFilter}
-          officerOptions={approvalOfficers}
-          onClear={() => {
-            setApprovalQuery("");
-            setApprovalMonth("");
-            setApprovalOfficerFilter("all");
-          }}
-          hasFilters={Boolean(approvalQuery || approvalMonth || approvalOfficerFilter !== "all")}
-        />
-      </div>
-      {currentSelectableItems.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#edf0f5] px-5 py-3">
-          <div className="flex items-center gap-2 text-[12px] text-[#687386]">
+      {selectedCurrentApprovalItems.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-5 py-2.5">
+          <div className="flex items-center gap-2 text-[12px] text-[var(--color-text-secondary)]">
             <SelectionCheckbox
               checked={allCurrentItemsSelected}
               indeterminate={someCurrentItemsSelected}
@@ -20334,305 +20582,79 @@ function Submissions({
               label="Select all selectable approvals currently shown"
               onChange={toggleAllApprovalSelection}
             />
-            <span>
-              {selectedCurrentApprovalItems.length
-                ? `${selectedCurrentApprovalItems.length} selected`
-                : "Select approvals with one-click decisions"}
-            </span>
-            <span className="hidden text-[11px] text-[#8b92a1] sm:inline">
-              Bulk actions use each record&apos;s saved state; edits and revision requests remain individual.
-            </span>
+            <span>{selectedCurrentApprovalItems.length} of {currentSelectableItems.length} selected</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {canBulkApproveCurrent && (
-              <Button
-                tone="green"
-                loading={bulkSaving && bulkDecision === "approved"}
-                disabled={bulkSaving || !selectedCanBulkApprove}
-                onClick={() => setBulkDecision("approved")}
-              >
+            {selectedCanBulkApprove && (
+              <Button tone="green" loading={bulkSaving} disabled={bulkSaving} onClick={() => setBulkDecision("approved")}>
                 <Check size={14} /> Approve selected
               </Button>
             )}
-            {canBulkRejectCurrent && (
-              <Button
-                secondary
-                loading={bulkSaving && bulkDecision === "rejected"}
-                disabled={bulkSaving || !selectedCanBulkReject}
-                onClick={() => setBulkDecision("rejected")}
-              >
+            {selectedCanBulkReject && (
+              <Button secondary loading={bulkSaving} disabled={bulkSaving} onClick={() => setBulkDecision("rejected")}>
                 <X size={14} /> Reject selected
               </Button>
             )}
-            {selectedCurrentApprovalItems.length > 0 && (
-              <Button
-                secondary
-                disabled={bulkSaving}
-                onClick={() => setSelectedApprovalKeys(new Set())}
-              ><Eraser size={14} className="button-icon" aria-hidden="true" />
-                Clear selection
-              </Button>
-            )}
+            <Button secondary disabled={bulkSaving} onClick={() => setSelectedApprovalKeys(new Set())}>
+              <Eraser size={14} className="button-icon" aria-hidden="true" /> Clear selection
+            </Button>
           </div>
         </div>
-      ) : currentApprovalItems.length > 0 && tab !== "all" ? (
-        <div className="border-b border-[#edf0f5] px-5 py-3 text-[12px] text-[#687386]">
-          These requests require individual review before approval or revision.
-        </div>
-      ) : null}
-      <div className="modern-table-shell">
-      {tab === "all" && (approvalQueueItems.length ? (
-        <Table labels={["Select", "Category", "Request", "Request detail", "Requester", "Submitted", "Review"]} minWidth={1080}>
-          {approvalQueueItems.sort((left, right) => text(right.submittedAt).localeCompare(text(left.submittedAt))).map((item) => (
-            <tr key={item.key}>
-              {renderSelectionCell(item.key)}
-              <td className="px-5 py-3"><Status value={item.category} /></td>
-              <td className="px-5 py-3">{text(item.title, "—")}</td>
-              <td className="px-5 py-3">{text(item.detail, "—")}</td>
-              <td className="px-5 py-3">{item.requester}</td>
-              <td className="px-5 py-3">{day(item.submittedAt)}</td>
-              <td className="px-5 py-3"><div className="flex items-center gap-1">{item.action}</div></td>
-            </tr>
-          ))}
-        </Table>
-      ) : <Empty>{productionOnly ? "No production approvals are awaiting review." : "No management approvals are awaiting review."}</Empty>)}
-      {tab === "quotations" && (visiblePendingPriceQuotations.length ? (
-        <Table labels={["Select", "Price Quotation", "Project", "Prepared by", "Submitted", "Note", "Review"]} minWidth={1180}>
-          {visiblePendingPriceQuotations.map((quotation) => {
-            const party = quotationParty(quotation, store);
-            const note = text(quotation.pricing_submission_note, "").trim();
-            return <tr key={text(quotation.id)}>{renderSelectionCell(`price-${text(quotation.id)}`)}<td className="px-5 py-3">{text(quotation.quotation_no, "—")}</td><td className="px-5 py-3"><ProjectIdentity projectName={quotation.project_name} clientName={party.clientName} companyName={party.companyName} className="block" projectClassName="font-medium" partyClassName="text-[10px] text-[var(--color-text-secondary)]" /></td><td className="px-5 py-3">{officerName(quotation)}</td><td className="px-5 py-3">{day(quotation.submitted_at)}</td><td className="px-5 py-3">{note ? <NoteAction label="View Pricing Officer note" tone="amber" onClick={() => setSubmissionNoteQuotation(quotation)} /> : <span className="text-[11px] text-[#8b92a1]">â€”</span>}</td><td className="px-5 py-3"><TableActions><ActionIcon label="Review Price Quotation" confirm={false} onClick={() => setSelectedPriceQuotation(quotation)}><FileText size={15} /></ActionIcon></TableActions></td></tr>;
-          })}
-        </Table>
-      ) : <Empty>No Price Quotations are awaiting review.</Empty>)}
-      {tab === "price_revisions" && (visiblePendingPriceQuotationRevisions.length ? (
-        <Table labels={["Select", "Price Quotation", "Project", "Sales Executive", "Requested", "Review"]} minWidth={1040}>
-          {visiblePendingPriceQuotationRevisions.map((request) => {
-            const quotation = store.quotations.find((item) => item.id === request.quotation_id);
-            const party = quotation ? quotationParty(quotation, store) : { clientName: "-", companyName: "-" };
-            return <tr key={text(request.id)}>{renderSelectionCell(`price-revision-${text(request.id)}`)}<td className="px-5 py-3">{text(quotation?.quotation_no, "Price Quotation")}</td><td className="px-5 py-3"><ProjectIdentity projectName={quotation?.project_name} clientName={party.clientName} companyName={party.companyName} className="block" projectClassName="font-medium" partyClassName="text-[10px] text-[var(--color-text-secondary)]" /></td><td className="px-5 py-3">{projectOfficerName(request)}</td><td className="px-5 py-3">{day(request.submitted_at)}</td><td className="px-5 py-3"><TableActions><div className="flex items-center gap-1"><ActionIcon label="Approve Price Quotation revision" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decidePriceQuotationRevision(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject Price Quotation revision" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decidePriceQuotationRevision(request, "rejected")}><X size={15} /></ActionIcon></div></TableActions></td></tr>;
-          })}
-        </Table>
-      ) : <Empty>No Price Quotation revisions are awaiting review.</Empty>)}
-      {tab === "costings" && (visiblePendingCostings.length ? (
-        <Table
-          labels={[
-            "Costing Breakdown",
-            "Price Quotation",
-            "Project",
-            "Sales Executive",
-            "Submitted",
-            "Estimated COGS",
-            "Review",
-          ]}
-        >
-          {visiblePendingCostings.map((quotation) => {
-            const party = quotationParty(quotation, store);
-            return (
-              <tr key={text(quotation.id)}>
-                <td className="px-5 py-3">Costing Breakdown</td>
-                <td className="px-5 py-3">{text(quotation.quotation_no, "—")}</td>
-                <td className="px-5 py-3"><ProjectIdentity projectName={quotation.project_name} clientName={party.clientName} companyName={party.companyName} className="block" projectClassName="font-medium" partyClassName="text-[10px] text-[var(--color-text-secondary)]" /></td>
-                <td className="px-5 py-3 font-medium">
-                  {officerName(quotation)}
-                </td>
-                <td className="px-5 py-3">{day(quotation.submitted_at)}</td>
-                <td className="px-5 py-3 font-semibold">
-                  {peso.format(n(quotation.total_cost))}
-                </td>
-                <td className="px-5 py-3"><TableActions>
-                  <div className="flex items-center gap-1">
-                    <ActionIcon
-                      label="Review"
-                      confirm={false}
-                      onClick={() => {
-                        setSelected(quotation);
-                      }}
-                    >
-                      <FileText size={15} />
-                    </ActionIcon>
-                  </div>
-                </TableActions></td>
-              </tr>
-            );
-          })}
-        </Table>
-      ) : <Empty>No costing breakdowns are awaiting review.</Empty>)}
-      {tab === "revisions" && (visiblePendingQuotationRevisions.length ? (
-        <Table labels={["Select", "Costing Breakdown", "Project", "Sales Executive", "Requested", "Review"]}>
-          {visiblePendingQuotationRevisions.map((request) => {
-            const costing = store.quotations.find((item) => item.id === request.costing_id);
-            return <tr key={text(request.id)}>
-              {renderSelectionCell(`costing-revision-${text(request.id)}`)}
-              <td className="px-5 py-3">{text(costing?.quotation_no, "Costing Breakdown")}</td>
-              <td className="px-5 py-3">{text(costing?.project_name, "—")}</td>
-              <td className="px-5 py-3">{projectOfficerName(request)}</td>
-              <td className="px-5 py-3">{day(request.submitted_at)}</td>
-              <td className="px-5 py-3"><TableActions><div className="flex items-center gap-1"><ActionIcon label="Approve costing revision" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideQuotationRevision(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject costing revision" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideQuotationRevision(request, "rejected")}><X size={15} /></ActionIcon></div></TableActions></td>
-            </tr>;
-          })}
-        </Table>
-      ) : <Empty>No Costing Breakdown revisions are awaiting review.</Empty>)}
-      {tab === "calendar_projects" && (visiblePendingProjectSchedules.length ? (
-        <Table labels={["Select", "Assigned Sales Executive", "Price Quotation", "Client / Company", "Quantity", "Project Type", "Assigned Box Makers", "Agreement", "Start Date", "Due Date", "Project Status", "Review"]} minWidth={1640}>
-          {visiblePendingProjectSchedules.map((schedule) => {
-            const quotation = store.quotations.find((item) => item.id === schedule.quotation_id);
-            const party = quotation ? quotationParty(quotation, store) : { clientName: text(schedule.client_contact_name, "—"), companyName: text(schedule.client_name, "—") };
-            return (
-            <tr key={text(schedule.id)}>
-              {renderSelectionCell(`production-${text(schedule.id)}`)}
-              <td className="px-5 py-3">{scheduleOfficerName(schedule)}</td>
-              <td className="px-5 py-3">{text(schedule.quotation_no)}</td>
-              <td className="px-5 py-3"><ClientCompanyNames clientName={party.clientName} companyName={party.companyName} /></td>
-              <td className="px-5 py-3">{n(schedule.quantity).toLocaleString()}</td>
-              <td className="px-5 py-3">{text(schedule.product_name)}</td>
-              <td className="px-5 py-3 whitespace-normal">{assignedBoxMakerLabel(schedule)}</td>
-              <td className="px-5 py-3"><AgreementAction storagePath={schedule.agreement_storage_path} notice={notice} disabled={bulkSaving} /></td>
-              <td className="px-5 py-3">{day(schedule.start_date)}</td>
-              <td className="px-5 py-3">{day(schedule.due_date)}</td>
-              <td className="px-5 py-3"><Status value={schedule.status} /></td>
-              <td className="px-5 py-3"><TableActions><div className="flex items-center gap-1"><ActionIcon label="View Price Quotation PDF" confirm={false} disabled={bulkSaving} onClick={() => openQuotationPdf(quotation)}><FileText size={15} /></ActionIcon><ActionIcon label="Print Price Quotation" confirm={false} disabled={bulkSaving} onClick={() => openQuotationPdf(quotation, true)}><Printer size={15} /></ActionIcon><ActionIcon label="Approve project schedule" tone="green" loading={savingId === schedule.id} disabled={savingId === schedule.id || bulkSaving} onClick={() => void decideProjectSchedule(schedule, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject project schedule" tone="red" loading={savingId === schedule.id} disabled={savingId === schedule.id || bulkSaving} onClick={() => void decideProjectSchedule(schedule, "rejected")}><X size={15} /></ActionIcon></div></TableActions></td>
-            </tr>
-            );
-          })}
-        </Table>
-      ) : <Empty>No production requests are awaiting review.</Empty>)}
-      {tab === "calendar_revisions" && (visiblePendingProjectScheduleRevisions.length ? (
-        <Table labels={["Select", "Assigned Sales Executive", "Quotation Code", "Client / Company", "Quantity", "Project Type", "Proposed Start", "Current Start", "Proposed Due", "Current Due", "Project Status", "Review"]} minWidth={1480}>
-          {visiblePendingProjectScheduleRevisions.map((request) => {
-            const schedule = store.project_schedules.find(
-              (item) => item.id === request.schedule_id,
-            );
-            const quotation = store.quotations.find((item) => item.id === schedule?.quotation_id);
-            const party = quotation ? quotationParty(quotation, store) : { clientName: text(schedule?.client_contact_name, "—"), companyName: text(schedule?.client_name, "—") };
-            return (
-              <tr key={text(request.id)}>
-                {renderSelectionCell(`schedule-revision-${text(request.id)}`)}
-                <td className="px-5 py-3">{projectOfficerName(request)}</td>
-                <td className="px-5 py-3">{text(schedule?.quotation_no)}</td>
-                <td className="px-5 py-3"><ClientCompanyNames clientName={party.clientName} companyName={party.companyName} /></td>
-                <td className="px-5 py-3">{n(schedule?.quantity).toLocaleString()}</td>
-                <td className="px-5 py-3">{text(schedule?.product_name)}</td>
-                <td className="px-5 py-3">{day(request.proposed_start_date)}</td>
-                <td className="px-5 py-3">{day(schedule?.start_date)}</td>
-                <td className="px-5 py-3">{day(request.proposed_due_date)}</td>
-                <td className="px-5 py-3">{day(schedule?.due_date)}</td>
-                <td className="px-5 py-3"><Status value="revision pending" /></td>
-                <td className="px-5 py-3"><TableActions><div className="flex items-center gap-1"><ActionIcon label="Approve project schedule revision" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideProjectScheduleRevision(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject project schedule revision" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideProjectScheduleRevision(request, "rejected")}><X size={15} /></ActionIcon></div></TableActions></td>
-              </tr>
-            );
-          })}
-        </Table>
-      ) : <Empty>No Project Calendar revisions are awaiting review.</Empty>)}
-      {tab === "calendar_completions" && (visiblePendingProjectScheduleCompletions.length ? (
-        <Table labels={["Select", "Assigned Sales Executive", "Quotation Code", "Client / Company", "Quantity", "Project Type", "Start Date", "Due Date", "Project Status", "Review"]} minWidth={1320}>
-          {visiblePendingProjectScheduleCompletions.map((request) => {
-            const schedule = store.project_schedules.find(
-              (item) => item.id === request.schedule_id,
-            );
-            const quotation = store.quotations.find((item) => item.id === schedule?.quotation_id);
-            const party = quotation ? quotationParty(quotation, store) : { clientName: text(schedule?.client_contact_name, "—"), companyName: text(schedule?.client_name, "—") };
-            return (
-              <tr key={text(request.id)}>
-                {renderSelectionCell(`completion-${text(request.id)}`)}
-                <td className="px-5 py-3">{projectOfficerName(request)}</td>
-                <td className="px-5 py-3">{text(schedule?.quotation_no)}</td>
-                <td className="px-5 py-3"><ClientCompanyNames clientName={party.clientName} companyName={party.companyName} /></td>
-                <td className="px-5 py-3">{n(schedule?.quantity).toLocaleString()}</td>
-                <td className="px-5 py-3">{text(schedule?.product_name)}</td>
-                <td className="px-5 py-3">{day(schedule?.start_date)}</td>
-                <td className="px-5 py-3">{day(schedule?.due_date)}</td>
-                <td className="px-5 py-3"><Status value="completion pending" /></td>
-                <td className="px-5 py-3"><TableActions><div className="flex items-center gap-1"><ActionIcon label="Approve project completion" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideProjectScheduleCompletion(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject project completion" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideProjectScheduleCompletion(request, "rejected")}><X size={15} /></ActionIcon></div></TableActions></td>
-              </tr>
-            );
-          })}
-        </Table>
-      ) : <Empty>No Project Calendar completion requests are awaiting review.</Empty>)}
-      {tab === "box_edits" && (visiblePendingBoxEditRequests.length ? (
-        <Table labels={["Type", "Project", "Box", "Current Box Maker", "Requested Box Maker", "Quantity", "Requested by", "Requested", "Review"]} minWidth={1380}>
-          {visiblePendingBoxEditRequests.map((request) => (
-            <tr key={text(request.id)}>
-              <td className="px-5 py-3"><Status value={request.request_kind === "transfer" ? "Transfer" : "Edit"} /></td>
-              <td className="px-5 py-3">
-                <p className="font-medium">{text(request.quotation_no, "Project")}</p>
-                <p className="text-[11px] text-[var(--color-text-secondary)]">{text(request.project_name)}</p>
-              </td>
-              <td className="px-5 py-3 font-medium">{text(request.box_name, "Box")}</td>
-              <td className="px-5 py-3">{text(request.current_box_maker_name, "Box Maker")}</td>
-              <td className="px-5 py-3">{text(request.proposed_box_maker_name, "Box Maker")}</td>
-              <td className="px-5 py-3 text-right tabular-nums">{request.request_kind === "transfer" ? text(request.transfer_quantity, "-") : `${text(request.proposed_quantity, "-")} planned`}</td>
-              <td className="px-5 py-3">{text(request.requester_name, "Team member")}</td>
-              <td className="px-5 py-3 whitespace-nowrap text-[var(--color-text-secondary)]">{day(request.requested_at)}</td>
-              <td className="px-5 py-3"><TableActions>
-                <ActionIcon label="Review Production box edit" confirm={false} onClick={() => setBoxEditReview(request)}>
-                  <FileText size={15} />
-                </ActionIcon>
-              </TableActions></td>
-            </tr>
-          ))}
-        </Table>
-      ) : <Empty>No Production box edits are awaiting review.</Empty>)}
-      {tab === "projects" && (visiblePendingProjectEdits.length ? (
-        <Table labels={["Project", "Sales Executive", "Submitted", "Requested changes", "Review"]}>
-          {visiblePendingProjectEdits.map((request) => {
-            const project = store.leads.find((lead) => lead.id === request.project_id);
-            const changes = request.proposed_changes && typeof request.proposed_changes === "object" ? Object.keys(request.proposed_changes as Record<string, unknown>) : [];
-            return <tr key={text(request.id)}>
-              <td className="px-5 py-3"><ProjectIdentity projectName={project?.project_name} clientName={project?.contact_name} companyName={project?.client_name} className="block" projectClassName="font-medium" partyClassName="text-[10px] text-[var(--color-text-secondary)]" /></td>
-              <td className="px-5 py-3">{projectOfficerName(request)}</td>
-              <td className="px-5 py-3">{day(request.submitted_at)}</td>
-              <td className="px-5 py-3">{changes.map((change) => change.replaceAll("_", " ")).join(", ")}</td>
-              <td className="px-5 py-3"><TableActions><ActionIcon label="Review project edit" confirm={false} onClick={() => setSelectedProjectEdit(request)}><FileText size={15} /></ActionIcon></TableActions></td>
-            </tr>;
-          })}
-        </Table>
-      ) : <Empty>No project edits are awaiting review.</Empty>)}
-      {tab === "leads" && (visiblePendingLeadChanges.length ? (
-        <Table labels={["Lead", "Client / Company", "Sales Executive", "Requested", "Change", "Review"]}>
-          {visiblePendingLeadChanges.map((request) => {
-            const lead = store.leads.find((item) => item.id === request.lead_id);
-            const changes = request.proposed_changes && typeof request.proposed_changes === "object" ? Object.keys(request.proposed_changes as Record<string, unknown>) : [];
-            const isDeletion = text(request.change_type, "") === "delete";
-            const changeLabels = changes.map((change) => change.replaceAll("_", " "));
-            const changeSummary = isDeletion
-              ? "Deletion request"
-              : changeLabels.length <= 2
-                ? changeLabels.join(", ")
-                : `${changeLabels.slice(0, 2).join(", ")} +${changeLabels.length - 2} more`;
-            return <tr key={text(request.id)}>
-              <td className="px-5 py-3">{text(lead?.project_name, "—")}</td>
-              <td className="px-5 py-3"><ClientCompanyNames clientName={lead?.contact_name} companyName={lead?.client_name} /></td>
-              <td className="px-5 py-3">{projectOfficerName(request)}</td>
-              <td className="px-5 py-3">{day(request.submitted_at)}</td>
-              <td className="px-5 py-3">{changeSummary || "-"}</td>
-              <td className="px-5 py-3"><TableActions><ActionIcon label="Review lead change" confirm={false} onClick={() => setSelectedLeadChange(request)}><FileText size={15} /></ActionIcon></TableActions></td>
-            </tr>;
-          })}
-        </Table>
-      ) : <Empty>No lead changes are awaiting review.</Empty>)}
-      {tab === "lead_unendorsements" && (visiblePendingLeadUnendorsements.length ? (
-        <Table labels={["Select", "Lead", "Client / Company", "Original owner", "Endorsed officer", "Requested", "Review"]} minWidth={1160}>
-          {visiblePendingLeadUnendorsements.map((request) => {
-            const lead = store.leads.find((item) => item.id === request.lead_id);
-            return <tr key={text(request.id)}>
-              {renderSelectionCell(`lead-unendorsement-${text(request.id)}`)}
-              <td className="px-5 py-3">{text(lead?.project_name, "—")}</td>
-              <td className="px-5 py-3"><ClientCompanyNames clientName={lead?.contact_name} companyName={lead?.client_name} /></td>
-              <td className="px-5 py-3">{approvalStaffName(request.requested_by)}</td>
-              <td className="px-5 py-3">{approvalStaffName(request.endorsed_to)}</td>
-              <td className="px-5 py-3">{day(request.requested_at ?? request.created_at)}</td>
-              <td className="px-5 py-3"><TableActions><div className="flex items-center gap-1"><ActionIcon label="Approve lead unendorsement" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideLeadUnendorsement(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject lead unendorsement" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideLeadUnendorsement(request, "rejected")}><X size={15} /></ActionIcon></div></TableActions></td>
-            </tr>;
-          })}
-        </Table>
-      ) : <Empty>No lead unendorsement requests are awaiting review.</Empty>)}
-      {tab === "other" && (visiblePendingApprovalRequests.length ? (
-        <Table labels={["Select", "Request", "Request ID", "Submitted by", "Submitted", "Review"]} minWidth={900}>
-          {visiblePendingApprovalRequests.map((request) => <tr key={text(request.id)}>{renderSelectionCell(`approval-${text(request.id)}`)}<td className="px-5 py-3"><span className="capitalize">{text(request.resource_type, "Approval request").replaceAll("_", " ")}</span></td><td className="px-5 py-3">{text(request.resource_id, "—")}</td><td className="px-5 py-3">{text(store.profiles.find((profile) => profile.id === request.submitted_by)?.full_name, "Team member")}</td><td className="px-5 py-3">{day(request.submitted_at)}</td><td className="px-5 py-3"><TableActions><div className="flex items-center gap-1"><ActionIcon label="Approve request" tone="green" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideApprovalRequest(request, "approved")}><Check size={15} /></ActionIcon><ActionIcon label="Reject request" tone="red" loading={savingId === request.id} disabled={savingId === request.id || bulkSaving} onClick={() => void decideApprovalRequest(request, "rejected")}><X size={15} /></ActionIcon></div></TableActions></td></tr>)}
-        </Table>
-      ) : <Empty>No other approval requests are awaiting review.</Empty>)}
-      </div>
+      )}
+      {currentApprovalItems.length ? (
+        <>
+          <div className="modern-table-shell hidden md:block">
+            <Table labels={["Select", "Type", "Request", "Project / Client", "Requested by", "Waiting", "Review"]} minWidth={900} alignRightLabels={["Review"]}>
+              {currentApprovalItems.map((item) => (
+                <tr key={item.key}>
+                  <td className="w-12 px-5 py-3">{selectionCheckbox(item)}</td>
+                  <td className="whitespace-nowrap px-5 py-3">{item.category}</td>
+                  <td className="max-w-[260px] px-5 py-3 font-medium text-[var(--color-text-primary)]">{text(item.title, "—")}</td>
+                  <td className="max-w-[320px] px-5 py-3">
+                    <ProjectIdentity projectName={item.detail} clientName={item.party} partyClassName="text-[11px] text-[var(--color-text-secondary)]" />
+                  </td>
+                  <td className="px-5 py-3">{item.requester}</td>
+                  <td className="whitespace-nowrap px-5 py-3" title={day(item.submittedAt)}>{waitingLabel(item.submittedAt)}</td>
+                  <td className="px-5 py-3">{reviewButton(item)}</td>
+                </tr>
+              ))}
+            </Table>
+          </div>
+          <ul className="divide-y divide-[var(--color-border)] md:hidden">
+            {currentApprovalItems.map((item) => (
+              <li key={item.key} className="flex gap-3 px-4 py-3 text-[12px]">
+                {item.selectable && item.bulkAction && <div className="pt-0.5">{selectionCheckbox(item)}</div>}
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] text-[var(--color-text-secondary)]">{item.category} · {waitingLabel(item.submittedAt)}</p>
+                  <p className="mt-0.5 break-words font-medium text-[var(--color-text-primary)]">{text(item.title, "—")}</p>
+                  <p className="mt-0.5 break-words">{text(item.detail, "—")}{item.party ? ` · ${item.party}` : ""}</p>
+                  <p className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">{item.requester}</p>
+                </div>
+                <div className="shrink-0">{reviewButton(item)}</div>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <Empty>{approvalQuery || activeFilterCount ? "No approvals match your search or filters." : "Nothing is waiting for your approval here."}</Empty>
+      )}
+      {reviewItem?.details && (
+        <ApprovalRequestReview
+          item={reviewItem}
+          saving={savingId === reviewItem.details.id}
+          close={() => setReviewKey(null)}
+          openQuotation={openQuotationPdf}
+        />
+      )}
+      {printingReview && (
+        <PrintingCostingDialog
+          key={printingReview.id}
+          request={printingReview}
+          notice={notice}
+          onClose={() => setPrintingReview(null)}
+          onChanged={reloadPrinting}
+        />
+      )}
       <NoteDialog
         open={Boolean(submissionNoteQuotation)}
         title="Pricing Officer note to General Manager"
@@ -23600,7 +23622,7 @@ function ProductionOperator({
             role="dialog"
             aria-modal="true"
             aria-labelledby="box-maker-detail-title"
-            className="w-full max-w-5xl overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-xl"
+            className="modal-size-data w-full overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-xl"
           >
             <header className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] p-4">
               <div>
@@ -25666,7 +25688,7 @@ function BoxMakerPayroll({
 
       {selectedProject && (
         <div className="fixed inset-0 z-[70] grid place-items-center overflow-y-auto bg-[#151922]/30 p-4">
-          <section ref={projectDialogRef} tabIndex={-1} className="w-full max-w-6xl overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-xl" role="dialog" aria-modal="true" aria-labelledby="bm-payroll-project-title" aria-describedby="bm-payroll-project-description">
+          <section ref={projectDialogRef} tabIndex={-1} className="modal-size-data w-full overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-xl" role="dialog" aria-modal="true" aria-labelledby="bm-payroll-project-title" aria-describedby="bm-payroll-project-description">
             <header className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] p-4">
               <div>
                 <h2 id="bm-payroll-project-title" className="text-[15px] font-semibold text-[var(--color-text-primary)]">{selectedProject.project_name}</h2>
@@ -28523,6 +28545,7 @@ function SettingsView({
           <tr><td className="px-4 py-3 font-medium">Formula version</td><td className="px-4 py-3 text-right">{settingsSensitiveValuesHidden ? "Hidden" : configuredPrintCostingDefaults.formula_version}</td></tr>
         </Table>
       </Panel>
+      {memberRole(role) && <PrintingMarkupSettings organizationId={orgId} notice={notice} hidden={settingsSensitiveValuesHidden} />}
       {pricingDefaultsOpen && <Dialog title="Pricing defaults - Internal" fields={pricingDefaultEntries.flatMap((definition) => [{ key: `${definition.key}_value`, label: definition.label, type: "number" as const, required: true }, { key: `${definition.key}_locked`, label: `${definition.label} target price behavior`, type: "toggle" as const, options: ["unlocked|Unlocked — recompute", "locked|Locked — keep unchanged"], shortLabels: { unlocked: <Unlock size={15} />, locked: <Lock size={15} /> } }])} values={pricingDefaults} setValues={setPricingDefaults} save={() => void savePricingDefaults()} close={() => { if (!savingPricingDefaults) setPricingDefaultsOpen(false); }} saving={savingPricingDefaults} saveLabel="Save pricing defaults" className="max-w-lg" compact />}
       {editingPricingMarkup && <Dialog title={`Edit ${editingPricingMarkup.label}`} fields={[{ key: "label", label: "Markup name", required: true }, { key: "purpose", label: "Purpose", type: "select" as const, options: ["regular|Regular markup", "vat|VAT", "sales_commission|Sales Executive Commission"], required: true }, { key: "value", label: "Default percentage", type: "number" as const, required: true, hint: editingPricingMarkup.purpose === "vat" ? "VAT is calculated after the selling price before VAT. When unlocked, target-price recomputation may adjust this rate. Delete the row to use 0% for new quotations." : undefined }, { key: "locked", label: "Target price behavior", type: "toggle" as const, options: ["unlocked|Unlocked — recompute", "locked|Locked — keep unchanged"], shortLabels: { unlocked: <Unlock size={15} />, locked: <Lock size={15} /> } }]} values={pricingMarkupEditValues} setValues={setPricingMarkupEditValues} save={() => void savePricingMarkupEdit()} close={() => { if (!savingPricingDefaults) { setPricingMarkupEditKey(""); setPricingMarkupEditValues({}); } }} saving={savingPricingDefaults} saveLabel="Update markup" className="max-w-lg" compact />}
       {printCostingDefaultsOpen && <Dialog title="Print Costing defaults" fields={[{ key: "hp_latex_rate", label: "HP Latex rate / sq. m.", type: "number" as const, required: true }, { key: "waste_allowance", label: "Waste allowance", type: "number" as const, required: true, hint: "Enter 5% as 0.05." }, { key: "formula_version", label: "Formula version", readOnly: true, required: true }, { key: "pp_white_roll_width_m", label: "PP White roll width (m)", type: "number" as const, required: true }, { key: "pp_white_roll_length_m", label: "PP White roll length (m)", type: "number" as const, required: true }, { key: "pp_white_roll_cost", label: "PP White roll cost", type: "number" as const, required: true }, { key: "vinyl_glossy_roll_width_m", label: "Vinyl Glossy roll width (m)", type: "number" as const, required: true }, { key: "vinyl_glossy_roll_length_m", label: "Vinyl Glossy roll length (m)", type: "number" as const, required: true }, { key: "vinyl_glossy_roll_cost", label: "Vinyl Glossy roll cost", type: "number" as const, required: true }, { key: "vinyl_matte_roll_width_m", label: "Vinyl Matte roll width (m)", type: "number" as const, required: true }, { key: "vinyl_matte_roll_length_m", label: "Vinyl Matte roll length (m)", type: "number" as const, required: true }, { key: "vinyl_matte_roll_cost", label: "Vinyl Matte roll cost", type: "number" as const, required: true }]} values={printCostingDefaults} setValues={setPrintCostingDefaults} save={() => void savePrintCostingDefaults()} close={() => { if (!savingPrintCostingDefaults) setPrintCostingDefaultsOpen(false); }} saving={savingPrintCostingDefaults} saveLabel="Save Print Costing defaults" className="max-w-2xl" compact />}
@@ -28855,16 +28878,23 @@ export function HuswellWorkspace({
       : requestedInitialView;
   const financePaymentViewAllowed =
     hasInternalFinanceAccess || ["super_admin", "owner", "admin"].includes(role);
-  const printingViewAllowed =
-    !["super_admin", "owner", "admin", "lead_coordinator"].includes(role) ||
-    printingOperatorEnabled;
+  // The pages inside the HP LATEX 700W menu, by role.
+  const hpLatexViews = useMemo<View[]>(() => {
+    const isLeadCoordinator = role === "lead_coordinator";
+    return [
+      "Printing Summary",
+      ...(!isLeadCoordinator || printingOperatorEnabled ? ["Printing" as const] : []),
+      ...(isManagementRole || isLeadCoordinator ? ["Printing Costing" as const] : []),
+      ...(isManagementRole || isLeadCoordinator || isHpOperator ? ["Printing Suppliers" as const] : []),
+    ];
+  }, [isHpOperator, isManagementRole, printingOperatorEnabled, role]);
   const safeInitialView = isManagementRole && normalizedInitialView === "Dashboard"
     ? "Approvals"
     : normalizedInitialView === "Payment Monitoring" && !financePaymentViewAllowed
     ? defaultWorkspaceView
     : ["Production", "Labor Payment Summary", "BM Payroll"].includes(normalizedInitialView) && !canViewProduction
       ? defaultWorkspaceView
-    : normalizedInitialView === "Printing" && !printingViewAllowed
+    : hpLatexMenuViews.includes(normalizedInitialView) && !hpLatexViews.includes(normalizedInitialView)
       ? defaultWorkspaceView
     : financeSidebarViews.includes(normalizedInitialView) && !financeViewsForRole.includes(normalizedInitialView)
       ? defaultWorkspaceView
@@ -28880,6 +28910,8 @@ export function HuswellWorkspace({
     financeViewsForRole.includes(safeInitialView) ? "finance" : "sales_pricing",
   );
   const [leadMode, setLeadMode] = useState<LeadWorkspaceMode>("leads");
+  const [hpLatexOpen, setHpLatexOpen] = useState(hpLatexMenuViews.includes(safeInitialView));
+  const [printingQueueCounts, setPrintingQueueCounts] = useState({ print_request: 0, costing: 0, approvals: 0 });
   const [mobile, setMobile] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [store, setStore] = useState<Store>(blank);
@@ -28914,9 +28946,18 @@ export function HuswellWorkspace({
       setSidebarQueueCounts(null);
       return;
     }
-    const { data, error } = await client.rpc("finance_sidebar_queue_counts", {
-      p_organization_id: organizationId,
-    });
+    const [{ data, error }, printing] = await Promise.all([
+      client.rpc("finance_sidebar_queue_counts", { p_organization_id: organizationId }),
+      client.rpc("printing_queue_counts", { p_organization_id: organizationId }),
+    ]);
+    if (!printing.error) {
+      const counts = (printing.data ?? {}) as Record<string, unknown>;
+      setPrintingQueueCounts({
+        print_request: Number(counts.print_request) || 0,
+        costing: Number(counts.costing) || 0,
+        approvals: Number(counts.approvals) || 0,
+      });
+    }
     if (error) {
       if ((error as typeof error & { status?: number }).status === 401) {
         setCurrentUserId(null);
@@ -28984,8 +29025,10 @@ export function HuswellWorkspace({
       setActive(defaultWorkspaceView);
       return;
     }
-    if (targetView === "Printing" && !printingViewAllowed) {
-      setActive(defaultWorkspaceView);
+    if (hpLatexMenuViews.includes(targetView)) {
+      const allowed = hpLatexViews.includes(targetView);
+      if (allowed) setHpLatexOpen(true);
+      setActive(allowed ? targetView : defaultWorkspaceView);
       return;
     }
     if (targetView === "Costing Breakdown") return selectLeadWorkspaceMode("quotation");
@@ -29000,7 +29043,7 @@ export function HuswellWorkspace({
     }
     if (targetView === "Leads") setLeadMode("leads");
     setActive(targetView);
-  }, [canViewProduction, defaultWorkspaceView, financePaymentViewAllowed, financeViewsForRole, isManagementRole, printingViewAllowed, selectLeadWorkspaceMode, setActive]);
+  }, [canViewProduction, defaultWorkspaceView, financePaymentViewAllowed, financeViewsForRole, hpLatexViews, isManagementRole, selectLeadWorkspaceMode, setActive]);
   const switchSidebarWorkspace = useCallback((workspace: SidebarWorkspace) => {
     setSidebarWorkspace(workspace);
     navigate(workspace === "finance" ? "Finance Overview" : "Dashboard");
@@ -29269,6 +29312,7 @@ export function HuswellWorkspace({
     const isFinance = memberRole(role) || role === "accountant";
     const isInternalFinance = role === "accountant";
     const queueTables = new Set<string>();
+    queueTables.add("printing_job_requests");
     if (isManagement) {
       [
         "quotations",
@@ -29306,7 +29350,6 @@ export function HuswellWorkspace({
     if (isInternalFinance) {
       ["supplier_payables", "commission_summary_allocations", "quotation_payment_records"].forEach((table) => queueTables.add(table));
     }
-    if (!queueTables.size) return;
     const scheduleQueueCountRefresh = () => {
       if (sidebarQueueRefreshTimer.current)
         window.clearTimeout(sidebarQueueRefreshTimer.current);
@@ -29458,6 +29501,9 @@ export function HuswellWorkspace({
   if (printingOperatorEnabled && !allowedRoleViews.includes("Printing")) {
     allowedRoleViews.push("Printing");
   }
+  hpLatexViews.forEach((view) => {
+    if (!allowedRoleViews.includes(view)) allowedRoleViews.push(view);
+  });
   useEffect(() => {
     let active = true;
     void client.auth.getUser()
@@ -29502,6 +29548,7 @@ export function HuswellWorkspace({
   }, [client, currentUserId, currentUserLoaded, organizationId, role]);
   const canManageSupplierList =
     role === "super_admin" || supplierListManagerEnabled;
+  const canEditSupplierList = canManageSupplierList || role === "lead_coordinator";
   const sidebarBadge = (key: SidebarQueueCountKey) => {
     const count = sidebarQueueCounts?.[key];
     return count && count > 0 ? count : undefined;
@@ -29586,7 +29633,7 @@ export function HuswellWorkspace({
     {
       label: "Sales & Marketing",
       items: [
-        { view: "Approvals", icon: ClipboardCheck, badge: sidebarBadge("management_approvals") },
+        { view: "Approvals", icon: ClipboardCheck, badge: (sidebarBadge("management_approvals") ?? 0) + printingQueueCounts.approvals || undefined },
         { view: "Leads", icon: ClipboardCheck },
         { view: "Quotation Costing Overview", icon: ReceiptText },
         { view: "Price Quotations", icon: FileText },
@@ -29598,6 +29645,7 @@ export function HuswellWorkspace({
         { view: "Production", icon: Boxes },
         { view: "BM Payroll", icon: ClipboardList },
         { view: "Labor Payment Summary", icon: ClipboardList },
+        { view: "Printing", icon: Printer },
       ],
     },
     {
@@ -29675,6 +29723,7 @@ export function HuswellWorkspace({
       items: [
         { view: "Leads", icon: ClipboardCheck },
         { view: "Lead Costing", icon: ReceiptText },
+        { view: "Printing", icon: Printer },
       ],
     },
     {
@@ -29762,8 +29811,9 @@ export function HuswellWorkspace({
   const nav = navBase
     .map((group) => ({
       ...group,
+      // "Printing" marks where the HP LATEX 700W menu goes; its pages are filtered by role.
       items: group.items.filter((item) =>
-        allowedRoleViews.includes(item.view),
+        item.view === "Printing" || allowedRoleViews.includes(item.view),
       ),
     }))
     .filter((group) => group.items.length > 0);
@@ -29957,6 +30007,18 @@ export function HuswellWorkspace({
         ? "Review the Printing Job Order queue, approve requests, or request revisions."
         : "Submit and track Printing Job Orders with the shared request form.",
     },
+    "Printing Summary": {
+      title: "Printing Summary",
+      detail: "Approved print requests with their costing status and final price.",
+    },
+    "Printing Costing": {
+      title: "Printing Costing",
+      detail: "Direct costs of approved print requests.",
+    },
+    "Printing Suppliers": {
+      title: "Suppliers",
+      detail: "Supplier contacts and supply prices.",
+    },
     Directory: {
       title: "Directory",
       detail: "Maintain your customer, supplier, and staff records.",
@@ -30071,6 +30133,10 @@ export function HuswellWorkspace({
         profileName={profileName}
         notice={setMessage}
       />
+    ) : active === "Printing Summary" ? (
+      <PrintingSummary organizationId={organizationId} role={role} profileName={profileName} notice={setMessage} />
+    ) : active === "Printing Costing" ? (
+      <PrintingCosting organizationId={organizationId} role={role} notice={setMessage} />
     ) : active === "Price Quotation Review" ? (
       <PriceQuotationSubmissions
         store={store}
@@ -30116,13 +30182,14 @@ export function HuswellWorkspace({
           onLeadModeChange={selectLeadWorkspaceMode}
           onLeadRemarkSaved={updateLeadRemark}
         />
-    ) : active === "Supplier's List" ? (
+    ) : active === "Supplier's List" || active === "Printing Suppliers" ? (
       <SupplierList
         store={store}
         orgId={organizationId}
         reload={reload}
         notice={setMessage}
         canManageSupplierList={canManageSupplierList}
+        canEditSupplierList={canEditSupplierList}
       />
     ) : active === "Quotations" ? (
       <Panel
@@ -30335,13 +30402,15 @@ export function HuswellWorkspace({
     view,
     icon: Icon,
     badge,
+    label,
   }: {
     view: View;
     icon: typeof LayoutDashboard;
     badge?: number;
+    label?: string;
   }) => {
     const navigationLabel =
-      view === "Dashboard" && isProjectOfficerRole(role)
+      label ? label : view === "Dashboard" && isProjectOfficerRole(role)
         ? "KPI"
       : view === "Announcements"
           ? "Announcements"
@@ -30428,6 +30497,51 @@ export function HuswellWorkspace({
       </button>
     );
   };
+  const hpLatexItems: { view: View; label: string; icon: typeof LayoutDashboard; badge?: number }[] = [
+    { view: "Printing Summary", label: "Summary", icon: ClipboardList },
+    { view: "Printing", label: "Print Request", icon: FileText, badge: printingQueueCounts.print_request || undefined },
+    { view: "Printing Costing", label: "Costing", icon: ReceiptText, badge: printingQueueCounts.costing || undefined },
+    { view: "Printing Suppliers", label: "Suppliers", icon: UsersRound },
+  ];
+  const renderHpLatexMenu = () => {
+    const items = hpLatexItems.filter((item) => hpLatexViews.includes(item.view));
+    const waiting = items.reduce((sum, item) => sum + (item.badge ?? 0), 0);
+    const within = hpLatexMenuViews.includes(active);
+    const showBadge = waiting > 0 && (!hpLatexOpen || sidebarCollapsed);
+    const label = "HP LATEX 700W";
+    return (
+      <div key="hp-latex-700w">
+        <button
+          type="button"
+          onClick={() => {
+            // Icons only: make room for the menu first, then open it.
+            if (sidebarCollapsed && window.matchMedia("(min-width: 1024px)").matches) {
+              setSidebarCollapsed(false);
+              setHpLatexOpen(true);
+              return;
+            }
+            setHpLatexOpen((open) => !open);
+          }}
+          aria-expanded={hpLatexOpen && !sidebarCollapsed}
+          aria-controls="hp-latex-700w-menu"
+          title={showBadge ? `${label}: ${waiting} items requiring attention` : label}
+          aria-label={showBadge ? `${label}: ${waiting} items requiring attention` : label}
+          style={{ fontSize: "var(--font-size-body)", lineHeight: "var(--line-height-body)" }}
+          className={`${within && (!hpLatexOpen || sidebarCollapsed) ? "bg-[var(--color-surface-subtle)] font-medium text-[var(--color-text-primary)]" : "text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-primary)]"} sidebar-item group flex min-h-7 w-full items-center gap-1.5 rounded-[var(--radius-control)] px-2.5 py-0.5 text-left text-[12px] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-accent)] ${sidebarCollapsed ? "lg:justify-center lg:px-2" : ""}`}
+        >
+          <Printer size={16} strokeWidth={1.75} className="shrink-0 text-[var(--color-text-tertiary)]" />
+          <span className={`min-w-0 flex-1 truncate ${sidebarCollapsed ? "lg:hidden" : ""}`}>{label}</span>
+          {showBadge ? <span aria-hidden="true" className="sidebar-badge min-w-5 rounded-full bg-[var(--color-accent-subtle)] px-1.5 py-0.5 text-center text-[10px] font-semibold text-[var(--color-accent-text)]">{waiting > 99 ? "99+" : waiting}</span> : null}
+          <ChevronDown size={14} aria-hidden="true" className={`shrink-0 text-[var(--color-text-tertiary)] transition-transform ${hpLatexOpen ? "rotate-180" : ""} ${sidebarCollapsed ? "lg:hidden" : ""}`} />
+        </button>
+        {hpLatexOpen ? (
+          <div id="hp-latex-700w-menu" className={`mt-px space-y-px pl-4 ${sidebarCollapsed ? "lg:hidden" : ""}`}>
+            {items.map((item) => renderSidebarItem(item))}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
 
   return (
     <div className={`huswell-workspace compact-ui min-h-screen bg-[var(--color-bg)] text-[var(--color-text-primary)] ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
@@ -30497,7 +30611,7 @@ export function HuswellWorkspace({
                 </p>
               )}
               <div className="space-y-px">
-                {group.items.map((item) => renderSidebarItem(item))}
+                {group.items.map((item) => item.view === "Printing" ? renderHpLatexMenu() : renderSidebarItem(item))}
               </div>
             </div>
           ))}

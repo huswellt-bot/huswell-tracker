@@ -16,10 +16,15 @@ test("the database issues the receipt number on approval and never changes it", 
   assert.match(migration, /unique index[^;]*\(organization_id, receipt_no\)/);
 });
 
-test("Printing has no prices or separate receipt", () => {
+test("Printing has no separate receipt, and prices come only from the costing", () => {
+  assert.doesNotMatch(migration, /unit_price|total_amount/);
   for (const source of [migration, workspace, pdf, route]) {
-    assert.doesNotMatch(source, /unit_price|total_amount|printing_receipts|receiptId|formatPeso/);
+    assert.doesNotMatch(source, /printing_receipts|receiptId|formatPeso/);
   }
+  // Prices are read through get_printing_costing, which hides markups by role.
+  assert.match(route, /rpc\("get_printing_costing"/);
+  assert.match(workspace, /rpc\("get_printing_costing"/);
+  assert.doesNotMatch(workspace, /markup_total|direct_total|submitted_unit_cost/);
 });
 
 test("History lists approved orders with search and a PDF button", () => {
@@ -27,10 +32,11 @@ test("History lists approved orders with search and a PDF button", () => {
   assert.match(workspace, /request\.status === "approved"/);
   assert.match(workspace, /Search receipt, Job Order, client, or company/);
   assert.match(workspace, /No matching orders\./);
-  assert.match(workspace, /<ActionIcon label="Open PDF"/);
+  assert.match(workspace, /<ActionIcon label="Job Order PDF"/);
 });
 
 test("the Job Order PDF shows the receipt number", () => {
   assert.match(route, /receipt_no/);
-  assert.match(pdf, /Receipt No\./);
+  assert.match(pdf, />Receipt No\.</);
+  assert.match(pdf, />Job Order No\.</);
 });

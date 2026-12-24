@@ -17,7 +17,6 @@ import {
   type LeadCostingLamination,
   type LeadCostingUnit,
 } from "@/lib/lead-costing-calculator";
-import { LeadCostingPrintingQuotation, type LeadCostingPrintingQuotationPrefill } from "@/components/lead-costing-printing-quotation";
 
 type Service = { id: string; name: string; examples: string | null; material_guidance: string | null; pricing_basis: string | null; notes: string | null };
 type Material = { id: string; supplier_source: string; name: string; product_code: string | null; roll_description: string | null; roll_width_m: number | null; roll_length_m: number | null; roll_area_m2: number | null; roll_price: number | null; cost_per_m2: number | null; supplier_cost_per_m2: number | null; supplier_cost_per_sq_ft: number | null; source_note: string | null; is_sheet: boolean; is_finishing: boolean; is_active: boolean };
@@ -25,7 +24,7 @@ type Inventory = { id: string; material_id: string; full_rolls_on_hand: number |
 type PrinterCost = { id: string; item: string; unit: string | null; listed_cost: number | null; cost_per_unit: number | null; notes: string | null };
 type Customer = { id: string; name: string; contact_details: string | null; inquiry: string | null; inquiry_status: string; follow_up_date: string | null; notes: string | null };
 type Costing = { id: string; order_no: string; order_date: string; customer_name: string; order_description: string; service_id: string | null; material_id: string | null; quantity: number; width: number; height: number; measurement_unit: LeadCostingUnit; resolution_dpi: number | null; total_production_cost: number; stock_fit_status: string | null };
-type Tab = "calculator" | "printing-quotations" | "saved-costings" | "services" | "materials" | "inventory" | "customers" | "printer";
+type Tab = "calculator" | "saved-costings" | "services" | "materials" | "inventory" | "customers" | "printer";
 type CalculatorForm = { serviceId: string; customServiceName: string; materialId: string; customerName: string; orderDescription: string; orderDate: string; width: string; height: string; unit: LeadCostingUnit; dpi: string; quantity: string; mediaRate: string; inkRate: string; wasteRate: string; lamination: LeadCostingLamination };
 type CustomerForm = { id: string | null; name: string; contactDetails: string; inquiry: string; status: string; followUpDate: string; notes: string };
 
@@ -53,7 +52,6 @@ export function LeadCostingIndexWorkspace({ organizationId }: { organizationId: 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [costings, setCostings] = useState<Costing[]>([]);
   const [form, setForm] = useState<CalculatorForm>(blankCalculator);
-  const [quotationPrefill, setQuotationPrefill] = useState<LeadCostingPrintingQuotationPrefill | null>(null);
   const [customerForm, setCustomerForm] = useState<CustomerForm>(blankCustomer);
   const [mediaSearch, setMediaSearch] = useState("");
   const [inventorySearch, setInventorySearch] = useState("");
@@ -187,7 +185,7 @@ export function LeadCostingIndexWorkspace({ organizationId }: { organizationId: 
         p_lamination_type: form.lamination,
       });
       if (result.error) throw result.error;
-      setMessage("Direct print costing saved. Create a Printing Quotation when you are ready to submit it to the GM.");
+      setMessage("Direct print costing saved.");
       setTab("saved-costings");
       await load();
     } catch (saveError) {
@@ -270,47 +268,21 @@ export function LeadCostingIndexWorkspace({ organizationId }: { organizationId: 
       setError(saveError instanceof Error ? saveError.message : "Material could not be saved.");
     } finally { setSaving(false); }
   };
-  const createPrintingQuotationFromCalculator = () => {
-    if (!calculation.valid || !selectedMaterial) {
-      setError("Enter valid dimensions and select a material before creating a Printing Quotation.");
-      return;
-    }
-    setMessage(null); setError(null);
-    setQuotationPrefill({
-      collateralType: serviceName,
-      materialId: selectedMaterial.id,
-      materialName: selectedMaterial.name,
-      printType: "1 Side Print",
-      width: form.width,
-      height: form.height,
-      unit: form.unit,
-      dpi: form.dpi,
-      location: "",
-      quantity: form.quantity,
-      mediaRate: form.mediaRate,
-      inkRate: form.inkRate,
-      wasteRate: form.wasteRate,
-      lamination: form.lamination,
-      projectName: form.orderDescription.trim() || serviceName,
-    });
-    setTab("printing-quotations");
-  };
 
   if (loading) return <section className="rounded-md border border-[#dfe5ed] bg-white p-5 text-[13px] text-[#687386]">Loading Lead &amp; Costing…</section>;
   return (
     <div className="lead-costing-workspace space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e4e8ef] pb-3">
-        <div><h2 className="text-[18px] font-medium text-[#1f4e79]">Lead &amp; Costing Coordinator</h2><p className="mt-1 text-[12px] text-[#687386]">Prepare direct printing costings and submit customer Printing Quotations to the General Manager.</p></div>
+        <div><h2 className="text-[18px] font-medium text-[#1f4e79]">Lead &amp; Costing Coordinator</h2><p className="mt-1 text-[12px] text-[#687386]">Calculate direct printing costs and maintain costing references.</p></div>
         <div className="text-right text-[11px] text-[#687386]">{materials.length} materials · {costings.length} saved direct costings</div>
       </header>
       {message && <div className="rounded-md border border-[#b9dec9] bg-[#f0fbf4] px-3 py-2 text-[12px] text-[#17623b]" role="status">{friendlyMessage(message)}</div>}
       {error && <div className="rounded-md border border-[#efc4c8] bg-[#fff5f5] px-3 py-2 text-[12px] text-[#9d2831]" role="alert">{friendlyMessage(error)}</div>}
       <nav className="lead-costing-tabs app-tabs overflow-x-auto">{([
-        ["calculator", "Direct Cost Calculator"], ["printing-quotations", "Printing Quotations"], ["saved-costings", "Saved Costings"],
+        ["calculator", "Direct Cost Calculator"], ["saved-costings", "Saved Costings"],
         ["services", "Service Menu"], ["materials", "Media Price List"], ["inventory", "Material Inventory"], ["customers", "Customer Records"], ["printer", "Print Rates"],
       ] as [Tab, string][]).map(([id, label]) => <button key={id} type="button" aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)} className="app-tab" data-active={tab === id ? "true" : "false"}>{label}</button>)}</nav>
 
-      {tab === "printing-quotations" && <LeadCostingPrintingQuotation organizationId={organizationId} materials={materials} inventory={inventory} printerCosts={printerCosts} prefill={quotationPrefill} onPrefillConsumed={() => setQuotationPrefill(null)} />}
 
       {tab === "calculator" && (
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(340px,.9fr)]">
@@ -323,7 +295,7 @@ export function LeadCostingIndexWorkspace({ organizationId }: { organizationId: 
               <label className="text-[12px] font-medium text-[#465a74]">Customer name<input className={inputClass} value={form.customerName} onChange={(event) => setField("customerName", event.target.value)} /></label>
               <label className="text-[12px] font-medium text-[#465a74]">Job description<input className={inputClass} value={form.orderDescription} onChange={(event) => setField("orderDescription", event.target.value)} /></label>
               <label className="text-[12px] font-medium text-[#465a74]">Costing date<input className={inputClass} type="date" value={form.orderDate} onChange={(event) => setField("orderDate", event.target.value)} /></label>
-              <div className="rounded-md border border-[#dfe5ed] bg-[#f8fafc] px-3 py-2 text-[11px] text-[#687386] md:col-span-2">This page calculates direct production cost only. GM markup, selling price, profit, payment, and customer PDF are handled in Printing Quotations.</div>
+              <div className="rounded-md border border-[#dfe5ed] bg-[#f8fafc] px-3 py-2 text-[11px] text-[#687386] md:col-span-2">This page calculates direct production cost only. Cost approved print requests in HP LATEX 700W → Costing.</div>
               <div className="border-b border-[#e4e8ef] pb-1 text-[11px] font-semibold uppercase tracking-[0.07em] text-[#2378d4] md:col-span-2">Job dimensions</div>
               <label className="text-[12px] font-medium text-[#465a74]">Width<input className={inputClass} type="number" min="0" step="any" value={form.width} onChange={(event) => setField("width", event.target.value)} /></label>
               <label className="text-[12px] font-medium text-[#465a74]">Height<input className={inputClass} type="number" min="0" step="any" value={form.height} onChange={(event) => setField("height", event.target.value)} /></label>
@@ -339,7 +311,6 @@ export function LeadCostingIndexWorkspace({ organizationId }: { organizationId: 
             <div className="mt-4 flex flex-wrap gap-2">
               <button type="button" className={primaryButton} disabled={saving || !calculation.valid} onClick={() => void saveCosting()}><Save size={14} />{saving ? "Saving…" : "Save direct costing"}</button>
               <button type="button" className={compactButton} onClick={() => { void navigator.clipboard.writeText(["Customer: " + (form.customerName || "Not specified"), "Service: " + serviceName, "Direct production cost: " + money(calculation.totalOrderCost)].join("\\n")); setMessage("Direct-cost summary copied."); }}><Copy size={14} className="button-icon" aria-hidden="true" />Copy direct-cost summary</button>
-              <button type="button" className={compactButton} onClick={createPrintingQuotationFromCalculator}><Plus size={14} className="button-icon" aria-hidden="true" />Create Printing Quotation</button>
               <button type="button" className={compactButton} onClick={() => { const defaultMaterial = preferredPrintableMaterial(materials); setForm({ ...blankCalculator(), serviceId: services[0]?.id || "", materialId: defaultMaterial?.id || "", mediaRate: defaultMaterial ? String(costPerUnit(defaultMaterial.cost_per_m2, "ft")) : blankCalculator().mediaRate, inkRate: String(printCostRateForUnit(printerCosts, "ft")) }); }}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Reset</button>
             </div>
           </section>

@@ -17,6 +17,8 @@ const buttonVariants = cva(
           "text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-primary)] aria-expanded:bg-[var(--color-surface-subtle)]",
         destructive:
           "bg-[var(--color-danger)] text-white hover:bg-[color-mix(in_srgb,var(--color-danger)_85%,black)] focus-visible:border-[var(--color-danger)] focus-visible:outline-[var(--color-danger)]",
+        success:
+          "bg-[var(--color-success)] text-white hover:bg-[color-mix(in_srgb,var(--color-success)_85%,black)]",
         link: "text-[var(--color-accent)] underline-offset-4 hover:underline",
       },
       size: {

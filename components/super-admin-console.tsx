@@ -30,6 +30,7 @@ import { TABLE_PAGE_SIZE, TablePagination } from "@/components/ui/table-paginati
 import { createClient } from "@/lib/supabase/client";
 import { quotationProjectTypes } from "@/lib/quotation-project-types";
 import { workspaceAccountLabel, workspaceRoleLabel } from "@/lib/role-labels";
+import { canHaveSignature } from "@/lib/signature-roles";
 
 type ManagedUser = {
   id: string;
@@ -225,7 +226,7 @@ export function SuperAdminConsole({
       return setMessage(result.error ?? "Unable to create the user account.");
     }
     const signatureError =
-      ["project_manager", "sales_pricing_officer", "admin"].includes(values.role) && signatureFile && result.user_id
+      canHaveSignature(values.role) && signatureFile && result.user_id
         ? await uploadOfficerSignature(result.user_id, signatureFile)
         : null;
     const assignmentError =
@@ -303,7 +304,7 @@ export function SuperAdminConsole({
       return setMessage(result.error ?? "Unable to update the user account.");
     }
     const signatureError =
-      ["project_manager", "sales_pricing_officer", "admin"].includes(editValues.role) && editSignatureFile
+      canHaveSignature(editValues.role) && editSignatureFile
         ? await uploadOfficerSignature(editingUser.id, editSignatureFile)
         : null;
     const assignmentError =
@@ -796,7 +797,7 @@ export function SuperAdminConsole({
                   </span>
                 </label>
               )}
-              {["project_manager", "sales_pricing_officer", "admin"].includes(editValues.role) && (
+              {canHaveSignature(editValues.role) && (
                 <label className="block text-[14px] font-semibold">
                   Signature image
                   <FileUploadControl
@@ -827,7 +828,7 @@ export function SuperAdminConsole({
                   <span className="mt-1 block text-[12px] font-normal text-[#7d8797]">
                     {editingUser.signature_url
                       ? "A signature is saved. Choose a new image to replace it."
-                      : `Optional. PNG, JPG, or WebP, up to 2 MB. It will be used automatically when this ${editValues.role === "admin" ? "General Manager approves a PDF" : "officer prepares a PDF"}.`}
+                      : "Optional. PNG, JPG, or WebP, up to 2 MB. It is added automatically to the documents this user prepares or approves."}
                   </span>
                 </label>
               )}
@@ -1107,7 +1108,7 @@ export function SuperAdminConsole({
                   </span>
                 </span>
               </label>
-              {["project_manager", "sales_pricing_officer", "admin"].includes(values.role) && (
+              {canHaveSignature(values.role) && (
                 <label className="block text-[14px] font-semibold">
                   Signature image
                   <FileUploadControl
@@ -1119,7 +1120,7 @@ export function SuperAdminConsole({
                     onFilesSelected={(files) => setSignatureFile(files[0] ?? null)}
                   />
                   <span className="mt-1 block text-[12px] font-normal text-[#7d8797]">
-                    Optional. PNG, JPG, or WebP, up to 2 MB. It will be used automatically {values.role === "admin" ? "when this General Manager approves a PDF." : "on this officer&apos;s PDFs."}
+                    Optional. PNG, JPG, or WebP, up to 2 MB. It is added automatically to the documents this user prepares or approves.
                   </span>
                 </label>
               )}

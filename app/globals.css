@@ -1225,6 +1225,56 @@ select option[value=""] {
 .table-sticky-first thead th:first-child {
   background: #1F4E79;
 }
+/* Modal sizes for tables: "data" fits most tables on a laptop, "data-full"
+   uses nearly the whole screen for the widest tables. */
+.modal-size-data {
+  max-width: min(1280px, calc(100vw - 2rem));
+}
+.modal-size-data-full {
+  max-width: min(95vw, calc(100vw - 2rem));
+}
+/* Fixed edge columns of a table that scrolls sideways get a divider line and
+   a soft shadow on the side where more of the table is hidden. Drawn on a
+   pseudo-element because collapsed table borders do not paint box-shadow on
+   cells. Tables that fit, and browsers without scroll-state queries, show none. */
+.table-scroll-edges {
+  container-type: scroll-state;
+}
+.table-scroll-edges .table-sticky-first :is(thead th, tbody td):first-child:not([colspan])::after,
+.table-scroll-edges .sticky-edge-start::after,
+.table-scroll-edges .sticky-edge-end::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  pointer-events: none;
+}
+.table-scroll-edges .table-sticky-first :is(thead th, tbody td):first-child:not([colspan])::after,
+.table-scroll-edges .sticky-edge-start::after {
+  right: -1px;
+}
+.table-scroll-edges .sticky-edge-end::after {
+  left: -1px;
+}
+@container scroll-state(scrollable: x) {
+  .table-scroll-edges .table-sticky-first :is(thead th, tbody td):first-child:not([colspan])::after,
+  .table-scroll-edges .sticky-edge-start::after,
+  .table-scroll-edges .sticky-edge-end::after {
+    background: var(--color-border);
+  }
+}
+@container scroll-state(scrollable: left) {
+  .table-scroll-edges .table-sticky-first :is(thead th, tbody td):first-child:not([colspan])::after,
+  .table-scroll-edges .sticky-edge-start::after {
+    box-shadow: 4px 0 8px rgb(16 24 40 / 0.18);
+  }
+}
+@container scroll-state(scrollable: right) {
+  .table-scroll-edges .sticky-edge-end::after {
+    box-shadow: -4px 0 8px rgb(16 24 40 / 0.18);
+  }
+}
 .table-action--more:hover:not(:disabled),
 .table-action--more[data-popup-open] {
   background: var(--color-surface-subtle);

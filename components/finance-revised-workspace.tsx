@@ -495,18 +495,21 @@ function Modal({
   close,
   children,
   wide = false,
+  dataSize = false,
 }: {
   title: string;
   detail?: string;
   close: () => void;
   children: ReactNode;
   wide?: boolean;
+  /** Wider size for modals that show a wide table. */
+  dataSize?: boolean;
 }) {
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-[#151922]/45 p-4" onMouseDown={(event) => {
       if (event.target === event.currentTarget) close();
     }}>
-      <div role="dialog" aria-modal="true" className={"max-h-[calc(100dvh-2rem)] w-full overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-5 " + (wide ? "max-w-5xl" : "max-w-2xl")}>
+      <div role="dialog" aria-modal="true" className={"max-h-[calc(100dvh-2rem)] w-full overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-5 " + (dataSize ? "modal-size-data" : wide ? "max-w-5xl" : "max-w-2xl")}>
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="text-[17px] font-semibold text-[var(--color-text-primary)]">{title}</h2>
@@ -2769,7 +2772,7 @@ export function FinanceRevisedWorkspace({
         </form>
       </Modal> : null}
 
-      {dialog === "cash_out" && !commissionRevisionSource ? <Modal title={cashOut.source === "box_maker" ? "Box Maker cashout" : revisionSource ? "Correct and resubmit Cash Out" : "Record Cash Out"} detail={cashOut.source === "box_maker" ? "Select complete submitted payment forms from one project. The transaction date is always today." : undefined} close={closeTransactionDialog}>
+      {dialog === "cash_out" && !commissionRevisionSource ? <Modal dataSize={cashOut.source === "box_maker"} title={cashOut.source === "box_maker" ? "Box Maker cashout" : revisionSource ? "Correct and resubmit Cash Out" : "Record Cash Out"} detail={cashOut.source === "box_maker" ? "Select complete submitted payment forms from one project. The transaction date is always today." : undefined} close={closeTransactionDialog}>
         <form className="grid gap-3 sm:grid-cols-2" onSubmit={handleCashOut}>
           <div className="sm:col-span-2">
             <span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Cash Out source</span>

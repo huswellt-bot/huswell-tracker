@@ -1,4 +1,5 @@
 import { createClient as createAdminClient } from "@supabase/supabase-js";
+import { canHaveSignature } from "@/lib/signature-roles";
 import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -75,10 +76,12 @@ export async function POST(request: Request) {
     .maybeSingle();
   if (membershipError || !membership)
     return json({ error: membershipError?.message ?? "This user is not assigned to this workspace." }, 404);
-  if (!['project_manager', 'sales_pricing_officer', 'admin'].includes(membership.role))
-    return json({ error: "A signature can only be saved for a Sales Executive, Sales & Pricing Officer, or General Manager." }, 400);
+  if (!canHaveSignature(membership.role))
+    return json({ error: "A signature cannot be saved for this role." }, 400);
 
-  const path = `${organizationId}/${userId}/signature.${extensions[signature.type]}`;
+  // A new file per upload keeps the signature already printed on earlier
+  // Job Orders and quotations unchanged.
+  const path = `${organizationId}/${userId}/signature-${Date.now()}.${extensions[signature.type]}`;
   const { error: uploadError } = await admin.storage
     .from(SIGNATURE_BUCKET)
     .upload(path, Buffer.from(await signature.arrayBuffer()), {
@@ -89,37 +92,15 @@ export async function POST(request: Request) {
   if (uploadError) return json({ error: uploadError.message }, 500);
 
   const publicUrl = admin.storage.from(SIGNATURE_BUCKET).getPublicUrl(path).data.publicUrl;
-  const signatureUrl = `${publicUrl}?v=${Date.now()}`;
+  const signatureUrl = publicUrl;
   const { error: profileError } = await admin
     .from("profiles")
     .upsert({ id: userId, signature_url: signatureUrl });
   if (profileError) return json({ error: profileError.message }, 500);
 
-  const { data: profile } = await admin
-    .from("profiles")
-    .select("full_name")
-    .eq("id", userId)
-    .maybeSingle();
-  const quotationPatch =
-    ['project_manager', 'sales_pricing_officer'].includes(membership.role)
-      ? { prepared_by_signature_url: signatureUrl }
-      : {
-          approved_by_signature_url: signatureUrl,
-          ...(profile?.full_name ? { approved_by_name: profile.full_name } : {}),
-        };
-  const quotationUserColumn =
-    ['project_manager', 'sales_pricing_officer'].includes(membership.role)
-      ? "prepared_by_user_id"
-      : "approved_by";
-  const { error: quotationError } = await admin
-    .from("quotations")
-    .update(quotationPatch)
-    .eq("organization_id", organizationId)
-    .eq(quotationUserColumn, userId);
-  if (quotationError) return json({ error: quotationError.message }, 500);
-
+  // Existing quotations are left as they are; new documents use this signature.
   return Response.json({
-    message: `${membership.role === "project_manager" ? "Sales Executive" : membership.role === "sales_pricing_officer" ? "Sales & Pricing Officer" : "General Manager"} signature saved.`,
+    message: "Signature saved.",
     signature_url: signatureUrl,
   });
 }
