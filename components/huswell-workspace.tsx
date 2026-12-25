@@ -4,13 +4,15 @@
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { HEADER_ACTIONS_ID, HeaderActions, HeaderActionsPortal } from "@/components/ui/header-actions";
 import { RequiredMark } from "@/components/ui/required-mark";
-import { useDiscardGuard } from "@/components/ui/use-discard-guard";
+import { findUnsavedForm, useDiscardGuard } from "@/components/ui/use-discard-guard";
+import { savedHistoryIndex, workspacePagePath, workspacePageTitle, workspacePageView } from "@/lib/workspace-pages";
 import { payrollProjectStatus } from "@/lib/payroll-status";
 import { TableActions, ActionIcon } from "@/components/ui/table-actions";
 import { friendlyMessage } from "@/lib/friendly-message";
 import {
   Dispatch,
   type InputHTMLAttributes,
+  type MouseEvent as ReactMouseEvent,
   ReactNode,
   SetStateAction,
   type TextareaHTMLAttributes,
@@ -238,6 +240,16 @@ const accountingFinanceSidebarViews: View[] = [
   "Finance Requests",
   "Finance Commissions",
   "Finance Transactions History",
+];
+// Only in the Sales & Pricing menu of an account that also has Finance.
+const salesPricingOnlyViews: View[] = [
+  "Dashboard",
+  "Leads",
+  "Price Quotations",
+  "Price Quotation Review",
+  "Quotation Costing Overview",
+  "Commissions",
+  "Approvals",
 ];
 const financeSidebarViews: View[] = [
   ...gmFinanceSidebarViews,
@@ -28898,6 +28910,131 @@ export function HuswellWorkspace({
       ...(isHpOperator ? ["Printing Suppliers" as const] : []),
     ];
   }, [isHpOperator, isManagementRole, printingOperatorEnabled, role]);
+  const isCombinedSalesPricingAccount =
+    role === "sales_pricing_officer" && internalFinanceEnabled;
+  const allowedViews: Record<string, View[]> = {
+    super_admin: [
+      "Dashboard",
+      "Leads",
+      "Supplier's List",
+      "Price Quotations",
+      "Approvals",
+      "Finance Overview",
+      "Finance Funds",
+      "Finance Approvals",
+      "Finance Monitoring",
+      "Payment Monitoring",
+      "Finance Transactions History",
+      "Commissions",
+      "Settings",
+    ],
+    owner: [
+      "Dashboard",
+      "Leads",
+      "Supplier's List",
+      "Price Quotations",
+      "Quotation Costing Overview",
+      "Approvals",
+      "Finance Overview",
+      "Finance Funds",
+      "Finance Approvals",
+      "Finance Monitoring",
+      "Payment Monitoring",
+      "Finance Transactions History",
+      "Commissions",
+      "Letter Request",
+      "Announcements",
+      "Policy",
+      "Settings",
+    ],
+    admin: [
+      "Leads",
+      "Supplier's List",
+      "Price Quotations",
+      "Quotation Costing Overview",
+      "Approvals",
+      "Finance Overview",
+      "Finance Funds",
+      "Finance Approvals",
+      "Finance Monitoring",
+      "Payment Monitoring",
+      "Finance Transactions History",
+      "Commissions",
+      "Letter Request",
+      "Announcements",
+      "Policy",
+      "Settings",
+    ],
+    project_manager: [
+      "Dashboard",
+      "Leads",
+      "Supplier's List",
+      "Price Quotations",
+      "Printing",
+      "Finance Foundation",
+      "Announcements",
+      "Policy",
+    ],
+    sales_pricing_officer: [
+      "Dashboard",
+      "Leads",
+      "Supplier's List",
+      "Price Quotations",
+      "Price Quotation Review",
+      "Quotation Costing Overview",
+      "Commissions",
+      "Printing",
+      "Letter Request",
+      "Announcements",
+      "Policy",
+    ],
+    sales: ["Dashboard", "Supplier's List", "Quotations", "Catalog", "Sales", "Directory", "Printing", "Announcements", "Policy"],
+    warehouse: ["Dashboard", "Supplier's List", "Catalog", "Inventory", "Production", "Printing", "Announcements", "Policy"],
+    accountant: ["Finance Overview", "Supplier's List", "Finance Transactions", "Finance Monitoring", "Finance Requests", "Finance Commissions", "Finance Transactions History", "Printing", "Announcements", "Policy"],
+    lead_coordinator: ["Leads", "Supplier's List", "Lead Costing", "Announcements", "Policy"],
+    payroll: ["Dashboard", "Supplier's List", "Payroll & Leave", "Letter Request", "Directory", "Printing", "Announcements", "Policy"],
+    production: ["Dashboard", "Supplier's List", "Production", "Inventory", "Finance Foundation", "Printing", "Announcements", "Policy"],
+    viewer: [
+      "Dashboard",
+      "Supplier's List",
+      "Quotations",
+      "Production",
+      "Catalog",
+      "Inventory",
+      "Sales",
+      "Expenses",
+      "Directory",
+      "Targets",
+      "Printing",
+      "Announcements",
+      "Policy",
+    ],
+    hp_operator: ["Printing"],
+  };
+  const productionApprovalOnly =
+    !isHpOperator && productionApprovalEnabled && !isManagementRole;
+  const allowedRoleViews: View[] = [
+    ...(allowedViews[role] ?? allowedViews.viewer),
+    ...(isCombinedSalesPricingAccount ? accountingFinanceSidebarViews : []),
+  ].filter((view) => view !== "Production");
+  if (productionApprovalOnly && !allowedRoleViews.includes("Approvals")) {
+    allowedRoleViews.push("Approvals");
+  }
+  if (canViewProduction && !allowedRoleViews.includes("Production")) {
+    allowedRoleViews.push("Production");
+  }
+  if (canViewProduction && !allowedRoleViews.includes("Labor Payment Summary")) {
+    allowedRoleViews.push("Labor Payment Summary");
+  }
+  if (canViewProduction && !allowedRoleViews.includes("BM Payroll")) {
+    allowedRoleViews.push("BM Payroll");
+  }
+  if (printingOperatorEnabled && !allowedRoleViews.includes("Printing")) {
+    allowedRoleViews.push("Printing");
+  }
+  hpLatexViews.forEach((view) => {
+    if (!allowedRoleViews.includes(view)) allowedRoleViews.push(view);
+  });
   const safeInitialView = isManagementRole && normalizedInitialView === "Dashboard"
     ? "Approvals"
     : normalizedInitialView === "Payment Monitoring" && !financePaymentViewAllowed
@@ -28909,18 +29046,21 @@ export function HuswellWorkspace({
     : financeSidebarViews.includes(normalizedInitialView) && !financeViewsForRole.includes(normalizedInitialView)
       ? defaultWorkspaceView
       : normalizedInitialView;
-  const [active, setActive] = useState<View>(
-    isTemporarilyHiddenView(safeInitialView)
-      ? defaultWorkspaceView
-      : safeInitialView,
+  const canEditOwnProfile = ["owner", "admin", "project_manager", "sales_pricing_officer", "accountant", "lead_coordinator"].includes(
+    role,
   );
-  const isCombinedSalesPricingAccount =
-    role === "sales_pricing_officer" && internalFinanceEnabled;
+  const canOpenView = (view: View) =>
+    view === defaultWorkspaceView ||
+    (view === "Profile"
+      ? canEditOwnProfile
+      : allowedRoleViews.includes(view) && !isTemporarilyHiddenView(view));
+  const startingView = canOpenView(safeInitialView) ? safeInitialView : defaultWorkspaceView;
+  const [active, setActive] = useState<View>(startingView);
   const [sidebarWorkspace, setSidebarWorkspace] = useState<SidebarWorkspace>(
-    financeViewsForRole.includes(safeInitialView) ? "finance" : "sales_pricing",
+    financeViewsForRole.includes(startingView) ? "finance" : "sales_pricing",
   );
   const [leadMode, setLeadMode] = useState<LeadWorkspaceMode>("leads");
-  const [hpLatexOpen, setHpLatexOpen] = useState(hpLatexMenuViews.includes(safeInitialView));
+  const [hpLatexOpen, setHpLatexOpen] = useState(hpLatexMenuViews.includes(startingView));
   const [printingQueueCounts, setPrintingQueueCounts] = useState({ print_request: 0, costing: 0, approvals: 0 });
   const [mobile, setMobile] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -28928,7 +29068,9 @@ export function HuswellWorkspace({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [backgroundLoading, setBackgroundLoading] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(
+    normalizedInitialView === startingView ? null : "You don't have access to that page.",
+  );
   const [policyAction, setPolicyAction] = useState<"announcement" | "policy" | null>(null);
   const [financeActionRequest, setFinanceActionRequest] = useState<FinanceActionRequest | null>(null);
   const clearFinanceActionRequest = useCallback(() => setFinanceActionRequest(null), []);
@@ -28979,9 +29121,6 @@ export function HuswellWorkspace({
     if (!parsed) return;
     setSidebarQueueCounts(parsed);
   }, [client, currentUserId, currentUserLoaded, organizationId]);
-  const canEditOwnProfile = ["owner", "admin", "project_manager", "sales_pricing_officer", "accountant", "lead_coordinator"].includes(
-    role,
-  );
   useEffect(() => {
     const selectZeroNumberInput = (event: FocusEvent) => {
       const target = event.target;
@@ -29054,6 +29193,86 @@ export function HuswellWorkspace({
     if (targetView === "Leads") setLeadMode("leads");
     setActive(targetView);
   }, [canViewProduction, defaultWorkspaceView, financePaymentViewAllowed, financeViewsForRole, hpLatexViews, isManagementRole, selectLeadWorkspaceMode, setActive]);
+  // Keep the address, the browser history and the open page the same.
+  const historyIndex = useRef<number | null>(null);
+  const undoingHistoryMove = useRef(false);
+  const routerHistoryState = useRef<object>({});
+  useEffect(() => {
+    const title = workspacePageTitle(active);
+    const showTitle = () => {
+      if (document.title !== title) document.title = title;
+    };
+    showTitle();
+    // After sign-in Next.js adds the default title later than this.
+    const observer = new MutationObserver(showTitle);
+    observer.observe(document.head, { childList: true, characterData: true, subtree: true });
+    return () => observer.disconnect();
+  }, [active]);
+  useEffect(() => {
+    // Next.js prepares the history methods after this component first mounts.
+    const timer = window.setTimeout(() => {
+      const path = workspacePagePath(active);
+      if (historyIndex.current === null) {
+        historyIndex.current = savedHistoryIndex(window.history.state);
+        window.history.replaceState({ workspaceIndex: historyIndex.current }, "", path);
+      } else if (path && window.location.pathname !== path) {
+        historyIndex.current += 1;
+        window.history.pushState({ workspaceIndex: historyIndex.current }, "", path);
+      }
+      routerHistoryState.current = window.history.state ?? {};
+    });
+    return () => window.clearTimeout(timer);
+  }, [active]);
+  useEffect(() => {
+    const openHistoryEntry = (event: PopStateEvent) => {
+      const path = window.location.pathname;
+      const view = workspacePageView(path);
+      if (!view) return;
+      // Entries made before a Refresh belong to another route. Next.js would
+      // rebuild the workspace for them and lose what the user is typing.
+      event.stopImmediatePropagation();
+      if (undoingHistoryMove.current) {
+        undoingHistoryMove.current = false;
+        return;
+      }
+      const index = savedHistoryIndex(event.state);
+      const move = index - (historyIndex.current ?? 0);
+      const form = findUnsavedForm();
+      if (form && move !== 0) {
+        // Stay on this page until the user decides.
+        undoingHistoryMove.current = true;
+        window.history.go(-move);
+        form.askToDiscard(() => window.history.go(move));
+        return;
+      }
+      historyIndex.current = index;
+      // Give the entry this page's route, then let Next.js read the new address.
+      window.history.replaceState({ ...routerHistoryState.current, workspaceIndex: index }, "", path);
+      window.history.replaceState({ workspaceIndex: index }, "", path);
+      if (isCombinedSalesPricingAccount) {
+        if (accountingFinanceSidebarViews.includes(view)) setSidebarWorkspace("finance");
+        else if (salesPricingOnlyViews.includes(view)) setSidebarWorkspace("sales_pricing");
+      }
+      navigate(view);
+    };
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (findUnsavedForm()) event.preventDefault();
+    };
+    // Capture runs before the Next.js listener.
+    window.addEventListener("popstate", openHistoryEntry, true);
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => {
+      window.removeEventListener("popstate", openHistoryEntry, true);
+      window.removeEventListener("beforeunload", warnBeforeUnload);
+    };
+  }, [isCombinedSalesPricingAccount, navigate]);
+  const openPageLink = (event: ReactMouseEvent<HTMLAnchorElement>, view: View) => {
+    // Ctrl, Shift or Command click opens the page in a new tab or window.
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(view);
+    setMobile(false);
+  };
   const switchSidebarWorkspace = useCallback((workspace: SidebarWorkspace) => {
     setSidebarWorkspace(workspace);
     navigate(workspace === "finance" ? "Finance Overview" : "Dashboard");
@@ -29391,129 +29610,6 @@ export function HuswellWorkspace({
     const interval = window.setInterval(refreshDate, 60_000);
     return () => window.clearInterval(interval);
   }, []);
-  const allowedViews: Record<string, View[]> = {
-    super_admin: [
-      "Dashboard",
-      "Leads",
-      "Supplier's List",
-      "Price Quotations",
-      "Approvals",
-      "Finance Overview",
-      "Finance Funds",
-      "Finance Approvals",
-      "Finance Monitoring",
-      "Payment Monitoring",
-      "Finance Transactions History",
-      "Commissions",
-      "Settings",
-    ],
-    owner: [
-      "Dashboard",
-      "Leads",
-      "Supplier's List",
-      "Price Quotations",
-      "Quotation Costing Overview",
-      "Approvals",
-      "Finance Overview",
-      "Finance Funds",
-      "Finance Approvals",
-      "Finance Monitoring",
-      "Payment Monitoring",
-      "Finance Transactions History",
-      "Commissions",
-      "Letter Request",
-      "Announcements",
-      "Policy",
-      "Settings",
-    ],
-    admin: [
-      "Leads",
-      "Supplier's List",
-      "Price Quotations",
-      "Quotation Costing Overview",
-      "Approvals",
-      "Finance Overview",
-      "Finance Funds",
-      "Finance Approvals",
-      "Finance Monitoring",
-      "Payment Monitoring",
-      "Finance Transactions History",
-      "Commissions",
-      "Letter Request",
-      "Announcements",
-      "Policy",
-      "Settings",
-    ],
-    project_manager: [
-      "Dashboard",
-      "Leads",
-      "Supplier's List",
-      "Price Quotations",
-      "Printing",
-      "Finance Foundation",
-      "Announcements",
-      "Policy",
-    ],
-    sales_pricing_officer: [
-      "Dashboard",
-      "Leads",
-      "Supplier's List",
-      "Price Quotations",
-      "Price Quotation Review",
-      "Quotation Costing Overview",
-      "Commissions",
-      "Printing",
-      "Letter Request",
-      "Announcements",
-      "Policy",
-    ],
-    sales: ["Dashboard", "Supplier's List", "Quotations", "Catalog", "Sales", "Directory", "Printing", "Announcements", "Policy"],
-    warehouse: ["Dashboard", "Supplier's List", "Catalog", "Inventory", "Production", "Printing", "Announcements", "Policy"],
-    accountant: ["Finance Overview", "Supplier's List", "Finance Transactions", "Finance Monitoring", "Finance Requests", "Finance Commissions", "Finance Transactions History", "Printing", "Announcements", "Policy"],
-    lead_coordinator: ["Leads", "Supplier's List", "Lead Costing", "Announcements", "Policy"],
-    payroll: ["Dashboard", "Supplier's List", "Payroll & Leave", "Letter Request", "Directory", "Printing", "Announcements", "Policy"],
-    production: ["Dashboard", "Supplier's List", "Production", "Inventory", "Finance Foundation", "Printing", "Announcements", "Policy"],
-    viewer: [
-      "Dashboard",
-      "Supplier's List",
-      "Quotations",
-      "Production",
-      "Catalog",
-      "Inventory",
-      "Sales",
-      "Expenses",
-      "Directory",
-      "Targets",
-      "Printing",
-      "Announcements",
-      "Policy",
-    ],
-    hp_operator: ["Printing"],
-  };
-  const productionApprovalOnly =
-    !isHpOperator && productionApprovalEnabled && !isManagementRole;
-  const allowedRoleViews: View[] = [
-    ...(allowedViews[role] ?? allowedViews.viewer),
-    ...(isCombinedSalesPricingAccount ? accountingFinanceSidebarViews : []),
-  ].filter((view) => view !== "Production");
-  if (productionApprovalOnly && !allowedRoleViews.includes("Approvals")) {
-    allowedRoleViews.push("Approvals");
-  }
-  if (canViewProduction && !allowedRoleViews.includes("Production")) {
-    allowedRoleViews.push("Production");
-  }
-  if (canViewProduction && !allowedRoleViews.includes("Labor Payment Summary")) {
-    allowedRoleViews.push("Labor Payment Summary");
-  }
-  if (canViewProduction && !allowedRoleViews.includes("BM Payroll")) {
-    allowedRoleViews.push("BM Payroll");
-  }
-  if (printingOperatorEnabled && !allowedRoleViews.includes("Printing")) {
-    allowedRoleViews.push("Printing");
-  }
-  hpLatexViews.forEach((view) => {
-    if (!allowedRoleViews.includes(view)) allowedRoleViews.push(view);
-  });
   useEffect(() => {
     let active = true;
     void client.auth.getUser()
@@ -30393,12 +30489,10 @@ export function HuswellWorkspace({
                 ? "Payment Reviews"
               : view;
     return (
-      <button
+      <a
         key={view}
-        onClick={() => {
-          navigate(view);
-          setMobile(false);
-        }}
+        href={workspacePagePath(view)}
+        onClick={(event) => openPageLink(event, view)}
         title={badge ? `${navigationLabel}: ${badge > 99 ? "99+" : badge} items requiring attention` : navigationLabel}
         aria-label={badge ? `${navigationLabel}: ${badge > 99 ? "more than 99" : badge} items requiring attention` : navigationLabel}
         style={{
@@ -30415,7 +30509,7 @@ export function HuswellWorkspace({
         />
         <span className={`min-w-0 flex-1 truncate ${sidebarCollapsed ? "lg:hidden" : ""}`}>{navigationLabel}</span>
         {badge ? <span aria-hidden="true" className={`sidebar-badge min-w-5 rounded-full px-1.5 py-0.5 text-center text-[10px] font-semibold ${active === view ? "bg-white text-[var(--color-accent-text)]" : "bg-[var(--color-accent-subtle)] text-[var(--color-accent-text)]"}`}>{badge > 99 ? "99+" : badge}</span> : null}
-      </button>
+      </a>
     );
   };
   const hpLatexItems: { view: View; label: string; icon: typeof LayoutDashboard; badge?: number }[] = [
@@ -30540,7 +30634,8 @@ export function HuswellWorkspace({
         <div className="mt-3 border-t border-[var(--color-border)] pt-3">
           {canEditOwnProfile && !isManagementRole && (
             <a
-              href="/profile"
+              href={workspacePagePath("Profile")}
+              onClick={(event) => openPageLink(event, "Profile")}
               className={`sidebar-item mt-1 flex w-full items-center gap-2 rounded-[var(--radius-control)] px-2.5 py-1 text-left text-[12px] font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-accent)] ${sidebarCollapsed ? "lg:justify-center lg:px-2" : ""}`}
             >
               <UserRound size={16} strokeWidth={1.75} />
@@ -30671,7 +30766,8 @@ export function HuswellWorkspace({
               </button>
             ) : canEditOwnProfile ? (
               <a
-                href="/profile"
+                href={workspacePagePath("Profile")}
+                onClick={(event) => openPageLink(event, "Profile")}
                 aria-label="Edit profile"
                 className="grid size-8 place-items-center rounded-[var(--radius-control)] border border-[var(--color-accent-border)] bg-[var(--color-accent-subtle)] text-[11px] font-medium text-[var(--color-accent-text)] transition-colors hover:border-[var(--color-border-strong)]"
               >

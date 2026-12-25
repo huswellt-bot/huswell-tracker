@@ -12,6 +12,7 @@ import {
 import { ThemeToggle } from "@/components/theme-provider";
 import { NotificationDialog } from "@/components/ui/notification-dialog";
 import { createClient } from "@/lib/supabase/client";
+import { safeReturnPath } from "@/lib/workspace-pages";
 
 export default function AuthPage() {
   const router = useRouter();
@@ -42,7 +43,7 @@ export default function AuthPage() {
       }
 
       signedIn = true;
-      router.replace("/");
+      router.replace(safeReturnPath(new URLSearchParams(window.location.search).get("next")));
     } catch {
       setMessage("Unable to sign in. Please try again.");
     } finally {

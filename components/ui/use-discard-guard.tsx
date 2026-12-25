@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { formSnapshot, type FormEntry } from "@/lib/form-snapshot";
 
@@ -25,6 +25,16 @@ function readForm(node: HTMLElement) {
   }));
 }
 
+type FormStart = { node: HTMLElement; value: string } | null;
+const isChanged = (node: HTMLElement | null, start: FormStart) =>
+  Boolean(node && start?.node === node && start.value !== readForm(node));
+
+type OpenForm = { hasUnsavedEntries: () => boolean; askToDiscard: (then: () => void) => void };
+const openForms = new Set<OpenForm>();
+
+/** The open form with unsaved entries, if any. Used before leaving the page. */
+export const findUnsavedForm = () => [...openForms].find((form) => form.hasUnsavedEntries());
+
 /**
  * Asks before closing a form that has unsaved entries.
  * The starting values are read at the first click or key press, so values that
@@ -33,15 +43,29 @@ function readForm(node: HTMLElement) {
 export function useDiscardGuard<T extends HTMLElement>(close: () => void) {
   const formRef = useRef<T>(null);
   const start = useRef<{ node: T; value: string } | null>(null);
+  const afterDiscard = useRef<(() => void) | null>(null);
   const [asking, setAsking] = useState(false);
+
+  useEffect(() => {
+    const form: OpenForm = {
+      hasUnsavedEntries: () => isChanged(formRef.current, start.current),
+      askToDiscard: (then) => {
+        afterDiscard.current = then;
+        setAsking(true);
+      },
+    };
+    openForms.add(form);
+    return () => {
+      openForms.delete(form);
+    };
+  }, []);
 
   const rememberStart = () => {
     const node = formRef.current;
     if (node && start.current?.node !== node) start.current = { node, value: readForm(node) };
   };
   const requestClose = () => {
-    const node = formRef.current;
-    if (node && start.current?.node === node && start.current.value !== readForm(node)) setAsking(true);
+    if (isChanged(formRef.current, start.current)) setAsking(true);
     else close();
   };
   const discardDialog = (
@@ -52,10 +76,15 @@ export function useDiscardGuard<T extends HTMLElement>(close: () => void) {
       cancelLabel="Keep editing"
       confirmLabel="Discard"
       destructive
-      onCancel={() => setAsking(false)}
+      onCancel={() => {
+        afterDiscard.current = null;
+        setAsking(false);
+      }}
       onConfirm={() => {
         setAsking(false);
         close();
+        afterDiscard.current?.();
+        afterDiscard.current = null;
       }}
     />
   );

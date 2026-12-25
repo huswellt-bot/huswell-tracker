@@ -23,13 +23,14 @@ const isWorkspaceRole = (role: unknown): role is WorkspaceRole =>
   typeof role === "string" &&
   (workspaceRoles as readonly string[]).includes(role);
 
-export async function requireWorkspaceAccess() {
+/** `returnTo` is the page to open after sign-in. */
+export async function requireWorkspaceAccess(returnTo?: string) {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (!user) redirect("/auth");
+  if (!user) redirect(returnTo ? `/auth?next=${encodeURIComponent(returnTo)}` : "/auth");
 
   const { data: membership } = await supabase
     .from("organization_members")
