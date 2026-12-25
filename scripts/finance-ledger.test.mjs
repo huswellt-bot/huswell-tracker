@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  commissionPayoutStatus,
+  commissionTotals,
   entryMovement,
+  entryStatus,
   financeStatusLabel,
   ledgerTotals,
+  missingReceipt,
   movesLedger,
   projectMoney, commissionRoleLabel } from "../lib/finance-ledger.ts";
 
@@ -75,4 +79,39 @@ test("commission shares use the words shown in the CRM", () => {
   assert.equal(commissionRoleLabel("originating_se"), "Sales Origin");
   assert.equal(commissionRoleLabel("costing_se"), "Co-Worker");
   assert.equal(commissionRoleLabel("self_handled_se"), "Sales Origin (self-handled)");
+});
+
+test("only money going out can still be missing its receipt", () => {
+  for (const kind of ["project_cash_out", "operating_cash_out", "commission_payout"]) {
+    assert.equal(missingReceipt(row(kind, 1)), true);
+    assert.equal(missingReceipt(row(kind, 1, "pending")), true);
+    assert.equal(missingReceipt(row(kind, 1, "approved", { receipt_storage_path: "a.png" })), false);
+  }
+  assert.equal(missingReceipt(row("project_cash_in", 1)), false);
+  assert.equal(missingReceipt(row("project_cash_out", 1, "rejected")), false);
+  assert.equal(missingReceipt(row("project_cash_out", 1, "revision_requested")), false);
+});
+
+test("cancelled and corrected entries are told apart from rejected and returned ones", () => {
+  assert.equal(entryStatus(row("project_cash_out", 1, "rejected")), "rejected");
+  assert.equal(entryStatus(row("project_cash_out", 1, "rejected", { cancelled_at: "2026-12-25" })), "cancelled");
+  assert.equal(entryStatus(row("project_cash_out", 1, "revision_requested")), "revision_requested");
+  assert.equal(entryStatus(row("project_cash_out", 1, "revision_requested", { has_active_revision_child: true })), "corrected");
+  for (const status of ["cancelled", "corrected"]) assert.notEqual(financeStatusLabel(status), status);
+});
+
+test("commission totals follow whether the client has paid in full", () => {
+  const share = (payout_state, amount) => ({ payout_state, amount });
+  assert.deepEqual(commissionTotals([
+    share("paid", 100),
+    share("ready", 10.1),
+    share("pending_approval", 20.2),
+    share("needs_correction", 1),
+    share("insufficient_balance", 2),
+    share("waiting_client", 500),
+    share("not_applicable", 9),
+  ]), { paid: 100, ready: 33.3, waiting: 500 });
+  assert.equal(commissionPayoutStatus("waiting_client", "₱42,000").label, "Client still owes ₱42,000");
+  assert.equal(commissionPayoutStatus("pending_approval", "").label, "Waiting for GM approval");
+  assert.equal(commissionPayoutStatus("ready", "").label, "Ready to pay");
 });

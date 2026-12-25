@@ -48,8 +48,10 @@ import {
   commissionRoleLabel,
   entryKind,
   entryMovement,
+  entryStatus,
   financeStatusLabel,
   ledgerTotals,
+  missingReceipt,
   movesLedger,
   projectMoney,
   type LedgerView,
@@ -294,6 +296,7 @@ const transactionFacts = (row: Row): Array<[string, ReactNode]> => {
 const commissionStatus = (commission: Row) => {
   const note = textValue(commission, "eligibility_note").toLowerCase();
   if (textValue(commission, "payout_status") === "pending") return { status: "pending", label: "Waiting for GM approval" };
+  if (textValue(commission, "payout_status") === "revision_requested") return { status: "revision_requested" };
   if (commission.ready_for_payout) return { status: "ready", label: "Ready for payout" };
   if (note.includes("project balance")) return { status: "pending", label: "Project balance is not enough" };
   if (note.includes("collection")) return { status: "neutral", label: "Waiting for full client payment" };
@@ -301,7 +304,7 @@ const commissionStatus = (commission: Row) => {
 };
 
 type FundRequestRow = { kind: "working" | "daily"; request: Row; date: string };
-type ConfirmAction = { title: string; description: string; confirmLabel: string; run: () => void };
+type ConfirmAction = { title: string; description: string; confirmLabel: string; cancelLabel?: string; run: () => void };
 
 /** Pages through a query, since one request returns a limited number of rows. */
 const fetchAllRows = async (
@@ -592,6 +595,7 @@ function ModalCancel() {
 
 function Modal({
   title,
+  detail,
   close,
   children,
   wide = false,
@@ -617,6 +621,7 @@ function Modal({
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="text-[17px] font-semibold text-[var(--color-text-primary)]">{title}</h2>
+            {detail ? <p className="mt-1 text-[12px] leading-5 text-[var(--color-text-secondary)]">{detail}</p> : null}
           </div>
           <button type="button" onClick={requestClose} className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]" aria-label="Close dialog"><X size={18} /></button>
         </div>
@@ -797,6 +802,36 @@ function FinanceCategoryPicker({
   );
 }
 
+const receiptProblem = "Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB.";
+
+const isReceiptFile = (file: File) =>
+  ["image/jpeg", "image/png", "image/webp"].includes(file.type)
+  && file.size > 0
+  && file.size <= 10 * 1024 * 1024;
+
+/** The receipt of money going out, which may come after the payment. */
+function LaterReceiptField({ label, ariaLabel, file, keepsReceipt = false, onChange, onProblem }: {
+  label: string;
+  ariaLabel: string;
+  file: File | null;
+  /** A correction without a new image keeps the receipt already on file. */
+  keepsReceipt?: boolean;
+  onChange: (file: File | null) => void;
+  onProblem: (message: string) => void;
+}) {
+  return (
+    <div className="sm:col-span-2">
+      <span className="block text-[11px] font-medium text-[var(--color-text-primary)]">{label}</span>
+      <FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel={ariaLabel} className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={file ? [file] : []} onFilesSelected={(files) => {
+        const chosen = files[0] ?? null;
+        if (chosen && !isReceiptFile(chosen)) onProblem(receiptProblem);
+        else onChange(chosen);
+      }} />
+      {file ? null : <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">{keepsReceipt ? "Leave this empty to keep the current receipt." : "You can add this later. Write a note saying why there is no receipt yet."}</p>}
+    </div>
+  );
+}
+
 function EmptyState({ children }: { children: ReactNode }) {
   return <div className="px-5 py-10 text-center text-[12px] text-[var(--color-text-secondary)]">{children}</div>;
 }
@@ -862,6 +897,12 @@ export function FinanceRevisedWorkspace({
   const [requests, setRequests] = useState<Row[]>([]);
   const [openTransactions, setOpenTransactions] = useState<Row[]>([]);
   const [olderCorrections, setOlderCorrections] = useState(0);
+  // Returned entries and payments without a receipt, whatever their month.
+  const [returnedTransactions, setReturnedTransactions] = useState<Row[]>([]);
+  const [withoutReceipt, setWithoutReceipt] = useState<Row[]>([]);
+  const [receiptTarget, setReceiptTarget] = useState<Row | null>(null);
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [userId, setUserId] = useState("");
   const [openWorkingRequests, setOpenWorkingRequests] = useState<Row[]>([]);
   const [openDailyFundRequests, setOpenDailyFundRequests] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1099,7 +1140,17 @@ export function FinanceRevisedWorkspace({
           .order("id", { ascending: false })
           .range(from, to);
       });
-      const [snapshotResult, currentFundBalancesResult, dailySnapshotResult, projectResult, transactionResult, requestResult, dailyRequestResult, commissionResult, categoryResult, boxMakerCashoutResult, paymentFormsResult] = await Promise.all([
+      const loadWithoutReceipt = () => fetchAllRows((from, to) => client
+        .from("finance_revised_transaction_feed")
+        .select("*")
+        .eq("organization_id", organizationId)
+        .in("transaction_kind", ["project_cash_out", "operating_cash_out", "commission_payout"])
+        .in("status", ["pending", "approved"])
+        .is("receipt_storage_path", null)
+        .order("transaction_date", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, to));
+      const [snapshotResult, currentFundBalancesResult, dailySnapshotResult, projectResult, transactionResult, requestResult, dailyRequestResult, commissionResult, categoryResult, boxMakerCashoutResult, paymentFormsResult, withoutReceiptResult] = await Promise.all([
         client.rpc("get_finance_revised_snapshot", {
           p_organization_id: organizationId,
           p_period_start: periodStart,
@@ -1119,6 +1170,7 @@ export function FinanceRevisedWorkspace({
         canOperate
           ? client.rpc("list_production_payment_forms", { p_organization_id: organizationId })
           : Promise.resolve({ data: [], error: null }),
+        canOperate ? loadWithoutReceipt() : Promise.resolve({ data: [] as Row[], error: null }),
       ]);
 
     const loadedProjects = (projectResult.data as Row[] | null) ?? [];
@@ -1130,10 +1182,13 @@ export function FinanceRevisedWorkspace({
       if (!projectRows.has(key)) projectRows.set(key, project);
     });
     const loadedProjectRows = [...projectRows.values()];
-    const enrichedTransactions = await enrichTransactions(transactionResult.data, loadedProjectRows);
+    const [enrichedTransactions, enrichedWithoutReceipt] = await Promise.all([
+      enrichTransactions(transactionResult.data, loadedProjectRows),
+      enrichTransactions(withoutReceiptResult.data, loadedProjectRows),
+    ]);
     if (requestVersion !== loadRequestVersion.current) return;
 
-    const errors = [snapshotResult.error, currentFundBalancesResult.error, dailySnapshotResult.error, projectResult.error, transactionResult.error, requestResult.error, dailyRequestResult.error, commissionResult.error, categoryResult.error, boxMakerCashoutResult.error, paymentFormsResult.error, enrichedTransactions.error]
+    const errors = [snapshotResult.error, currentFundBalancesResult.error, dailySnapshotResult.error, projectResult.error, transactionResult.error, requestResult.error, dailyRequestResult.error, commissionResult.error, categoryResult.error, boxMakerCashoutResult.error, paymentFormsResult.error, withoutReceiptResult.error, enrichedTransactions.error]
       .filter(Boolean)
       .map((item) => item?.message ?? "Finance data could not be loaded");
     if (errors.length) {
@@ -1156,6 +1211,8 @@ export function FinanceRevisedWorkspace({
     setOpenTransactions(enrichedTransactions.data.filter(isPending));
     setOlderCorrections(enrichedTransactions.data.filter((row) =>
       !inWindow(row, "transaction_date") && textValue(row, "status") === "revision_requested" && !row.has_active_revision_child).length);
+    setReturnedTransactions(enrichedTransactions.data.filter((row) => textValue(row, "status") === "revision_requested" && !row.has_active_revision_child));
+    setWithoutReceipt(enrichedWithoutReceipt.data);
     setRequests(workingRows.filter((row) => inWindow(row, "requested_at")));
     setOpenWorkingRequests(workingRows.filter(isPending));
     setDailyFundRequests(dailyRequestResult.data.filter((row) => inWindow(row, "fund_date")));
@@ -1184,6 +1241,13 @@ export function FinanceRevisedWorkspace({
     }, 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  // Only the person who sent an entry can cancel it.
+  useEffect(() => {
+    let current = true;
+    void client.auth.getUser().then(({ data }) => { if (current) setUserId(data.user?.id ?? ""); });
+    return () => { current = false; };
+  }, [client]);
 
   // Runs again after every refresh, so the entries always match the balance.
   const selectedProjectFundId = textValue(selectedProjectRow, "project_fund_id");
@@ -1267,7 +1331,7 @@ export function FinanceRevisedWorkspace({
         activity: transactionLabel(transaction),
         category: textValue(transaction, "category"),
         amount: numberValue(transaction, "amount"),
-        status: textValue(transaction, "status", "unknown"),
+        status: entryStatus(transaction),
         sourceAccount: movement.sourceAccount,
         destinationAccount: movement.destinationAccount,
         projectFundId: details.projectFundId,
@@ -1385,7 +1449,7 @@ export function FinanceRevisedWorkspace({
     return historyRows.filter((row) => {
       if (search && !row.searchText.includes(search)) return false;
       if (historyFilters.type !== "all" && row.type !== historyFilters.type) return false;
-      if (historyFilters.status !== "all" && row.status !== historyFilters.status) return false;
+      if (historyFilters.status === "missing_receipt" ? !missingReceipt(row.sourceRow) : historyFilters.status !== "all" && row.status !== historyFilters.status) return false;
       if (historyFilters.project === "non_project" && row.projectFundId) return false;
       if (historyFilters.project !== "all" && historyFilters.project !== "non_project" && row.projectFundId !== historyFilters.project) return false;
       if (historyFilters.actor !== "all" && row.submittedBy !== historyFilters.actor && row.approvedBy !== historyFilters.actor) return false;
@@ -1409,11 +1473,6 @@ export function FinanceRevisedWorkspace({
     setNotice(null);
   };
 
-  const isReceiptFile = (file: File) =>
-    ["image/jpeg", "image/png", "image/webp"].includes(file.type)
-    && file.size > 0
-    && file.size <= 10 * 1024 * 1024;
-
   const receiptExtension = (file: File) => {
     const namedExtension = file.name.toLowerCase().split(".").pop() ?? "";
     if (file.type === "image/jpeg" && ["jpg", "jpeg"].includes(namedExtension)) return namedExtension;
@@ -1424,7 +1483,7 @@ export function FinanceRevisedWorkspace({
 
   const uploadRevisedReceipt = async (file: File) => {
     if (!isReceiptFile(file)) {
-      throw new Error("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB.");
+      throw new Error(receiptProblem);
     }
     const extension = receiptExtension(file);
     const baseName = file.name.replace(/\.[^/.]+$/, "").replace(/[\\/]/g, "").trim() || "receipt";
@@ -1443,7 +1502,13 @@ export function FinanceRevisedWorkspace({
     };
   };
 
-  const callReceiptRpc = async (file: File, functionName: string, params: Record<string, unknown>) => {
+  /** Money going out may be sent without a file; its receipt is added later. */
+  const callReceiptRpc = async (file: File | null, functionName: string, params: Record<string, unknown>) => {
+    if (!file) {
+      const { data, error: requestError } = await client.rpc(functionName, params);
+      if (requestError) throw new Error(requestError.message);
+      return data;
+    }
     const receipt = await uploadRevisedReceipt(file);
     try {
       const { data, error: requestError } = await client.rpc(functionName, {
@@ -1480,6 +1545,60 @@ export function FinanceRevisedWorkspace({
     receiptWindow.opener = null;
     receiptWindow.location.href = data.signedUrl;
   };
+
+  const submitReceipt = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!receiptTarget || !receiptFile) {
+      showError("Choose the receipt image first.");
+      return;
+    }
+    const replacedPath = textValue(receiptTarget, "receipt_storage_path");
+    setSaving(true);
+    try {
+      await callReceiptRpc(receiptFile, "add_finance_revised_receipt", { p_transaction_id: textValue(receiptTarget, "id") });
+      // The replaced file is no longer used; storage refuses if it still is.
+      if (replacedPath) await client.storage.from("finance-receipts").remove([replacedPath]);
+      setReceiptTarget(null);
+      setSelectedTransaction(null);
+      finish(replacedPath ? "The receipt was replaced." : "The receipt was added.");
+    } catch (caught) {
+      showError(caught);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openReceiptForm = (transaction: Row) => {
+    setReceiptFile(null);
+    setReceiptTarget(transaction);
+  };
+
+  const cancelEntry = async (kind: ApprovalItemKind, id: string) => {
+    setSaving(true);
+    try {
+      const { error: requestError } = await client.rpc("cancel_finance_revised_entry", { p_kind: kind, p_id: id });
+      if (requestError) throw new Error(requestError.message);
+      setSelectedTransaction(null);
+      setSelectedRequest(null);
+      setSelectedDailyHistoryRequest(null);
+      finish("Cancelled. No balance was changed.");
+    } catch (caught) {
+      showError(caught);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const cancelButton = (kind: ApprovalItemKind, row: Row) =>
+    canOperate && userId && textValue(row, "status") === "pending" && textValue(row, kind === "transaction" ? "submitted_by" : "requested_by") === userId ? (
+      <button type="button" className="button-secondary text-[11px]" disabled={saving} onClick={() => setConfirmAction({
+        title: kind === "transaction" ? "Cancel this entry?" : "Cancel this request?",
+        description: "It will no longer wait for GM approval. It stays in the history as Cancelled, and no balance changes.",
+        confirmLabel: kind === "transaction" ? "Cancel entry" : "Cancel request",
+        cancelLabel: "Keep it",
+        run: () => void cancelEntry(kind, textValue(row, "id")),
+      })}><Ban size={14} className="button-icon" aria-hidden="true" />{kind === "transaction" ? "Cancel entry" : "Cancel request"}</button>
+    ) : null;
 
   const closeTransactionDialog = () => {
     setDialog(null);
@@ -1622,10 +1741,10 @@ export function FinanceRevisedWorkspace({
     }
   };
 
-  const postBoxMakerCashout = async (receiptFile: File) => {
+  const postBoxMakerCashout = async (receipt: File | null) => {
     setSaving(true);
     try {
-      await callReceiptRpc(receiptFile, "cashout_production_box_maker_payments", {
+      await callReceiptRpc(receipt, "cashout_production_box_maker_payments", {
         p_organization_id: organizationId,
         p_request_ids: cashOut.boxMakerRequestIds,
         p_reference_number: cashOut.reference.trim() || null,
@@ -1643,6 +1762,10 @@ export function FinanceRevisedWorkspace({
     }
   };
 
+  // A correction without a new image keeps the receipt already on file.
+  const cashOutKeepsReceipt = Boolean(textValue(revisionSource, "receipt_storage_path"));
+  const cashOutNoteRequired = !cashOut.receiptFile && !cashOutKeepsReceipt;
+
   const handleCashOut = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (cashOut.source === "box_maker") {
@@ -1658,8 +1781,8 @@ export function FinanceRevisedWorkspace({
         showError("Enter a reference or note for this Box Maker cashout.");
         return;
       }
-      if (!cashOut.receiptFile) {
-        showError("Choose the receipt image for this Box Maker cashout batch.");
+      if (!cashOut.receiptFile && !cashOut.note.trim()) {
+        showError("Add the receipt image, or a note saying why there is no receipt yet.");
         return;
       }
       const dailyFund = numberValue(dailySnapshot, "daily_fund_balance");
@@ -1667,14 +1790,14 @@ export function FinanceRevisedWorkspace({
         title: "Cash out these payment forms?",
         description: `${selectedBoxMakerCashoutForms.length} form${selectedBoxMakerCashoutForms.length === 1 ? "" : "s"}, total ${amount(selectedBoxMakerCashoutTotal)}. Daily Fund: ${amount(dailyFund)} to ${amount(dailyFund - selectedBoxMakerCashoutTotal)}. This posts right away.`,
         confirmLabel: "Cash out",
-        run: () => void postBoxMakerCashout(cashOut.receiptFile as File),
+        run: () => void postBoxMakerCashout(cashOut.receiptFile),
       });
       return;
     }
     const commissionRevision = revisionSource && textValue(revisionSource, "transaction_kind") === "commission_payout";
     const isProjectCashOut = cashOut.source === "project";
-    const missing = [isProjectCashOut && !cashOut.projectId && "project", !cashOut.categoryId && !commissionRevision && "category", !(Number(cashOut.amount) > 0) && "amount", !cashOut.receiptFile && "receipt image"].filter(Boolean);
-    if (missing.length || !cashOut.receiptFile) {
+    const missing = [isProjectCashOut && !cashOut.projectId && "project", !cashOut.categoryId && !commissionRevision && "category", !(Number(cashOut.amount) > 0) && "amount", cashOutNoteRequired && !cashOut.note.trim() && "receipt image or a note saying why there is none yet"].filter(Boolean);
+    if (missing.length) {
       showError(`Add the ${missing.join(", ")} before submitting Cash Out.`);
       return;
     }
@@ -1883,8 +2006,9 @@ export function FinanceRevisedWorkspace({
 
   const submitCommissionPayout = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!selectedCommission || !commissionForm.receiptFile) {
-      showError("Choose a commission payout receipt image before submitting.");
+    if (!selectedCommission) return;
+    if (!commissionForm.receiptFile && !commissionForm.note.trim()) {
+      showError("Add the receipt image, or a note saying why there is no receipt yet.");
       return;
     }
     setSaving(true);
@@ -2054,10 +2178,10 @@ export function FinanceRevisedWorkspace({
     }
   };
 
-  const reviewTransactionDecision = async (decision: "approved" | "revision_requested") => {
+  const reviewTransactionDecision = async (decision: "approved" | "revision_requested" | "rejected") => {
     if (!reviewTransaction) return;
-    if (decision === "revision_requested" && !decisionNote.trim()) {
-      showError(new Error("A revision note is required so Finance knows what to correct."));
+    if (decision !== "approved" && !decisionNote.trim()) {
+      showError(new Error(decision === "rejected" ? "Add a reason so Finance knows why the entry was rejected." : "A revision note is required so Finance knows what to correct."));
       return;
     }
     setSaving(true);
@@ -2070,7 +2194,7 @@ export function FinanceRevisedWorkspace({
       if (requestError) throw new Error(requestError.message);
       setReviewTransaction(null);
       setDecisionNote("");
-      finish(decision === "approved" ? "Finance transaction was approved and posted." : "Revision requested. The original transaction remains in the audit history.");
+      finish(decision === "approved" ? "Finance transaction was approved and posted." : decision === "rejected" ? "The entry was rejected. Finance can read your reason." : "Revision requested. The original transaction remains in the audit history.");
     } catch (caught) {
       showError(caught);
     } finally {
@@ -2276,6 +2400,7 @@ export function FinanceRevisedWorkspace({
     onOpen: setSelectedTransaction,
     onReview: openTransactionReview,
     onRevise: canOperate ? beginTransactionRevision : undefined,
+    onAddReceipt: canOperate ? openReceiptForm : undefined,
   };
 
   const financeDataPeriodControl = (
@@ -2319,6 +2444,27 @@ export function FinanceRevisedWorkspace({
           <p role="status" className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-4 py-3 text-[12px] font-medium text-[var(--color-warning-text)]">
             {pendingItems.length} {pendingItems.length === 1 ? "item is" : "items are"} waiting for GM approval. Balances change only after approval.
           </p>
+        ) : null}
+        {canOperate && returnedTransactions.length + withoutReceipt.length ? (
+          <Panel title="Needs your action">
+            <FinanceTable
+              label="Needs your action"
+              rows={[...returnedTransactions, ...withoutReceipt]}
+              rowKey={(transaction) => textValue(transaction, "id")}
+              columns={[
+                { label: "Date", cell: (transaction) => dateLabel(transaction.transaction_date) },
+                { label: "Description", card: "title", cell: (transaction) => <EntryDescription title={transactionLabel(transaction)} lines={[textValue(transaction, "category"), textValue(transaction, "project_name")]} /> },
+                { label: "What to do", card: "status", cell: (transaction) => <FinanceStatus status={missingReceipt(transaction) ? "pending" : transaction.status} label={missingReceipt(transaction) ? "No receipt yet" : undefined} /> },
+                { label: "Amount", align: "right", cell: (transaction) => <strong>{amount(transaction.amount)}</strong> },
+              ]}
+              actions={(transaction) => (
+                <>
+                  <RowButton label="Open" onClick={() => setSelectedTransaction(transaction)} />
+                  {missingReceipt(transaction) ? <RowButton primary label="Add receipt" onClick={() => openReceiptForm(transaction)} /> : <RowButton primary label="Correct & resubmit" onClick={() => beginTransactionRevision(transaction)} />}
+                </>
+              )}
+            />
+          </Panel>
         ) : null}
         <Panel title="Waiting for GM approval">
           <ApprovalTable items={pendingItems} canReview={gm} onTransactionReview={openTransactionReview} onWorkingReview={openWorkingReview} onDailyReview={openDailyReview} />
@@ -2476,6 +2622,8 @@ export function FinanceRevisedWorkspace({
             const pending = textValue(commission, "payout_status") === "pending";
             const insufficient = textValue(commission, "eligibility_note").toLowerCase().includes("project balance");
             if (!canOperate || pending) return "—";
+            const returned = returnedTransactions.find((transaction) => textValue(transaction, "commission_allocation_id") === textValue(commission, "allocation_id"));
+            if (returned) return <RowButton primary label="Correct & resubmit" disabled={saving} onClick={() => beginTransactionRevision(returned)} />;
             if (commission.ready_for_payout) return <RowButton primary label="Request payout" disabled={saving} onClick={() => openCommissionPayout(commission)} />;
             return insufficient ? <RowButton label="Request Working Funds" disabled={saving} onClick={() => requestWorkingFundsForCommission(commission)} /> : "—";
           }}
@@ -2645,6 +2793,7 @@ export function FinanceRevisedWorkspace({
               else openDailyReview(item.sourceRow);
             }}
             onRevise={canOperate ? beginTransactionRevision : undefined}
+            onAddReceipt={canOperate ? openReceiptForm : undefined}
           />
         </Panel>
       )}
@@ -2843,6 +2992,7 @@ export function FinanceRevisedWorkspace({
         title={confirmAction?.title}
         description={confirmAction?.description}
         confirmLabel={confirmAction?.confirmLabel}
+        cancelLabel={confirmAction?.cancelLabel}
         onCancel={() => setConfirmAction(null)}
         onConfirm={() => { const action = confirmAction; setConfirmAction(null); action?.run(); }}
       />
@@ -2926,7 +3076,7 @@ export function FinanceRevisedWorkspace({
           {cashIn.projectId ? <BalancePreview currentLabel="Current project balance" current={cashInCurrentBalance} afterLabel="Balance after Cash In" after={cashInAfterBalance} /> : null}
           <Field label="Reference" value={cashIn.reference} onChange={(value) => setCashIn((current) => ({ ...current, reference: value }))} placeholder="Receipt or collection reference" />
           <Field label="Note" value={cashIn.note} onChange={(value) => setCashIn((current) => ({ ...current, note: value }))} placeholder="Optional detail" />
-          <div className="sm:col-span-2"><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Receipt image<RequiredMark /></span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose Cash In receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={cashIn.receiptFile ? [cashIn.receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB."); return; } setCashIn((current) => ({ ...current, receiptFile: file })); }} /></div>
+          <div className="sm:col-span-2"><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Receipt image<RequiredMark /></span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose Cash In receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={cashIn.receiptFile ? [cashIn.receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError(receiptProblem); return; } setCashIn((current) => ({ ...current, receiptFile: file })); }} /></div>
           <div className="flex justify-end gap-2 sm:col-span-2"><ModalCancel /><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving}><ArrowDownToLine size={15} /> {revisionSource ? "Resubmit Cash In" : "Submit Cash In"}</button></div>
         </form>
       </Modal> : null}
@@ -2988,24 +3138,7 @@ export function FinanceRevisedWorkspace({
                 </span>
               </div>
               <BalancePreview currentLabel="Daily Fund now" current={numberValue(dailySnapshot, "daily_fund_balance")} afterLabel="After cashout" after={numberValue(dailySnapshot, "daily_fund_balance") - selectedBoxMakerCashoutTotal} />
-              <div>
-                <span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Cashout receipt image<RequiredMark /></span>
-                <FileUploadControl
-                  accept="image/jpeg,image/png,image/webp"
-                  ariaLabel="Choose Box Maker cashout receipt image"
-                  className="mt-1"
-                  emptyLabel="Choose JPG, PNG, or WEBP receipt"
-                  files={cashOut.receiptFile ? [cashOut.receiptFile] : []}
-                  onFilesSelected={(files) => {
-                    const file = files[0] ?? null;
-                    if (file && !isReceiptFile(file)) {
-                      showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB.");
-                      return;
-                    }
-                    setCashOut((current) => ({ ...current, receiptFile: file }));
-                  }}
-                />
-              </div>
+              <LaterReceiptField label="Cashout receipt image" ariaLabel="Choose Box Maker cashout receipt image" file={cashOut.receiptFile} onChange={(file) => setCashOut((current) => ({ ...current, receiptFile: file }))} onProblem={showError} />
               {visibleBoxMakerPaymentFormGroups.length ? (
                 <div className="table-shell max-h-[390px] overflow-auto">
                   <FinanceTable
@@ -3065,12 +3198,12 @@ export function FinanceRevisedWorkspace({
               <Field label="Cash Out date" value={cashOut.date} onChange={(value) => setCashOut((current) => ({ ...current, date: value }))} type="date" required />
               {cashOut.source === "project" && cashOut.projectId ? <BalancePreview currentLabel="Current project balance" current={cashOutCurrentBalance} afterLabel="Balance after Cash Out" after={cashOutAfterBalance} /> : null}
               {cashOut.source === "non_project" ? <BalancePreview currentLabel="Current Daily Fund balance" current={cashOutCurrentBalance} afterLabel="Balance after Cash Out" after={cashOutAfterBalance} /> : null}
-              <div className="sm:col-span-2"><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Receipt image<RequiredMark /></span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose Cash Out receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={cashOut.receiptFile ? [cashOut.receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB."); return; } setCashOut((current) => ({ ...current, receiptFile: file })); }} /></div>
+              <LaterReceiptField label="Receipt image" ariaLabel="Choose Cash Out receipt image" file={cashOut.receiptFile} keepsReceipt={cashOutKeepsReceipt} onChange={(file) => setCashOut((current) => ({ ...current, receiptFile: file }))} onProblem={showError} />
             </>
           )}
           <Field label="Reference" value={cashOut.reference} onChange={(value) => setCashOut((current) => ({ ...current, reference: value }))} placeholder={cashOut.source === "box_maker" ? "Cashout reference (optional if note is filled)" : "Voucher or receipt reference"} />
-          <div className="sm:col-span-2"><TextArea label="Note" value={cashOut.note} onChange={(value) => setCashOut((current) => ({ ...current, note: value }))} placeholder={cashOut.source === "box_maker" ? "Required when no reference is provided" : "What is this Cash Out for?"} /></div>
-          <div className="flex justify-end gap-2 sm:col-span-2"><ModalCancel /><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving || (cashOut.source === "box_maker" && (!cashOut.boxMakerRequestIds.length || !cashOut.receiptFile))}><ArrowUpFromLine size={15} /> {cashOut.source === "box_maker" ? "Cash out selected forms" : revisionSource ? "Resubmit Cash Out" : "Submit Cash Out"}</button></div>
+          <div className="sm:col-span-2"><TextArea label="Note" value={cashOut.note} onChange={(value) => setCashOut((current) => ({ ...current, note: value }))} required={cashOutNoteRequired} placeholder={cashOut.source === "box_maker" ? "Required when there is no reference or receipt" : "What is this Cash Out for?"} /></div>
+          <div className="flex justify-end gap-2 sm:col-span-2"><ModalCancel /><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving || (cashOut.source === "box_maker" && !cashOut.boxMakerRequestIds.length)}><ArrowUpFromLine size={15} /> {cashOut.source === "box_maker" ? "Cash out selected forms" : revisionSource ? "Resubmit Cash Out" : "Submit Cash Out"}</button></div>
         </form>
       </Modal> : null}
 
@@ -3104,8 +3237,8 @@ export function FinanceRevisedWorkspace({
           <div className="grid gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 sm:grid-cols-3"><Metric label="Project" value={transactionSourceLabel(revisionSource ?? {})} /><Metric label="Expense type" value="Commission payout" /><Metric label="Commission amount" value={amount(cashOut.amount)} /></div>
           <Field label="Cash Out date" value={cashOut.date} onChange={(value) => setCashOut((current) => ({ ...current, date: value }))} type="date" required />
           <Field label="Reference" value={cashOut.reference} onChange={(value) => setCashOut((current) => ({ ...current, reference: value }))} placeholder="Voucher or receipt reference" />
-          <TextArea label="Note" value={cashOut.note} onChange={(value) => setCashOut((current) => ({ ...current, note: value }))} placeholder="What should be corrected?" />
-          <div><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Replacement receipt image<RequiredMark /></span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose replacement commission receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={cashOut.receiptFile ? [cashOut.receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB."); return; } setCashOut((current) => ({ ...current, receiptFile: file })); }} /></div>
+          <TextArea label="Note" value={cashOut.note} onChange={(value) => setCashOut((current) => ({ ...current, note: value }))} required={cashOutNoteRequired} placeholder="What was corrected?" />
+          <LaterReceiptField label={cashOutKeepsReceipt ? "Replacement receipt image" : "Receipt image"} ariaLabel="Choose replacement commission receipt image" file={cashOut.receiptFile} keepsReceipt={cashOutKeepsReceipt} onChange={(file) => setCashOut((current) => ({ ...current, receiptFile: file }))} onProblem={showError} />
           <div className="flex justify-end gap-2"><ModalCancel /><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving}><ArrowUpFromLine size={15} /> Resubmit commission payout</button></div>
         </form>
       </Modal> : null}
@@ -3175,8 +3308,8 @@ export function FinanceRevisedWorkspace({
             <Metric label="Commission amount" value={amount(selectedCommission.commission_amount)} tone="negative" />
           </div>
           <div className="grid gap-3 sm:grid-cols-2"><Field label="Payout date" value={commissionForm.date} onChange={(value) => setCommissionForm((current) => ({ ...current, date: value }))} type="date" required /><Field label="Reference" value={commissionForm.reference} onChange={(value) => setCommissionForm((current) => ({ ...current, reference: value }))} placeholder="Optional voucher/reference" /></div>
-          <TextArea label="Note" value={commissionForm.note} onChange={(value) => setCommissionForm((current) => ({ ...current, note: value }))} placeholder="Optional commission payout note" />
-          <div><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Receipt image<RequiredMark /></span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose commission payout receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={commissionForm.receiptFile ? [commissionForm.receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError("Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB."); return; } setCommissionForm((current) => ({ ...current, receiptFile: file })); }} /></div>
+          <TextArea label="Note" value={commissionForm.note} onChange={(value) => setCommissionForm((current) => ({ ...current, note: value }))} required={!commissionForm.receiptFile} placeholder="Commission payout note" />
+          <LaterReceiptField label="Receipt image" ariaLabel="Choose commission payout receipt image" file={commissionForm.receiptFile} onChange={(file) => setCommissionForm((current) => ({ ...current, receiptFile: file }))} onProblem={showError} />
           <div className="flex justify-end gap-2"><ModalCancel /><button type="submit" className="button-primary" disabled={saving}><Send size={14} className="button-icon" aria-hidden="true" />Submit for GM approval</button></div>
         </form>
       </Modal> : null}
@@ -3239,6 +3372,7 @@ export function FinanceRevisedWorkspace({
             <RequestBreakdown lines={requestLines} error={requestLinesError} />
             <NoteBlock label="Request note" value={selectedRequest.note} />
             <NoteBlock label="GM note" value={selectedRequest.decision_note} />
+            <div className="flex justify-end empty:hidden">{cancelButton("working_request", selectedRequest)}</div>
           </div>
         </Modal>
       ) : null}
@@ -3286,9 +3420,10 @@ export function FinanceRevisedWorkspace({
           <FinanceFacts items={transactionFacts(reviewTransaction)} />
           <NoteBlock label="Note" value={reviewTransaction.note} />
           <BalancePreview {...transactionImpact(reviewTransaction)} />
-          {textValue(reviewTransaction, "receipt_storage_path") ? <button type="button" className="button-secondary inline-flex items-center gap-1.5 text-[11px]" onClick={() => void openReceipt(textValue(reviewTransaction, "receipt_storage_path"))}><ReceiptText size={13} /> View receipt</button> : <p className="text-[12px] text-[var(--color-text-secondary)]">No receipt is attached to this entry.</p>}
-          <TextArea label={canRequestTransactionRevision(reviewTransaction) ? "Decision note" : "Approval note"} value={decisionNote} onChange={setDecisionNote} placeholder={canRequestTransactionRevision(reviewTransaction) ? "Required when requesting a revision" : "Optional approval note"} />
-          <div className="flex flex-wrap justify-end gap-2">{canRequestTransactionRevision(reviewTransaction) ? <button type="button" className="button-secondary" onClick={() => void reviewTransactionDecision("revision_requested")} disabled={saving || !decisionNote.trim()}><Send size={14} className="button-icon" aria-hidden="true" />Request revision</button> : null}<button type="button" className="button-success inline-flex items-center gap-1" onClick={() => void reviewTransactionDecision("approved")} disabled={saving}><Check size={14} /> Approve &amp; post</button></div>
+          {textValue(reviewTransaction, "receipt_storage_path") ? <button type="button" className="button-secondary inline-flex items-center gap-1.5 text-[11px]" onClick={() => void openReceipt(textValue(reviewTransaction, "receipt_storage_path"))}><ReceiptText size={13} /> View receipt</button> : missingReceipt(reviewTransaction) ? <p className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-3 py-2 text-[12px] font-medium text-[var(--color-warning-text)]">No receipt yet. You can still approve this, and Accounting can add the receipt later.</p> : <p className="text-[12px] text-[var(--color-text-secondary)]">No receipt is attached to this entry.</p>}
+          <TextArea label="Decision note" value={decisionNote} onChange={setDecisionNote} placeholder={canRequestTransactionRevision(reviewTransaction) ? "Required when rejecting or requesting a revision" : "Required when rejecting, so Finance knows why"} />
+          <p className="text-[11px] leading-5 text-[var(--color-text-secondary)]">Rejecting is final.{canRequestTransactionRevision(reviewTransaction) ? " Request a revision if Accounting only needs to fix something." : " Accounting must send a new entry."}</p>
+          <div className="flex flex-wrap justify-end gap-2"><button type="button" className="button-secondary" onClick={() => void reviewTransactionDecision("rejected")} disabled={saving || !decisionNote.trim()}><XCircle size={14} className="button-icon" aria-hidden="true" />Reject</button>{canRequestTransactionRevision(reviewTransaction) ? <button type="button" className="button-secondary" onClick={() => void reviewTransactionDecision("revision_requested")} disabled={saving || !decisionNote.trim()}><Send size={14} className="button-icon" aria-hidden="true" />Request revision</button> : null}<button type="button" className="button-success inline-flex items-center gap-1" onClick={() => void reviewTransactionDecision("approved")} disabled={saving}><Check size={14} /> Approve &amp; post</button></div>
         </div>
       </Modal> : null}
 
@@ -3306,6 +3441,7 @@ export function FinanceRevisedWorkspace({
           ]} />
           <NoteBlock label="Request note" value={selectedDailyHistoryRequest.note} />
           <NoteBlock label="GM note" value={selectedDailyHistoryRequest.decision_note} />
+          <div className="flex justify-end empty:hidden">{cancelButton("daily_request", selectedDailyHistoryRequest)}</div>
         </div>
       </Modal> : null}
 
@@ -3316,7 +3452,7 @@ export function FinanceRevisedWorkspace({
       {selectedTransaction ? <Modal title={transactionLabel(selectedTransaction)} close={() => setSelectedTransaction(null)} dismissible>
         <div className="space-y-4">
           <FinanceFacts items={[
-            ["Status", <FinanceStatus key="status" status={selectedTransaction.status} />],
+            ["Status", <EntryStatus key="status" row={selectedTransaction} />],
             ...transactionFacts(selectedTransaction),
             ["Money moves", selectedMovement.sourceAccount + " to " + selectedMovement.destinationAccount],
             ["Reviewed by", textValue(selectedTransaction, "status") === "pending" ? "" : compactDescription(personName(selectedTransaction, "reviewed_by", "approved_by"), dateLabel(selectedTransaction.reviewed_at ?? selectedTransaction.approved_at))],
@@ -3327,9 +3463,21 @@ export function FinanceRevisedWorkspace({
             {textValue(selectedTransaction, "working_fund_request_id") ? <button type="button" className="button-secondary text-[11px]" onClick={() => void openLinkedRequest("working", textValue(selectedTransaction, "working_fund_request_id"))}><Eye size={14} className="button-icon" aria-hidden="true" />View Working Fund request</button> : null}
             {textValue(selectedTransaction, "daily_fund_request_id") ? <button type="button" className="button-secondary text-[11px]" onClick={() => void openLinkedRequest("daily", textValue(selectedTransaction, "daily_fund_request_id"))}><Eye size={14} className="button-icon" aria-hidden="true" />View Daily Fund request</button> : null}
             {textValue(selectedTransaction, "receipt_storage_path") ? <button type="button" className="button-secondary inline-flex items-center gap-1.5 text-[11px]" onClick={() => void openReceipt(textValue(selectedTransaction, "receipt_storage_path"))}><ReceiptText size={13} /> View receipt</button> : null}
+            {canOperate && (missingReceipt(selectedTransaction) || (textValue(selectedTransaction, "status") === "pending" && textValue(selectedTransaction, "receipt_storage_path"))) ? <button type="button" className="button-secondary text-[11px]" onClick={() => openReceiptForm(selectedTransaction)}><ReceiptText size={14} className="button-icon" aria-hidden="true" />{missingReceipt(selectedTransaction) ? "Add receipt" : "Replace receipt"}</button> : null}
+            {cancelButton("transaction", selectedTransaction)}
             {gm && textValue(selectedTransaction, "status") === "approved" && textValue(selectedTransaction, "transaction_kind") !== "adjustment" && !textValue(selectedTransaction, "source_production_cash_advance_id") ? <button type="button" className="button-danger text-[11px]" onClick={() => { setVoidTransaction(selectedTransaction); setVoidReason(""); setSelectedTransaction(null); }}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Reverse posted transaction</button> : null}
           </div>
         </div>
+      </Modal> : null}
+
+      {receiptTarget ? <Modal title={textValue(receiptTarget, "receipt_storage_path") ? "Replace receipt" : "Add receipt"} detail={textValue(receiptTarget, "status") === "pending" ? "You can still replace the receipt until the GM approves this entry." : "This entry is already approved, so the receipt cannot be changed after you add it."} close={() => setReceiptTarget(null)}>
+        <form className="space-y-4" onSubmit={submitReceipt}>
+          <FinanceFacts items={[["Entry", transactionLabel(receiptTarget)], ["Amount", amount(receiptTarget.amount)], ["Project or fund", transactionSourceLabel(receiptTarget)], ["Date", dateLabel(receiptTarget.transaction_date)]]} />
+          <NoteBlock label="Note" value={receiptTarget.note} />
+          {textValue(receiptTarget, "source_production_cash_advance_id") ? <p className="text-[12px] text-[var(--color-text-secondary)]">This receipt is used for every Box Maker payment in the same cashout.</p> : null}
+          <div><span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Receipt image<RequiredMark /></span><FileUploadControl accept="image/jpeg,image/png,image/webp" ariaLabel="Choose receipt image" className="mt-1" emptyLabel="Choose JPG, PNG, or WEBP receipt" files={receiptFile ? [receiptFile] : []} onFilesSelected={(files) => { const file = files[0] ?? null; if (file && !isReceiptFile(file)) { showError(receiptProblem); return; } setReceiptFile(file); }} /></div>
+          <div className="flex justify-end gap-2"><ModalCancel /><button type="submit" className="button-primary" disabled={saving || !receiptFile}><Save size={14} className="button-icon" aria-hidden="true" />Save receipt</button></div>
+        </form>
       </Modal> : null}
 
       {voidTransaction ? <Modal title={voidTitle} close={() => { setVoidTransaction(null); setVoidReason(""); }}>
@@ -3421,6 +3569,15 @@ const entryCategory = (row: Row) => textValue(row, "transaction_kind") === "adju
 const entryAmount = (row: Row, value: number) =>
   value ? <span className={movesLedger(row) ? undefined : "text-[var(--color-text-secondary)]"}>{amount(value)}</span> : null;
 
+function EntryStatus({ row }: { row: Row }) {
+  return (
+    <>
+      <FinanceStatus status={entryStatus(row)} />
+      {missingReceipt(row) ? <span className="mt-1 block text-[11px] text-[var(--color-warning-text)]">No receipt yet</span> : null}
+    </>
+  );
+}
+
 function RowButton({ label, onClick, disabled, primary = false }: { label: string; onClick: () => void; disabled?: boolean; primary?: boolean }) {
   return <Button type="button" size="xs" variant={primary ? "default" : "outline"} disabled={disabled} onClick={onClick}>{label}</Button>;
 }
@@ -3444,6 +3601,7 @@ function TransactionsHistoryTable({
   onOpen,
   onReview,
   onRevise,
+  onAddReceipt,
 }: {
   rows: FinanceHistoryRow[];
   filters: HistoryFilters;
@@ -3454,6 +3612,7 @@ function TransactionsHistoryTable({
   onOpen: (item: FinanceHistoryRow) => void;
   onReview: (item: FinanceHistoryRow) => void;
   onRevise?: (transaction: Row) => void;
+  onAddReceipt?: (transaction: Row) => void;
 }) {
   const totals = ledgerTotals(rows.filter((row) => row.kind === "transaction").map((row) => row.sourceRow), "cash");
   const movement = (row: FinanceHistoryRow) => row.kind === "transaction"
@@ -3492,7 +3651,8 @@ function TransactionsHistoryTable({
           <span>Status</span>
           <select className="input mt-1 w-full" value={filters.status} onChange={(event) => onFilterChange({ status: event.target.value })}>
             <option value="all">All statuses</option>
-            {["pending", "approved", "revision_requested", "rejected", "voided"].map((status) => <option key={status} value={status}>{financeStatusLabel(status)}</option>)}
+            {["pending", "approved", "revision_requested", "corrected", "rejected", "cancelled", "voided"].map((status) => <option key={status} value={status}>{financeStatusLabel(status)}</option>)}
+            <option value="missing_receipt">No receipt yet</option>
           </select>
         </label>
         <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
@@ -3525,7 +3685,7 @@ function TransactionsHistoryTable({
             columns={[
               { label: "Date", cell: (row) => <>{dateLabel(row.activityDate)}{timeLabel(row.activityTime) ? <span className="block text-[11px] text-[var(--color-text-secondary)]">{timeLabel(row.activityTime)}</span> : null}</> },
               { label: "Description", card: "title", cell: (row) => <EntryDescription title={row.activity} lines={[row.kind === "transaction" ? entryCategory(row.sourceRow) : textValue(row.sourceRow, "purpose"), compactDescription(row.projectName, row.clientName, row.companyName)]} /> },
-              { label: "Status", card: "status", cell: (row) => <FinanceStatus status={row.status} /> },
+              { label: "Status", card: "status", cell: (row) => <EntryStatus row={row.sourceRow} /> },
               { label: "In", align: "right", cell: (row) => entryAmount(row.sourceRow, movement(row).in) },
               { label: "Out", align: "right", cell: (row) => entryAmount(row.sourceRow, movement(row).out) },
               { label: "Fund transfer", align: "right", cell: (row) => movement(row).transfer ? <>{entryAmount(row.sourceRow, movement(row).transfer)}<span className="block text-[11px] text-[var(--color-text-secondary)]">{row.sourceAccount} to {row.destinationAccount}</span></> : null },
@@ -3535,6 +3695,7 @@ function TransactionsHistoryTable({
                 <RowButton label="Open" onClick={() => onOpen(row)} />
                 {canApprove && row.status === "pending" ? <RowButton primary label="Review" onClick={() => onReview(row)} /> : null}
                 {onRevise && row.kind === "transaction" && row.status === "revision_requested" && canRequestTransactionRevision(row.sourceRow) ? <RowButton primary label="Correct & resubmit" onClick={() => onRevise(row.sourceRow)} /> : null}
+                {onAddReceipt && missingReceipt(row.sourceRow) ? <RowButton label="Add receipt" onClick={() => onAddReceipt(row.sourceRow)} /> : null}
               </>
             )}
           />
@@ -3552,6 +3713,7 @@ function ActivityTable({
   onOpen,
   onReview,
   onRevise,
+  onAddReceipt,
 }: {
   transactions: Row[];
   view: LedgerView;
@@ -3559,6 +3721,7 @@ function ActivityTable({
   onOpen: (transaction: Row) => void;
   onReview: (transaction: Row) => void;
   onRevise?: (transaction: Row) => void;
+  onAddReceipt?: (transaction: Row) => void;
 }) {
   if (!transactions.length) return <EmptyState>{view === "project" ? "No entries for this project yet." : "No entries for this period."}</EmptyState>;
   const totals = ledgerTotals(transactions, view);
@@ -3591,7 +3754,7 @@ function ActivityTable({
               />
             ),
           },
-          { label: "Status", card: "status", cell: (transaction) => <FinanceStatus status={transaction.status} /> },
+          { label: "Status", card: "status", cell: (transaction) => <EntryStatus row={transaction} /> },
           { label: "In", align: "right", cell: (transaction) => entryAmount(transaction, entryMovement(transaction, view).in) },
           { label: "Out", align: "right", cell: (transaction) => entryAmount(transaction, entryMovement(transaction, view).out) },
         ]}
@@ -3600,6 +3763,7 @@ function ActivityTable({
             <RowButton label="Open" onClick={() => onOpen(transaction)} />
             {canApprove && textValue(transaction, "status") === "pending" ? <RowButton primary label="Review" onClick={() => onReview(transaction)} /> : null}
             {onRevise && textValue(transaction, "status") === "revision_requested" && canRequestTransactionRevision(transaction) ? <RowButton primary label="Correct & resubmit" onClick={() => onRevise(transaction)} /> : null}
+            {onAddReceipt && missingReceipt(transaction) ? <RowButton label="Add receipt" onClick={() => onAddReceipt(transaction)} /> : null}
           </>
         )}
       />
@@ -3630,7 +3794,7 @@ function ApprovalTable({
       columns={[
         { label: "Date", cell: (item) => dateLabel(item.date) },
         { label: "Type", cell: (item) => item.type },
-        { label: "Description", card: "title", cell: (item) => <EntryDescription title={item.activity} lines={[item.project]} /> },
+        { label: "Description", card: "title", cell: (item) => <><EntryDescription title={item.activity} lines={[item.project]} />{item.transaction && missingReceipt(item.transaction) ? <span className="mt-0.5 block text-[11px] text-[var(--color-warning-text)]">No receipt yet</span> : null}</> },
         { label: "Submitted by", cell: (item) => item.requestedBy },
         { label: "Amount", align: "right", cell: (item) => <strong>{amount(item.amount)}</strong> },
       ]}

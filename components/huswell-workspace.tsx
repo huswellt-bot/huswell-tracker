@@ -117,8 +117,8 @@ import { MultiSelect, parseMultiSelectValue } from "@/components/ui/multi-select
 import { NumberInput } from "@/components/ui/number-input";
 import { RowActionsMenu, type RowAction } from "@/components/ui/row-actions-menu";
 import { NotificationDialog } from "@/components/ui/notification-dialog";
-import { FinanceFacts, FinanceStatus, FinanceTable } from "@/components/finance-table";
-import { commissionRoleLabel } from "@/lib/finance-ledger";
+import { FinanceFacts, FinanceStatus, FinanceTable, FinanceTotals } from "@/components/finance-table";
+import { commissionPayoutStatus, commissionRoleLabel, commissionTotals } from "@/lib/finance-ledger";
 import { ClientCompanyNames, ProjectIdentity } from "@/components/ui/client-company-names";
 import { SearchableLeadSelect, type SearchableLeadOption } from "@/components/ui/searchable-lead-select";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -27942,19 +27942,21 @@ function CommissionSummaryView({
     store.commission_summaries,
     userName,
   ]);
-  const commissionTotal = filteredRows.reduce(
-    (sum, summary) => sum + totalCommissionAmount(summary),
-    0,
-  );
-  const myCommissionTotal = filteredRows.reduce(
-    (sum, summary) => sum + n(summary.my_commission_amount),
-    0,
-  );
+  const totals = commissionTotals(filteredRows.flatMap((summary) =>
+    allocationRowsFor(summary).filter((allocation) => officerFilter === "all" || allocation.recipient_user_id === officerFilter),
+  ));
 
-  // Unpaid must not look like good news, so the color follows the payout itself.
+  const shareStatus = (summary: Row, allocation: Row) =>
+    commissionPayoutStatus(allocation.payout_state, peso.format(n(summary.client_remaining_balance)));
+  // One status when every share agrees; otherwise the open one is named.
   const payoutStatus = (summary: Row) => {
-    const label = formatStatus(summary);
-    return { label, status: label === "Paid" ? "paid" : label === "No payout required" ? "neutral" : "pending" };
+    const shares = allocationRowsFor(summary);
+    const open = shares.find((allocation) => !["paid", "not_applicable"].includes(text(allocation.status)));
+    if (!open) return shareStatus(summary, shares.find((allocation) => text(allocation.status) === "paid") ?? shares[0]);
+    const status = shareStatus(summary, open);
+    return shares.some((allocation) => text(allocation.status) === "paid")
+      ? { status: "pending", label: "Partially paid. " + status.label }
+      : status;
   };
   const summaryDate = (summary: Row) => text(summary.created_at, "").slice(0, 10) || "—";
   const summaryParty = (summary: Row) => {
@@ -27969,22 +27971,12 @@ function CommissionSummaryView({
         role: commissionRoleLabel(allocation.allocation_role),
         name: text(allocation.recipient_name, userName(allocation.recipient_user_id)),
         amount: n(allocation.amount),
+        status: shareStatus(summary, allocation).label,
       };
     });
   const hasPaymentData = (summary: Row) => Object.prototype.hasOwnProperty.call(summary, "client_payment_status");
   const summaryPaymentStatus = (summary: Row) =>
     hasPaymentData(summary) ? text(summary.client_payment_status, "unpaid") : "payment_data_unavailable";
-  const formatStatus = (summary: Row) => {
-    const allocations = allocationRowsFor(summary);
-    const hasOutstanding = allocations.some(
-      (allocation) => !["paid", "not_applicable"].includes(text(allocation.status)),
-    );
-    if (hasOutstanding && allocations.some((allocation) => text(allocation.status) === "paid")) return "Partially paid";
-    if (hasOutstanding) return "Not yet paid";
-    return allocations.every((allocation) => text(allocation.status) === "not_applicable")
-      ? "No payout required"
-      : "Paid";
-  };
 
   return (
     <div className="space-y-4">
@@ -27992,31 +27984,19 @@ function CommissionSummaryView({
         title={readOnly ? "My Commission Summary" : "Commission Summary"}
         detail={
           readOnly
-            ? "Only your allocation from quotations already confirmed in Production is shown."
-            : "Only commission allocations from quotations already confirmed in Production are shown."
-        }
-        action={
-          readOnly ? (
-            <div className="ml-auto min-w-[180px] rounded-[8px] border border-[#b7dfc5] bg-[#f1fbf4] p-2.5 text-[11px]">
-              <p className="text-[#687386]">My commission total</p>
-              <p className="mt-0.5 text-[15px] font-semibold text-[#176b40]">{peso.format(myCommissionTotal)}</p>
-            </div>
-          ) : undefined
+            ? "Your share from approved quotations. It is paid after the client pays in full."
+            : "Commission shares from approved quotations. They are paid after the client pays in full."
         }
       >
-        {!readOnly && (
-          <div className="grid gap-2 border-b border-[#e4e8ef] p-3 sm:grid-cols-2">
-            <div className="rounded-[8px] border border-[#d9e0e9] bg-[#fafbfc] p-2.5 text-[11px]">
-              <p className="text-[#687386]">Commission total</p>
-              <p className="mt-0.5 text-[15px] font-semibold text-[#202938]">{peso.format(commissionTotal)}</p>
-            </div>
-            <div className="rounded-[8px] border border-[#b7dfc5] bg-[#f1fbf4] p-2.5 text-[11px]">
-              <p className="text-[#687386]">Payout model</p>
-              <p className="mt-0.5 text-[12px] font-semibold text-[#176b40]">Approved self-handled or Sales Origin / Co-Worker division</p>
-            </div>
-          </div>
-        )}
-        <div className={"flex flex-wrap items-end gap-2 border-b border-[#e4e8ef] px-3 sm:px-4 " + (readOnly ? "-mt-2 pb-2 pt-0" : "py-2")}>
+        <FinanceTotals
+          items={[
+            { label: "Paid", value: peso.format(totals.paid), className: "text-[var(--color-success-text)]" },
+            { label: "Ready to pay", value: peso.format(totals.ready) },
+            { label: "Waiting for client", value: peso.format(totals.waiting) },
+          ]}
+          note="Ready to pay means the client has paid in full, including payouts still waiting for approval."
+        />
+        <div className="flex flex-wrap items-end gap-2 border-b border-[#e4e8ef] px-3 py-2 sm:px-4">
           <label className="min-w-48 flex-1 text-[11px] font-medium">
             Search
             <span className="relative mt-1 block">
@@ -28102,7 +28082,7 @@ function CommissionSummaryView({
             {store.commission_summaries.length
               ? "No Commission Summaries match the selected filters."
               : canManage
-                ? "Production-confirmed quotations with commission allocations will appear here automatically."
+                ? "Approved quotations with a commission will appear here automatically."
                 : "No Commission Summary records are assigned to you yet."}
           </Empty>
         )}
@@ -28119,7 +28099,7 @@ function CommissionSummaryView({
               ["Quotation date", summaryDate(openedSummary)],
               ["Client", summaryParty(openedSummary).clientName],
               ["Company", summaryParty(openedSummary).companyName],
-              ...summaryOfficers(openedSummary).map((officer): [string, string] => [officer.role, officer.name + " · " + peso.format(officer.amount)]),
+              ...summaryOfficers(openedSummary).map((officer): [string, string] => [officer.role, officer.name + " · " + peso.format(officer.amount) + " · " + officer.status]),
               ["Grand Total", peso.format(n(openedSummary.grand_total))],
               ["Client payment", <Status key="payment" value={summaryPaymentStatus(openedSummary)} />],
               ["Pending payment", peso.format(n(openedSummary.client_pending_payment_amount))],

@@ -287,7 +287,7 @@ test("Cash In and Cash Out forms remain modal-only", () => {
   const requestsStart = workspace.indexOf("const renderRequests", transactionsStart);
   assert.ok(transactionsStart >= 0 && requestsStart > transactionsStart);
   assert.doesNotMatch(workspace.slice(transactionsStart, requestsStart), /Record Cash In|Record Cash Out/);
-  assert.doesNotMatch(workspace, /detail \? <p className=/);
+  assert.match(workspace, /detail \? <p className=/);
   assert.doesNotMatch(workspace, /How the revised flow works/);
   assert.doesNotMatch(workspace, /What happens after approval/);
   assert.doesNotMatch(workspace, /Commission rule/);
@@ -422,7 +422,7 @@ test("GM approvals are organized into counted request tabs", () => {
   assert.match(workspace, /buildApprovalItems\(openTransactions, openWorkingRequests, openDailyFundRequests\)/);
 });
 
-test("Cash In and Cash Out use approve or request-revision decisions", () => {
+test("Cash In and Cash Out use approve, request-revision or reject decisions", () => {
   assert.match(revisionMigration, /status in \('pending', 'approved', 'rejected', 'revision_requested', 'voided'\)/);
   assert.match(revisionMigration, /v_decision not in \('approved', 'revision_requested'\)/);
   assert.match(revisionMigration, /'project_cash_in', 'project_cash_out', 'operating_cash_out', 'commission_payout'/);
@@ -437,7 +437,7 @@ test("Cash In and Cash Out use approve or request-revision decisions", () => {
   assert.match(workspace, /label="Correct & resubmit"/);
   assert.match(workspace, /Correct and resubmit commission payout/);
   assert.match(workspace, /GM revision note/);
-  assert.doesNotMatch(workspace, /reviewTransactionDecision\("rejected"\)/);
+  assert.match(workspace, /reviewTransactionDecision\("rejected"\)\} disabled=\{saving \|\| !decisionNote\.trim\(\)\}/);
 });
 
 test("revised approval counts and realtime refresh include fund requests", () => {

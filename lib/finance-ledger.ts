@@ -94,6 +94,46 @@ export const commissionRoleLabel = (role: unknown) =>
       : role === "originating_se" ? "Sales Origin"
         : financeStatusLabel(role);
 
+const outgoingKinds = ["project_cash_out", "operating_cash_out", "commission_payout"];
+
+/** Money out may be recorded first and get its receipt later. */
+export const missingReceipt = (row: Row) =>
+  outgoingKinds.includes(String(row.transaction_kind))
+  && ["pending", "approved"].includes(String(row.status))
+  && !row.receipt_storage_path;
+
+/** A returned entry that was resubmitted is done, and a cancelled one was not rejected. */
+export const entryStatus = (row: Row) => {
+  if (row.status === "revision_requested" && row.has_active_revision_child === true) return "corrected";
+  if (row.status === "rejected" && row.cancelled_at) return "cancelled";
+  return String(row.status ?? "");
+};
+
+/** Why a commission share is or is not paid yet, in words the officer can use. */
+export const commissionPayoutStatus = (state: unknown, clientOwes: string) => {
+  const states: Record<string, { status: string; label: string }> = {
+    paid: { status: "paid", label: "Paid" },
+    ready: { status: "ready", label: "Ready to pay" },
+    pending_approval: { status: "pending", label: "Waiting for GM approval" },
+    needs_correction: { status: "pending", label: "Accounting is correcting the payout" },
+    insufficient_balance: { status: "pending", label: "Waiting for project funds" },
+    waiting_client: { status: "neutral", label: "Client still owes " + clientOwes },
+    not_applicable: { status: "neutral", label: "No payout required" },
+  };
+  return states[String(state)] ?? { status: "pending", label: "Not yet paid" };
+};
+
+/** Unpaid shares split by whether the client has already paid in full. */
+export function commissionTotals(shares: Row[]) {
+  const totals = { paid: 0, ready: 0, waiting: 0 };
+  shares.forEach((share) => {
+    const state = String(share.payout_state ?? share.status);
+    if (state === "not_applicable") return;
+    totals[state === "paid" ? "paid" : state === "waiting_client" ? "waiting" : "ready"] += numeric(share.amount);
+  });
+  return { paid: cents(totals.paid), ready: cents(totals.ready), waiting: cents(totals.waiting) };
+}
+
 const statusLabels: Record<string, string> = {
   revision_requested: "Needs correction",
   voided: "Reversed",
