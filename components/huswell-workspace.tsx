@@ -6501,9 +6501,8 @@ function Records({
     if (typeof payload.assigned_to === "string")
       payload.assigned_to = String(payload.assigned_to).split("|")[0] || null;
     if (typeof payload.evaluation_number === "string")
-      payload.evaluation_number = Number(
-        String(payload.evaluation_number).split("|")[0],
-      );
+      payload.evaluation_number =
+        Number(String(payload.evaluation_number).split("|")[0]) || null;
     if (typeof payload.done_deal_status === "string")
       payload.done_deal_status =
         Number(String(payload.done_deal_status).split("|")[0]) || null;

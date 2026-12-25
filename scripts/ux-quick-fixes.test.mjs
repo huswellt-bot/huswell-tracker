@@ -56,3 +56,13 @@ test("finance forms close through the unsaved-changes check", () => {
 test("no escaped ampersand reaches the screen", () => {
   assert.doesNotMatch(workspace, /"[^"<>\n]*&amp;[^"<>\n]*"/);
 });
+
+test("a blank lead status is saved as no status, not 0", () => {
+  // The database accepts 1 to 9 or nothing, so 0 made the save fail.
+  const source = workspace.match(/payload\.evaluation_number =(?!=)\s*([^;]+);/)?.[1];
+  assert.ok(source);
+  const saved = new Function("payload", `return ${source.replace(/,\s*$/, "")}`);
+  assert.equal(saved({ evaluation_number: "" }), null);
+  assert.equal(saved({ evaluation_number: "4|Follow up" }), 4);
+  assert.equal(saved({ evaluation_number: "7" }), 7);
+});
