@@ -44,5 +44,5 @@ test("background refresh keeps the projects and details on screen", () => {
   const load = workspace.slice(workspace.indexOf("const load = useCallback(async () => {\n    const requestVersion"));
   const body = workspace.match(/const requestVersion = \+\+loadRequestVersion\.current;[\s\S]*?\}, \[notice, orgId\]\);/)?.[0] ?? load;
   assert.doesNotMatch(body, /setLoading\(true\)/);
-  assert.match(workspace, /detailsLoading && !productionDetails/);
+  assert.match(workspace, /!detailsProject \|\| !productionDetails \|\| !projectContext \? \(\s*<LoadingState/);
 });

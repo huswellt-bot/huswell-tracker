@@ -96,3 +96,9 @@ test("The generated payment form is a landscape printable PDF with the approved 
   assert.match(productionWorkspace, /BM Payroll/);
   assert.match(productionWorkspace, /Payment Form History/);
 });
+
+test("Finance returns the payment form itself, not one of its Box Maker lines", () => {
+  const finance = readFileSync(new URL("../components/finance-revised-workspace.tsx", import.meta.url), "utf8");
+  assert.match(finance, /setPaymentFormToReturn\(form\.lines\[0\]\)/);
+  assert.match(finance, /const formId = textValue\(paymentFormToReturn, "payment_form_id"\);/);
+});

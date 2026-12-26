@@ -48,7 +48,8 @@ test("labor can be paid after completion, but not while a change or revision wai
   assert.doesNotMatch(request, /production_completed_at is null/);
   assert.match(request, /has a change waiting for the General Manager/);
   assert.match(request, /The quotation is being revised/);
-  assert.match(workspace, /\{canEdit && advanceRequestOpen && productionDetails/);
+  assert.match(workspace, /recordForm === "request-payment"\s*\? projectContext\?\.quotation_under_revision\s*\? "The quotation is being revised/);
+  assert.doesNotMatch(workspace, /recordForm === "request-payment"[^\n]*detailsCanEdit/);
 });
 
 test("only new projects reach the counts, and the start date is fixed when applied", () => {

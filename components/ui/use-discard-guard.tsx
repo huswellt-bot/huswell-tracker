@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { formSnapshot, type FormEntry } from "@/lib/form-snapshot";
 
@@ -39,8 +39,10 @@ export const findUnsavedForm = () => [...openForms].find((form) => form.hasUnsav
  * Asks before closing a form that has unsaved entries.
  * The starting values are read at the first click or key press, so values that
  * load after the form opens do not count as edits.
+ * A form that is a page of its own passes `ownPage`: when the user is already
+ * going to another page, that move closes the form.
  */
-export function useDiscardGuard<T extends HTMLElement>(close: () => void) {
+export function useDiscardGuard<T extends HTMLElement>(close: () => void, ownPage = false) {
   const formRef = useRef<T>(null);
   const start = useRef<{ node: T; value: string } | null>(null);
   const afterDiscard = useRef<(() => void) | null>(null);
@@ -64,6 +66,10 @@ export function useDiscardGuard<T extends HTMLElement>(close: () => void) {
     const node = formRef.current;
     if (node && start.current?.node !== node) start.current = { node, value: readForm(node) };
   };
+  /** The entries were saved or dropped, so leaving no longer asks. */
+  const forgetEntries = useCallback(() => {
+    start.current = null;
+  }, []);
   const requestClose = () => {
     if (isChanged(formRef.current, start.current)) setAsking(true);
     else close();
@@ -82,12 +88,14 @@ export function useDiscardGuard<T extends HTMLElement>(close: () => void) {
       }}
       onConfirm={() => {
         setAsking(false);
-        close();
-        afterDiscard.current?.();
+        forgetEntries();
+        const leave = afterDiscard.current;
         afterDiscard.current = null;
+        if (!leave || !ownPage) close();
+        leave?.();
       }}
     />
   );
 
-  return { formRef, rememberStart, requestClose, discardDialog };
+  return { formRef, rememberStart, requestClose, forgetEntries, discardDialog };
 }

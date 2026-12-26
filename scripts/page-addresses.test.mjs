@@ -4,8 +4,14 @@ import test from "node:test";
 
 import {
   WORKSPACE_PAGES,
+  isRecordPath,
+  payrollRecordJobId,
+  payrollRecordPath,
+  productionRecord,
+  productionRecordPath,
   safeReturnPath,
   savedHistoryIndex,
+  savedPreviousPath,
   workspacePagePath,
   workspacePageTitle,
   workspacePageView,
@@ -69,6 +75,62 @@ test("sign-in only returns to the CRM's own pages", () => {
     null, "", "leads", "//evil.test", "/\\evil.test", "https://evil.test/leads",
     "/leads/../../x", "/leads?x=1", "/leads#x", "javascript:alert(1)", "/auth", "/%2Fevil.test",
   ]) assert.equal(safeReturnPath(unsafe), "/", String(unsafe));
+});
+
+const job = "0f8fad5b-d9cb-469f-a165-70867728950e";
+const maker = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+
+test("a Production or BM Payroll record has its own address", () => {
+  for (const [path, record] of [
+    [productionRecordPath(job), { jobId: job, assignmentId: null, form: null }],
+    [productionRecordPath(job, undefined, "record-delivery"), { jobId: job, assignmentId: null, form: "record-delivery" }],
+    [productionRecordPath(job, undefined, "request-payment"), { jobId: job, assignmentId: null, form: "request-payment" }],
+    [productionRecordPath(job, maker), { jobId: job, assignmentId: maker, form: null }],
+    [productionRecordPath(job, maker, "add-boxes"), { jobId: job, assignmentId: maker, form: "add-boxes" }],
+  ]) {
+    assert.deepEqual(productionRecord(path), record);
+    assert.equal(workspacePageView(path), "Production");
+    assert.equal(isRecordPath(path), true);
+    assert.equal(safeReturnPath(path), path);
+  }
+  assert.equal(payrollRecordJobId(payrollRecordPath(job)), job);
+  assert.equal(workspacePageView(payrollRecordPath(job)), "BM Payroll");
+  assert.equal(safeReturnPath(payrollRecordPath(job)), payrollRecordPath(job));
+  assert.equal(isRecordPath("/production"), false);
+});
+
+test("a malformed record address opens nothing", () => {
+  for (const path of [
+    "/production/1", `/production/${job}/`, `/production/${job}/nope`, `/production/${job}/add-boxes`,
+    `/production/${job}/box-makers`, `/production/${job}/box-makers/${maker}/record-delivery`,
+    `/production/${job}/../../x`, `/production/${job}?x=1`, `//production/${job}`,
+    `/bm-payroll/${job}/x`, `/leads/${job}`,
+  ]) {
+    assert.equal(workspacePageView(path), undefined, path);
+    assert.equal(productionRecord(path), null, path);
+    assert.equal(safeReturnPath(path), "/", path);
+  }
+});
+
+test("Production and BM Payroll records open as pages, not popups", () => {
+  const screens = workspace.slice(workspace.indexOf("function ProductionOperator("), workspace.indexOf("function Inventory("))
+    .replace(/\{\/\*[\s\S]*?\*\/\}/g, "");
+  for (const submit of ["submitProductionDelivery", "submitAdvanceRequest", "saveBoxes"]) {
+    const form = screens.slice(0, screens.lastIndexOf(`void ${submit}();`)).split("<form").at(-1);
+    assert.match(form, /ref=\{formRef\}/, submit);
+    assert.doesNotMatch(form, /shadow-xl/, submit);
+  }
+  assert.doesNotMatch(screens, /production-details-title|box-maker-detail-title|modal-size-data/);
+});
+
+test("a history entry remembers where the user came from", () => {
+  assert.equal(savedPreviousPath({ workspaceFrom: "/production" }), "/production");
+  for (const state of [null, undefined, {}, { workspaceFrom: 1 }]) assert.equal(savedPreviousPath(state), undefined);
+});
+
+test("a menu click checks for unsaved entries, because forms can now be pages", () => {
+  const link = workspace.slice(workspace.indexOf("const openPageLink"), workspace.indexOf("const switchSidebarWorkspace"));
+  assert.match(link, /leavePage\(\(\) => navigate\(view\)\)/);
 });
 
 test("a history entry without a saved position counts as the first", () => {

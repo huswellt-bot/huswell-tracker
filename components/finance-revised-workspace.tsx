@@ -1704,7 +1704,7 @@ export function FinanceRevisedWorkspace({
 
   const handleReturnPaymentForm = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const formId = textValue(paymentFormToReturn, "id");
+    const formId = textValue(paymentFormToReturn, "payment_form_id");
     const note = paymentFormReturnNote.trim();
     if (!formId || !note) {
       showError("Explain what Production needs to correct before returning this form.");

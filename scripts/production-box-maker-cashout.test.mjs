@@ -93,7 +93,7 @@ test("HP Operator cannot inherit Production access from stale capabilities", () 
 });
 
 test("Production advances use one project payment form sent directly to Finance", () => {
-  assert.match(productionWorkspace, /const openAdvanceRequest = \(\) =>/);
+  assert.match(productionWorkspace, /openRecord\(productionRecordPath\(recordJobId \?\? "", undefined, "request-payment"\)\)/);
   assert.match(productionWorkspace, /const submitAdvanceRequest = async \(\) =>/);
   assert.match(productionWorkspace, /client\.rpc\("request_production_box_advances"/);
   assert.match(productionWorkspace, /Advance and payment history/);
@@ -123,8 +123,8 @@ test("BM Payroll organizes project-level forms and Box Maker transactions", () =
   assert.match(productionWorkspace, /Payment history could not load/);
   assert.match(productionWorkspace, /Clear BM Payroll search/);
   assert.match(productionWorkspace, /Swipe horizontally to view all project columns/);
-  assert.match(productionWorkspace, /aria-describedby="bm-payroll-project-description"/);
-  assert.match(productionWorkspace, /event\.key === "Escape"/);
+  assert.match(productionWorkspace, /openRecord\(payrollRecordPath\(project\.production_job_id\)\)/);
+  assert.match(productionWorkspace, /<RecordPage backLabel="BM Payroll" onBack=\{\(\) => closeRecord\(PAYROLL_LIST_PATH\)\}>/);
   assert.match(productionWorkspace, /Updated \{lastUpdatedLabel\}/);
   assert.match(productionWorkspace, /const projectDetailsRequestRef = useRef\(0\)/);
   assert.match(productionWorkspace, /const isCurrentRequest = \(\) => projectDetailsRequestRef\.current === requestId/);
@@ -135,7 +135,7 @@ test("Add Boxes supports removable unsaved rows and a clear before-save summary"
   assert.match(productionWorkspace, /disabled=\{boxDrafts\.length <= 1 \|\| detailsSaving\}/);
   assert.match(productionWorkspace, /Add another box/);
   assert.match(productionWorkspace, /Confirm \{boxDrafts\.length\}/);
-  assert.match(productionWorkspace, /Discard unsaved boxes\?/);
+  assert.match(productionWorkspace, /useDiscardGuard<HTMLFormElement>\(\(\) => closeRecord\(parentPath\), true\)/);
   assert.match(productionWorkspace, /zIndexClassName="z-\[100\]"/);
   assert.match(productionWorkspace, /Each new box must have a different name/);
   assert.match(payrollMigration, /prevent_duplicate_production_box_name/);

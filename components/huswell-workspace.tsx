@@ -5,7 +5,18 @@ import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { HEADER_ACTIONS_ID, HeaderActions, HeaderActionsPortal } from "@/components/ui/header-actions";
 import { RequiredMark } from "@/components/ui/required-mark";
 import { findUnsavedForm, useDiscardGuard } from "@/components/ui/use-discard-guard";
-import { savedHistoryIndex, workspacePagePath, workspacePageTitle, workspacePageView } from "@/lib/workspace-pages";
+import {
+  isRecordPath,
+  payrollRecordJobId,
+  payrollRecordPath,
+  productionRecord,
+  productionRecordPath,
+  savedHistoryIndex,
+  savedPreviousPath,
+  workspacePagePath,
+  workspacePageTitle,
+  workspacePageView,
+} from "@/lib/workspace-pages";
 import { payrollProjectStatus } from "@/lib/payroll-status";
 import {
   boxDraftProblem,
@@ -26,7 +37,9 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useEffectEvent,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -21559,17 +21572,57 @@ function ProductionBoxMakerPicker({
   );
 }
 
+/** A page inside the workspace that shows one record: a Back button, then its content. */
+function RecordPage({ backLabel, onBack, children }: { backLabel: string; onBack: () => void; children: ReactNode }) {
+  return (
+    <div>
+      <div className="mb-3 flex min-w-0">
+        <Button secondary onClick={onBack}>
+          <ChevronLeft size={15} aria-hidden="true" />
+          <span className="max-w-[60vw] truncate sm:max-w-md">Back to {backLabel}</span>
+        </Button>
+      </div>
+      <div className="overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)]">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+type RecordNavigation = {
+  recordPath: string | null;
+  openRecord: (path: string) => void;
+  closeRecord: (path: string) => void;
+};
+
+const PRODUCTION_LIST_PATH = "/production";
+const PAYROLL_LIST_PATH = "/bm-payroll";
+
 function ProductionOperator({
   orgId,
   notice,
   canEdit = true,
   canViewPaymentDetails = canEdit,
+  recordPath,
+  openRecord,
+  closeRecord,
 }: {
   orgId: string;
   notice: (message: string) => void;
   canEdit?: boolean;
   canViewPaymentDetails?: boolean;
-}) {
+} & RecordNavigation) {
+  const record = productionRecord(recordPath);
+  const recordJobId = record?.jobId ?? null;
+  const recordAssignmentId = record?.assignmentId ?? null;
+  const recordForm = record?.form ?? null;
+  const projectPath = productionRecordPath(recordJobId ?? "");
+  // The page one level up: the Box Maker for Add boxes, otherwise the project or the list.
+  const parentPath = recordForm === "add-boxes" && recordAssignmentId
+    ? productionRecordPath(recordJobId ?? "", recordAssignmentId)
+    : recordForm || recordAssignmentId
+      ? projectPath
+      : PRODUCTION_LIST_PATH;
   const [projects, setProjects] = useState<ProductionOperatorProject[]>([]);
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -21580,7 +21633,6 @@ function ProductionOperator({
   const [projectContext, setProjectContext] = useState<ProductionProjectContext | null>(null);
   const [quantityNote, setQuantityNote] = useState<string | null>(null);
   const [dueDateEditor, setDueDateEditor] = useState<{ due_date: string; reason: string } | null>(null);
-  const [boxDraftStart, setBoxDraftStart] = useState("");
   const [calendarMonth, setCalendarMonth] = useState(currentMonth());
   const [calendarDateFilter, setCalendarDateFilter] = useState<string | null>(null);
   const [addProjectOpen, setAddProjectOpen] = useState(false);
@@ -21592,18 +21644,18 @@ function ProductionOperator({
   const [pdfStore, setPdfStore] = useState<Store | null>(null);
   const [pdfWindow, setPdfWindow] = useState<Window | null>(null);
   const [pdfLoadingId, setPdfLoadingId] = useState<string | null>(null);
-  const [detailsProject, setDetailsProject] = useState<ProductionOperatorProject | null>(null);
+  const detailsProject = projects.find((project) =>
+    project.is_added && project.status_key !== "cancelled" && project.production_job_id === recordJobId) ?? null;
+  const detailsJobId = detailsProject?.production_job_id ?? null;
   const [productionDetails, setProductionDetails] = useState<ProductionOperatorDetails | null>(null);
-  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsFailed, setDetailsFailed] = useState(false);
+  const [projectsFailed, setProjectsFailed] = useState(false);
   const [detailsSaving, setDetailsSaving] = useState(false);
   const [boxMakerEditor, setBoxMakerEditor] = useState<{
     id: string | null;
     name: string;
   } | null>(null);
-  const [boxMakerAssignment, setBoxMakerAssignment] =
-    useState<ProductionOperatorAssignment | null>(null);
   const [boxDrafts, setBoxDrafts] = useState<ProductionBoxDraft[]>([]);
-  const [discardBoxDraftsOpen, setDiscardBoxDraftsOpen] = useState(false);
   const [boxPendingDelete, setBoxPendingDelete] =
     useState<ProductionOperatorBox | null>(null);
   const [boxProgressEditor, setBoxProgressEditor] = useState<{
@@ -21619,7 +21671,6 @@ function ProductionOperator({
   const [boxMakerPaymentHistoryLoading, setBoxMakerPaymentHistoryLoading] = useState(false);
   const [boxRequestDecisions, setBoxRequestDecisions] = useState<ProductionBoxRequestDecision[]>([]);
   const [discardableFormIds, setDiscardableFormIds] = useState<string[]>([]);
-  const [advanceRequestOpen, setAdvanceRequestOpen] = useState(false);
   const [advanceRequestAmounts, setAdvanceRequestAmounts] =
     useState<Record<string, string>>({});
   const [advanceRequestNote, setAdvanceRequestNote] = useState("");
@@ -21644,6 +21695,23 @@ function ProductionOperator({
   } | null>(null);
   const [productionReopenNote, setProductionReopenNote] = useState<string | null>(null);
   const loadRequestVersion = useRef(0);
+  const detailsRequestVersion = useRef(0);
+  const paymentHistoryRequestVersion = useRef(0);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const {
+    formRef,
+    rememberStart,
+    requestClose: requestCloseForm,
+    forgetEntries,
+    discardDialog,
+  } = useDiscardGuard<HTMLFormElement>(() => closeRecord(parentPath), true);
+  const goBack = recordForm ? requestCloseForm : () => closeRecord(parentPath);
+  // After saving, go up one page, unless the user already went somewhere else.
+  const leaveSavedForm = () => {
+    if (window.location.pathname !== recordPath) return;
+    forgetEntries();
+    closeRecord(parentPath);
+  };
 
   const load = useCallback(async () => {
     const requestVersion = ++loadRequestVersion.current;
@@ -21654,6 +21722,7 @@ function ProductionOperator({
     if (projectsResult.error) {
       if (requestVersion !== loadRequestVersion.current) return null;
       setLoading(false);
+      setProjectsFailed(true);
       notice(
         productionErrorMessage(
           projectsResult.error,
@@ -21664,11 +21733,8 @@ function ProductionOperator({
     }
     if (requestVersion !== loadRequestVersion.current) return null;
     const nextProjects = (projectsResult.data ?? []) as ProductionOperatorProject[];
+    setProjectsFailed(false);
     setProjects(nextProjects);
-    // A delivery or a GM decision can finish the open project, so keep it current.
-    setDetailsProject((current) => current
-      ? nextProjects.find((project) => project.production_job_id === current.production_job_id) ?? current
-      : current);
     setLoading(false);
     return nextProjects;
   }, [notice, orgId]);
@@ -21689,29 +21755,31 @@ function ProductionOperator({
     };
   }, [load]);
 
-  const fetchProductionDetails = async (project: ProductionOperatorProject) => {
-    if (!project.production_job_id) return false;
-    setDetailsLoading(true);
+  const fetchProductionDetails = useCallback(async (jobId: string) => {
+    const requestVersion = ++detailsRequestVersion.current;
+    setDetailsFailed(false);
     const client = createClient();
     const [assignmentDetailsResult, deliveryResult, contextResult] = await Promise.all([
       client.rpc("get_production_box_maker_assignment_details", {
         p_organization_id: orgId,
-        p_production_job_id: project.production_job_id,
+        p_production_job_id: jobId,
       }),
       client.rpc("get_production_delivery_details", {
         p_organization_id: orgId,
-        p_production_job_id: project.production_job_id,
+        p_production_job_id: jobId,
       }),
       client.rpc("get_production_project_context", {
         p_organization_id: orgId,
-        p_production_job_id: project.production_job_id,
+        p_production_job_id: jobId,
       }),
     ]);
-    setDetailsLoading(false);
+    // A newer request, or another project, replaced this one.
+    if (requestVersion !== detailsRequestVersion.current) return;
     if (assignmentDetailsResult.error || deliveryResult.error || contextResult.error) {
       notice(productionErrorMessage(assignmentDetailsResult.error ?? deliveryResult.error ?? contextResult.error, "Production details could not load."));
       setProductionDetails(null);
-      return false;
+      setDetailsFailed(true);
+      return;
     }
     setProjectContext(contextResult.data as ProductionProjectContext);
     const assignmentPayload = (assignmentDetailsResult.data ?? {}) as { assignments?: unknown };
@@ -21782,68 +21850,14 @@ function ProductionOperator({
       daily_fund_available: 0,
       daily_fund_reserved: 0,
     });
-    return true;
+  }, [notice, orgId]);
+
+  const openProductionDetails = (project: ProductionOperatorProject) => {
+    if (project.production_job_id) openRecord(productionRecordPath(project.production_job_id));
   };
 
-  const openProductionDetails = async (project: ProductionOperatorProject) => {
-    if (!project.production_job_id) return;
-    setDetailsProject(project);
-    setProductionDetails(null);
-    setBoxMakerEditor(null);
-    setBoxMakerAssignment(null);
-    setBoxDrafts([]);
-    setDiscardBoxDraftsOpen(false);
-    setBoxProgressEditor(null);
-    setBoxEditRequestEditor(null);
-    setBoxTransferEditor(null);
-    setBoxMakerPaymentHistory([]);
-    setBoxMakerPaymentHistoryLoading(false);
-    setAdvanceRequestOpen(false);
-    setAdvanceRequestAmounts({});
-    setAdvanceRequestNote("");
-    setProductionDetailsTab("box_makers");
-    setAssignmentEditor(null);
-    setDeliveryEditor(null);
-    setDeliveryFile(null);
-    setDeliveryCorrectionRecord(null);
-    setDeliveryCorrectionNote("");
-    setDeliveryProof(null);
-    setProductionReopenNote(null);
-    setProjectContext(null);
-    setQuantityNote(null);
-    setDueDateEditor(null);
-    if (!(await fetchProductionDetails(project))) setDetailsProject(null);
-  };
-
-  const closeProductionDetails = () => {
-    setDetailsProject(null);
-    setProductionDetails(null);
-    setBoxMakerEditor(null);
-    setBoxMakerAssignment(null);
-    setBoxDrafts([]);
-    setDiscardBoxDraftsOpen(false);
-    setBoxProgressEditor(null);
-    setBoxEditRequestEditor(null);
-    setBoxTransferEditor(null);
-    setBoxMakerPaymentHistory([]);
-    setBoxMakerPaymentHistoryLoading(false);
-    setAdvanceRequestOpen(false);
-    setAdvanceRequestAmounts({});
-    setAdvanceRequestNote("");
-    setProductionDetailsTab("box_makers");
-    setAssignmentEditor(null);
-    setDeliveryEditor(null);
-    setDeliveryFile(null);
-    setDeliveryCorrectionRecord(null);
-    setDeliveryCorrectionNote("");
-    setDeliveryProof(null);
-    setProductionReopenNote(null);
-    setProjectContext(null);
-    setQuantityNote(null);
-    setDueDateEditor(null);
-  };
-
-  const loadBoxMakerPaymentHistory = async (assignmentId: string) => {
+  const loadBoxMakerPaymentHistory = useCallback(async (assignmentId: string) => {
+    const requestVersion = ++paymentHistoryRequestVersion.current;
     setBoxMakerPaymentHistoryLoading(true);
     const client = createClient();
     const [{ data, error }, decisions, { data: auth }] = await Promise.all([
@@ -21866,6 +21880,7 @@ function ProductionOperator({
           .eq("requested_by", auth.user.id)
           .eq("status", "awaiting_pdf")
       : null;
+    if (requestVersion !== paymentHistoryRequestVersion.current) return;
     setBoxMakerPaymentHistoryLoading(false);
     setDiscardableFormIds((unfinishedForms?.data ?? []).map((form) => String(form.id)));
     if (decisions.error) {
@@ -21878,7 +21893,58 @@ function ProductionOperator({
       return;
     }
     setBoxMakerPaymentHistory((data ?? []) as ProductionBoxMakerPaymentHistory[]);
-  };
+  }, [canEdit, notice, orgId]);
+
+  const activeBoxMakerAssignment = recordAssignmentId
+    ? productionDetails?.assignments.find((assignment) => assignment.id === recordAssignmentId) ?? null
+    : null;
+  const openAssignmentId = activeBoxMakerAssignment?.id ?? null;
+
+  // Every page starts clean: no popup or typed form follows the user to another page.
+  const shownPath = useRef(recordPath);
+  useEffect(() => {
+    if (shownPath.current === recordPath) return;
+    shownPath.current = recordPath;
+    forgetEntries();
+    setAddProjectOpen(false);
+    setProductionRemarkProject(null);
+    setBoxMakerEditor(null);
+    setBoxDrafts([]);
+    setBoxPendingDelete(null);
+    setBoxProgressEditor(null);
+    setBoxEditRequestEditor(null);
+    setBoxTransferEditor(null);
+    setAdvanceRequestAmounts({});
+    setAdvanceRequestNote("");
+    setAssignmentEditor(null);
+    setDeliveryEditor(null);
+    setDeliveryFile(null);
+    setDeliveryCorrectionRecord(null);
+    setDeliveryCorrectionNote("");
+    setDeliveryProof(null);
+    setProductionReopenNote(null);
+    setQuantityNote(null);
+    setDueDateEditor(null);
+    // The button that opened this page is gone, so keep the keyboard here.
+    if (document.activeElement === document.body) pageRef.current?.focus({ preventScroll: true });
+  }, [forgetEntries, recordPath]);
+
+  useEffect(() => {
+    detailsRequestVersion.current += 1;
+    setProductionDetails(null);
+    setProjectContext(null);
+    setProductionDetailsTab("box_makers");
+    if (detailsJobId) void fetchProductionDetails(detailsJobId);
+  }, [detailsJobId, fetchProductionDetails]);
+
+  useEffect(() => {
+    paymentHistoryRequestVersion.current += 1;
+    setBoxMakerPaymentHistory([]);
+    setBoxRequestDecisions([]);
+    setDiscardableFormIds([]);
+    if (openAssignmentId && canViewPaymentDetails) void loadBoxMakerPaymentHistory(openAssignmentId);
+    else setBoxMakerPaymentHistoryLoading(false);
+  }, [canViewPaymentDetails, loadBoxMakerPaymentHistory, openAssignmentId]);
 
   const discardUnfinishedPaymentForm = async (formId: string, assignmentId: string) => {
     setDetailsSaving(true);
@@ -21929,7 +21995,7 @@ function ProductionOperator({
   };
 
   const refreshProductionDetails = async () => {
-    if (detailsProject) await fetchProductionDetails(detailsProject);
+    if (detailsJobId) await fetchProductionDetails(detailsJobId);
   };
 
   const validateDeliveryFile = (file: File | null, label: string, required = true) => {
@@ -21948,30 +22014,27 @@ function ProductionOperator({
     return true;
   };
 
-  const openProductionDeliveryEditor = () => {
-    if (!requireProductionDeliveryDetails() || !productionDetails) return;
-    const available = productionDetails.delivery.boxes.some((box) => box.available_to_deliver > 0);
-    if (!available) {
-      notice("There are no completed quantities available to deliver yet.");
-      return;
+  const deliveryAvailable = Boolean(productionDetails?.delivery.boxes.some((box) => box.available_to_deliver > 0));
+  // Fill the delivery and box forms once the project behind the address has loaded.
+  useEffect(() => {
+    if (!productionDetails || !projectContext) return;
+    if (recordForm === "record-delivery" && !deliveryEditor) {
+      setProductionDetailsTab("delivery");
+      setDeliveryFile(null);
+      setDeliveryFileInputKey((current) => current + 1);
+      setDeliveryEditor({
+        delivery_date: isoToday(),
+        recipient: "",
+        delivery_note: "",
+        quantities: {},
+      });
     }
-    setProductionDetailsTab("delivery");
-    setDeliveryFile(null);
-    setDeliveryFileInputKey((current) => current + 1);
-    setDeliveryEditor({
-      delivery_date: isoToday(),
-      recipient: "",
-      delivery_note: "",
-      quantities: {},
-    });
-  };
-
-  const closeProductionDeliveryEditor = () => {
-    if (deliverySaving) return;
-    setDeliveryEditor(null);
-    setDeliveryFile(null);
-    setDeliveryFileInputKey((current) => current + 1);
-  };
+    if (recordForm === "add-boxes" && !boxDrafts.length) {
+      // Start from what the quotation still needs; staff only add the labor.
+      const fromQuotation = boxDraftsFromQuotation(projectContext.items ?? []);
+      setBoxDrafts(fromQuotation.length ? fromQuotation : [blankBoxDraft()]);
+    }
+  }, [boxDrafts.length, deliveryEditor, productionDetails, projectContext, recordForm]);
 
   const submitProductionDelivery = async () => {
     if (!requireProductionDeliveryDetails() || !detailsProject?.production_job_id || !productionDetails || !deliveryEditor) return;
@@ -22041,9 +22104,7 @@ function ProductionOperator({
       });
       if (error) throw error;
 
-      setDeliveryEditor(null);
-      setDeliveryFile(null);
-      setDeliveryFileInputKey((current) => current + 1);
+      leaveSavedForm();
       notice("Delivery recorded successfully.");
       await refreshProductionDetails();
       await load();
@@ -22171,16 +22232,7 @@ function ProductionOperator({
   };
 
   const openBoxMakerDetail = (assignment: ProductionOperatorAssignment) => {
-    setBoxMakerAssignment(assignment);
-    setBoxDrafts([]);
-    setDiscardBoxDraftsOpen(false);
-    setBoxProgressEditor(null);
-    setBoxEditRequestEditor(null);
-    setBoxTransferEditor(null);
-    setBoxMakerPaymentHistory([]);
-    setBoxRequestDecisions([]);
-    setDiscardableFormIds([]);
-    if (canViewPaymentDetails) void loadBoxMakerPaymentHistory(assignment.id);
+    if (recordJobId) openRecord(productionRecordPath(recordJobId, assignment.id));
   };
 
   const openBoxTransferRequest = (box: ProductionOperatorBox) => {
@@ -22240,31 +22292,15 @@ function ProductionOperator({
     ]);
   };
 
-  // Start from what the quotation still needs; staff only add the labor.
-  const openBoxDrafts = () => {
-    const fromQuotation = boxDraftsFromQuotation(projectContext?.items ?? []);
-    const drafts = fromQuotation.length ? fromQuotation : [blankBoxDraft()];
-    setBoxDraftStart(JSON.stringify(drafts));
-    setBoxDrafts(drafts);
-  };
-
   const removeBoxDraft = (index: number) => {
     setBoxDrafts((current) => current.length > 1
       ? current.filter((_, currentIndex) => currentIndex !== index)
       : current);
   };
 
-  const requestCloseBoxDrafts = () => {
-    if (JSON.stringify(boxDrafts) !== boxDraftStart) {
-      setDiscardBoxDraftsOpen(true);
-      return;
-    }
-    setBoxDrafts([]);
-  };
-
   const saveBoxes = async () => {
     if (!requireManageableProductionDetails()) return;
-    if (!boxMakerAssignment) return;
+    if (!activeBoxMakerAssignment) return;
     const boxes = boxDrafts.map((draft) => ({
       box_name: draft.box_name.trim(),
       quantity: Number(draft.quantity),
@@ -22288,25 +22324,25 @@ function ProductionOperator({
     setDetailsSaving(true);
     const result = await createClient().rpc("add_production_box_maker_boxes", {
       p_organization_id: orgId,
-      p_assignment_id: boxMakerAssignment.id,
+      p_assignment_id: activeBoxMakerAssignment.id,
       p_boxes: boxes,
     });
-    setDetailsSaving(false);
     if (result.error) {
+      setDetailsSaving(false);
       notice(productionErrorMessage(result.error, "The boxes could not be added."));
       return;
     }
-    setBoxDrafts([]);
-    setDiscardBoxDraftsOpen(false);
+    leaveSavedForm();
     notice(
       String(boxes.length) +
         " box" +
         (boxes.length === 1 ? "" : "es") +
         " added to " +
-        boxMakerAssignment.box_maker_name +
+        activeBoxMakerAssignment.box_maker_name +
         ".",
     );
     await refreshProductionDetails();
+    setDetailsSaving(false);
   };
 
   const saveBoxProgress = async () => {
@@ -22477,15 +22513,6 @@ function ProductionOperator({
     && n(box.pending_amount) <= 0
     && !projectContext?.pending_change_box_ids.includes(box.id);
 
-  const openAdvanceRequest = () => {
-    if (!canEdit || !detailsProject) return;
-    setAdvanceRequestAmounts(
-      Object.fromEntries(productionAdvanceBoxes.map((box) => [box.id, ""])),
-    );
-    setAdvanceRequestNote("");
-    setAdvanceRequestOpen(true);
-  };
-
   const submitAdvanceRequest = async () => {
     if (!canEdit || !detailsProject?.production_job_id) return;
     const projectBoxes = productionDetails?.assignments.flatMap((assignment) =>
@@ -22589,9 +22616,7 @@ function ProductionOperator({
       if (attachError) throw attachError;
       attached = true;
 
-      setAdvanceRequestOpen(false);
-      setAdvanceRequestAmounts({});
-      setAdvanceRequestNote("");
+      leaveSavedForm();
       notice(`Payment form ${controlNumber} was saved and sent to Finance.`);
       await refreshProductionDetails();
     } catch (error) {
@@ -22720,6 +22745,9 @@ function ProductionOperator({
     await load();
   };
 
+  const updateProject = (jobId: string, changes: Partial<ProductionOperatorProject>) =>
+    setProjects((current) => current.map((item) => item.production_job_id === jobId ? { ...item, ...changes } : item));
+
   const completeProductionProject = async (project: ProductionOperatorProject) => {
     if (!project.production_job_id || project.production_completed_at) return;
     setSavingId(project.production_job_id);
@@ -22735,18 +22763,13 @@ function ProductionOperator({
     notice("Production marked complete. Delivery can still be recorded in partial batches.");
     setCalendarDateFilter(null);
     setProductionPage(1);
-    const refreshedProjects = await load();
-    const refreshedProject = refreshedProjects?.find(
-      (item) => item.production_job_id === project.production_job_id,
-    );
-    const completedProject = refreshedProject ?? {
-      ...project,
+    // The list could not refresh, so show the saved change until it can.
+    if (!(await load())) updateProject(project.production_job_id, {
       production_completed_at: new Date().toISOString(),
       status_key: "production_complete",
       status_label: "Production Complete · Delivery Pending",
-    };
-    setDetailsProject(completedProject);
-    await fetchProductionDetails(completedProject);
+    });
+    await fetchProductionDetails(project.production_job_id);
   };
 
   const saveQuantityNote = async () => {
@@ -22813,18 +22836,14 @@ function ProductionOperator({
     }
     setProductionReopenNote(null);
     notice("Production was reopened. You can update the remaining work again.");
-    const refreshedProjects = await load();
-    const refreshedProject = refreshedProjects?.find((item) => item.production_job_id === detailsProject.production_job_id);
-    const nextProject = refreshedProject ?? {
-      ...detailsProject,
+    if (!(await load())) updateProject(detailsProject.production_job_id, {
       production_completed_at: null,
       production_completed_by: null,
       completed_at: null,
       status_key: "in_progress",
       status_label: "In Production",
-    };
-    setDetailsProject(nextProject);
-    await fetchProductionDetails(nextProject);
+    });
+    await fetchProductionDetails(detailsProject.production_job_id);
   };
 
   const boxDraftTotalQuantity = boxDrafts.reduce((total, draft) => total + (Number(draft.quantity) || 0), 0);
@@ -22931,10 +22950,24 @@ function ProductionOperator({
       ? "Some boxes have a change waiting for the General Manager. Their labor can be requested after the decision."
       : null,
   ].filter((message): message is string => Boolean(message));
-  const activeBoxMakerAssignment = boxMakerAssignment
-    ? productionDetails?.assignments.find((assignment) => assignment.id === boxMakerAssignment.id) ?? boxMakerAssignment
-    : null;
   const selectedBoxMakerCanEdit = detailsCanEdit && Boolean(activeBoxMakerAssignment?.is_active);
+  const detailsProjectName = text(detailsProject?.project_name, text(detailsProject?.quotation_no, "the project"));
+  // A shared link or a refresh can open a form that is closed to this user or this project.
+  const formBlockedReason = !recordForm
+    ? null
+    : !canEdit
+      ? "You have view-only access to Production."
+      : recordForm === "record-delivery"
+        ? deliveryAvailable ? null : "There are no completed quantities available to deliver yet."
+        : recordForm === "request-payment"
+          ? projectContext?.quotation_under_revision
+            ? "The quotation is being revised. New payment forms are paused until it is approved again."
+            : null
+          : selectedBoxMakerCanEdit
+            ? null
+            : detailsCanEdit
+              ? "This Box Maker is archived for this project, so no boxes can be added."
+              : "Production boxes cannot be added after Production is complete.";
   const editingBoxMaker = boxMakerEditor?.id
     ? productionDetails?.box_makers.find((boxMaker) => boxMaker.id === boxMakerEditor.id) ?? null
     : null;
@@ -22947,501 +22980,609 @@ function ProductionOperator({
   ) ?? [];
 
   return (
-    <div className="space-y-5">
-      <Panel
-        title="Projects"
-        detail={canEdit
-          ? "Projects added to Production. Track project dates, box makers, and box progress."
-          : "View-only access. Review production projects, remarks, details, and quotation PDFs."}
-        action={(
-          <div className="flex flex-wrap justify-end gap-2">
-            <label className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-[11px] font-medium text-[var(--color-text-secondary)] sm:w-64">
-              <Search size={13} aria-hidden="true" />
-              <span className="sr-only">Search Production projects</span>
-              <input
-                type="search"
-                value={projectSearch}
-                onChange={(event) => {
-                  setProjectSearch(event.target.value);
-                  setProductionPage(1);
-                }}
-                placeholder="Search client, project, or quotation"
-                className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[11px] text-[var(--color-text-primary)] outline-none"
-              />
-            </label>
-            {canEdit ? (
-              <Button
-                compact
-                disabled={loading || Boolean(savingId) || approvedProjects.length === 0}
-                onClick={() => {
-                  setSelectedProjectId("");
-                  setProjectDueDate("");
-                  setAddProjectOpen(true);
-                }}
-              >
-                <Plus size={14} />
-                Add project
-              </Button>
-            ) : null}
-          </div>
-        )}
-      >
-        <nav role="tablist" aria-label="Production project status" className="app-tabs mb-4">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={productionProjectTab === "waiting"}
-            className="app-tab"
-            onClick={() => {
-              setProductionProjectTab("waiting");
-              setCalendarDateFilter(null);
-              setProductionPage(1);
-            }}
-          >
-            Waiting for Production
-            <span className="ml-1 text-[11px] text-[var(--color-text-tertiary)]">
-              {waitingProjects.length}
-            </span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={productionProjectTab === "active"}
-            className="app-tab"
-            onClick={() => {
-              setProductionProjectTab("active");
-              setCalendarDateFilter(null);
-              setProductionPage(1);
-            }}
-          >
-            Active
-            <span className="ml-1 text-[11px] text-[var(--color-text-tertiary)]">
-              {visibleActiveProductionProjects.length}
-            </span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={productionProjectTab === "completed"}
-            className="app-tab"
-            onClick={() => {
-              setProductionProjectTab("completed");
-              setCalendarDateFilter(null);
-              setProductionPage(1);
-            }}
-          >
-            Completed
-            <span className="ml-1 text-[11px] text-[var(--color-text-tertiary)]">
-              {visibleCompletedProductionProjects.length}
-            </span>
-          </button>
-        </nav>
-        {productionProjectTab === "active" && (
-        <section className="mb-5 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 sm:p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Button
-                secondary
-                compact
-                onClick={() => {
-                  const start = monthStartFromValue(calendarMonth);
-                  start.setMonth(start.getMonth() - 3);
-                  setCalendarMonth(monthValue(start));
-                  setCalendarDateFilter(null);
-                  setProductionPage(1);
-                }}
-                aria-label="Show previous three months"
-              >
-                <ChevronLeft size={14} />
-              </Button>
-              <label className="flex min-h-8 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-[11px] font-medium text-[var(--color-text-secondary)]">
-                <CalendarDays size={14} className="text-[var(--color-accent)]" />
-                <span className="sr-only">Starting month</span>
-                <input
-                  type="month"
-                  value={calendarMonth}
-                  onChange={(event) => {
-                    setCalendarMonth(event.target.value);
-                    setCalendarDateFilter(null);
-                    setProductionPage(1);
-                  }}
-                  className="border-0 bg-transparent p-0 text-[11px] font-medium outline-none"
-                />
-              </label>
-              <Button
-                secondary
-                compact
-                onClick={() => {
-                  const start = monthStartFromValue(calendarMonth);
-                  start.setMonth(start.getMonth() + 3);
-                  setCalendarMonth(monthValue(start));
-                  setCalendarDateFilter(null);
-                  setProductionPage(1);
-                }}
-                aria-label="Show next three months"
-              >
-                <ChevronRight size={14} />
-              </Button>
+    <div ref={pageRef} tabIndex={-1} className="space-y-5 outline-none">
+      {recordPath ? (
+        <RecordPage backLabel={parentPath === PRODUCTION_LIST_PATH ? "Production" : parentPath === projectPath ? detailsProjectName : activeBoxMakerAssignment?.box_maker_name ?? "Box Maker"} onBack={goBack}>
+          {(detailsProject ? detailsFailed : projectsFailed) ? (
+            <div className="flex min-h-[160px] flex-col items-center justify-center gap-2 px-4 py-10 text-center" role="alert">
+              <p className="text-[12px] font-medium text-[var(--color-text-primary)]">Production details could not be loaded.</p>
+              <Button secondary compact small onClick={() => void (detailsProject ? refreshProductionDetails() : load())}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry</Button>
             </div>
-            <p className="text-[11px] text-[var(--color-text-secondary)]">
-              Due dates for projects, colored by Project Type. Select a date to filter the table.
-            </p>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-[var(--color-text-secondary)]">
-            {calendarProjectTypeLegend.map((legend) => (
-              <span key={legend.label} className="inline-flex items-center gap-1.5">
-                <span className="size-2.5 rounded-full" style={{ backgroundColor: legend.color }} aria-hidden="true" />
-                {legend.label}
-              </span>
-            ))}
-            {!calendarProjectTypeLegend.length && <span>No due dates in this stage.</span>}
-            {calendarDateFilter && (
-              <button
-                type="button"
-                className="font-medium text-[var(--color-accent-text)] hover:underline"
-                onClick={() => {
-                  setCalendarDateFilter(null);
-                  setProductionPage(1);
+          ) : !detailsProject && !loading ? (
+            <Empty>This project was not found, or it is no longer in Production.</Empty>
+          ) : !detailsProject || !productionDetails || !projectContext ? (
+            <LoadingState variant="section" label="Loading Production details..." />
+          ) : recordAssignmentId && !activeBoxMakerAssignment ? (
+            <Empty>This Box Maker is no longer on this project.</Empty>
+          ) : formBlockedReason ? (
+            <Empty>{formBlockedReason}</Empty>
+          ) : recordForm === "record-delivery" ? (
+            deliveryEditor && (
+              <form
+                ref={formRef}
+                onKeyDownCapture={rememberStart}
+                onPointerDownCapture={rememberStart}
+                className="p-4 sm:p-5"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void submitProductionDelivery();
                 }}
               >
-                Clear date filter
-              </button>
-            )}
-          </div>
-          <div className="mt-3 grid gap-3 xl:grid-cols-3">
-            {calendarMonths.map((calendarMonthDate) => {
-              const year = calendarMonthDate.getFullYear();
-              const monthIndex = calendarMonthDate.getMonth();
-              const firstWeekday = calendarMonthDate.getDay();
-              const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
-              return (
-                <section key={monthValue(calendarMonthDate)} className="overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)]">
-                  <h3 className="border-b border-[var(--color-border)] px-3 py-2 text-center text-[12px] font-semibold text-[var(--color-text-primary)]">
-                    {new Intl.DateTimeFormat("en-PH", { month: "long", year: "numeric" }).format(calendarMonthDate)}
-                  </h3>
-                  <div className="grid grid-cols-7 bg-[var(--color-surface-muted)] text-center text-[9px] font-semibold uppercase text-[var(--color-text-tertiary)]">
-                    {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((weekday) => (
-                      <span key={weekday} className="border-r border-[var(--color-border)] py-1 last:border-r-0">{weekday}</span>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">Record delivery</h2>
+                    <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
+                      {detailsProjectName} · Enter only the completed quantities being delivered now.
+                    </p>
+                  </div>
+                </div>
+                {projectContext && projectContext.client_payment !== "paid" && (
+                  <p role="status" className="mt-4 rounded-[var(--radius-control)] border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-3 py-2 text-[12px] text-[var(--color-warning-text)]">
+                    {projectContext.client_payment === "partial"
+                      ? "The client has not paid in full yet. You can still record this delivery."
+                      : "Finance has not recorded any client payment yet. You can still record this delivery."}
+                  </p>
+                )}
+                <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                  <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
+                    Delivery date
+                    <input
+                      required
+                      type="date"
+                      max={isoToday()}
+                      value={deliveryEditor.delivery_date}
+                      onChange={(event) => setDeliveryEditor((current) => current ? { ...current, delivery_date: event.target.value } : current)}
+                      className="input mt-0"
+                    />
+                  </label>
+                  <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
+                    Received by
+                    <input
+                      required
+                      maxLength={160}
+                      value={deliveryEditor.recipient}
+                      onChange={(event) => setDeliveryEditor((current) => current ? { ...current, recipient: event.target.value } : current)}
+                      placeholder="Client or authorized receiver"
+                      className="input mt-0"
+                    />
+                  </label>
+                </div>
+                <div className="mt-4 overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)]">
+                  <Table labels={["Box", "Box Maker", "Completed", "Already Delivered", "Available", "Deliver Now"]} minWidth={820}>
+                    {productionDeliveryBoxes.map((box) => (
+                      <tr key={box.id}>
+                        <td className="px-4 py-3 font-medium">{box.box_name}</td>
+                        <td className="px-4 py-3 text-[var(--color-text-secondary)]">{box.box_maker_name}</td>
+                        <td className="px-4 py-3 text-right tabular-nums">{box.completed_quantity}</td>
+                        <td className="px-4 py-3 text-right tabular-nums">{box.delivered_quantity}</td>
+                        <td className="px-4 py-3 text-right font-medium tabular-nums">{box.available_to_deliver}</td>
+                        <td className="px-4 py-3">
+                          <input
+                            aria-label={`Quantity to deliver for ${box.box_name}`}
+                            type="number"
+                            min="0"
+                            max={box.available_to_deliver}
+                            step="1"
+                            value={deliveryEditor.quantities[box.id] ?? ""}
+                            disabled={box.available_to_deliver <= 0 || deliverySaving}
+                            onChange={(event) => setDeliveryEditor((current) => current ? {
+                              ...current,
+                              quantities: { ...current.quantities, [box.id]: event.target.value },
+                            } : current)}
+                            className="input mt-0 w-28 text-right"
+                          />
+                        </td>
+                      </tr>
                     ))}
-                  </div>
-                  <div className="grid grid-cols-7">
-                    {Array.from({ length: 42 }, (_, index) => {
-                      const dayNumber = index - firstWeekday + 1;
-                      if (dayNumber < 1 || dayNumber > daysInMonth) {
-                        return <div key={index} className="min-h-11 border-b border-r border-[var(--color-border)] bg-[var(--color-surface-subtle)] last:border-r-0" />;
-                      }
-                      const date = new Date(year, monthIndex, dayNumber);
-                      const key = localDateKey(date);
-                      const dueProjects = calendarProjectsByDate.get(key) ?? [];
-                      const selected = calendarDateFilter === key;
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => {
-                            setCalendarDateFilter(selected ? null : key);
-                            setProductionPage(1);
-                          }}
-                          aria-pressed={selected}
-                          title={dueProjects.map((project) => text(project.project_name, text(project.quotation_no))).join(" · ") || undefined}
-                          className={`min-h-11 border-b border-r border-[var(--color-border)] p-1 text-right text-[10px] text-[var(--color-text-secondary)] last:border-r-0 hover:bg-[var(--color-surface-subtle)] ${selected ? "bg-[var(--color-accent-subtle)]" : ""}`}
-                        >
-                          <span className="block">{dayNumber}</span>
-                          {dueProjects.length > 0 && (
-                            <span className="mt-1 flex flex-wrap justify-end gap-1">
-                              {dueProjects.slice(0, 4).map((project) => (
-                                <span
-                                  key={`${project.production_job_id}-${project.status_key}`}
-                                  className="size-2.5 rounded-full ring-1 ring-black/10"
-                                  style={{ backgroundColor: productionCalendarDotColor(productionCalendarProjectType(project)) }}
-                                  aria-label={`${productionCalendarProjectType(project)} due`}
-                                />
-                              ))}
-                              {dueProjects.length > 4 && <span className="text-[9px] font-semibold text-[var(--color-text-tertiary)]">+{dueProjects.length - 4}</span>}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
-        </section>
-        )}
-        {productionProjectTab === "active" && lateProjectCount > 0 && (
-          <div className="mb-3">
-            <Button
-              secondary
-              compact
-              small
-              aria-pressed={lateOnly}
-              onClick={() => {
-                setLateOnly((current) => !current);
-                setProductionPage(1);
+                  </Table>
+                </div>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <label data-form-value={deliveryFile?.name ?? ""} className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
+                    Proof of Delivery
+                    <FileUploadControl
+                      inputKey={deliveryFileInputKey}
+                      accept="image/jpeg,image/png,image/webp"
+                      ariaLabel="Choose Proof of Delivery image"
+                      emptyLabel="Choose JPEG, PNG, or WebP image"
+                      files={deliveryFile ? [deliveryFile] : []}
+                      disabled={deliverySaving}
+                      onFilesSelected={(files) => setDeliveryFile(files[0] ?? null)}
+                    />
+                  </label>
+                  <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
+                    Notes
+                    <textarea
+                      maxLength={2000}
+                      rows={4}
+                      value={deliveryEditor.delivery_note}
+                      onChange={(event) => setDeliveryEditor((current) => current ? { ...current, delivery_note: event.target.value } : current)}
+                      placeholder="Optional delivery notes"
+                      className="input mt-0 min-h-[96px] resize-y"
+                    />
+                  </label>
+                </div>
+                <div className="mt-5 flex justify-end gap-2">
+                  <Button secondary disabled={deliverySaving} onClick={requestCloseForm}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
+                  <Button loading={deliverySaving} onClick={() => void submitProductionDelivery()}>
+                    <Check size={14} /> Confirm Delivery
+                  </Button>
+                </div>
+              </form>
+            )
+          ) : recordForm === "request-payment" ? (
+            <form
+              ref={formRef}
+              onKeyDownCapture={rememberStart}
+              onPointerDownCapture={rememberStart}
+              className="p-4 sm:p-5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submitAdvanceRequest();
               }}
             >
-              <CalendarDays size={13} /> {lateOnly ? "Show all projects" : `Show late projects (${lateProjectCount})`}
-            </Button>
-          </div>
-        )}
-        {loading ? (
-          <Empty>Loading Production projects...</Empty>
-        ) : productionProjectTab === "waiting" && visibleProductionRows.length ? (
-          <>
-            <Table labels={["Quotation ID", "Project", "Project Type", "Approved", "Action"]} minWidth={760}>
-              {visibleProductionRows.map((project) => (
-                <tr key={project.quotation_id}>
-                  <td className="whitespace-nowrap px-5 py-3 font-medium">{text(project.quotation_no, "-")}</td>
-                  <td className="px-5 py-3">
-                    <ProjectIdentity
-                      projectName={project.project_name}
-                      companyName={project.client_name}
-                      className="block"
-                      projectClassName="font-medium"
-                      partyClassName="text-[var(--color-text-secondary)]"
-                    />
-                  </td>
-                  <td className="px-5 py-3 text-[var(--color-text-secondary)]">{text(project.project_type, "-")}</td>
-                  <td className="whitespace-nowrap px-5 py-3 text-[var(--color-text-secondary)]">{project.approved_at ? day(project.approved_at) : "-"}</td>
-                  <td className="px-5 py-3 text-center">
-                    {canEdit ? (
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">Request Advance Payment</h2>
+                  <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
+                    {detailsProjectName} · Enter a partial amount for any box. Requests go directly to Finance; GM payment approval is not required.
+                  </p>
+                </div>
+              </div>
+              <div className="mt-5 space-y-4">
+                {productionDetails.assignments.map((assignment) => {
+                  const boxes = (assignment.boxes ?? []).filter(canPayForBox);
+                  if (!boxes.length) return null;
+                  return (
+                    <section key={assignment.id} className="overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)]">
+                      <div className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 text-[12px] font-semibold">{assignment.box_maker_name}</div>
+                      <Table labels={["Box", "Boxes Finished", "Total Labor Cost", "Paid", "Pending", "Remaining", "Request Amount"]} minWidth={860}>
+                        {boxes.map((box) => (
+                          <tr key={box.id}>
+                            <td className="px-4 py-3 font-medium">{box.box_name}</td>
+                            <td className="px-4 py-3 tabular-nums">{box.completed_quantity.toLocaleString()} of {box.quantity.toLocaleString()}</td>
+                            <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(box.total_labor_cost))}</td>
+                            <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(box.paid_amount))}</td>
+                            <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(box.pending_amount))}</td>
+                            <td className="px-4 py-3 text-right font-medium tabular-nums">{peso.format(n(box.remaining_amount))}</td>
+                            <td className="px-4 py-3">
+                              <input
+                                type="number"
+                                min="0"
+                                max={n(box.remaining_amount)}
+                                step="0.01"
+                                value={advanceRequestAmounts[box.id] ?? ""}
+                                onChange={(event) => setAdvanceRequestAmounts((current) => ({ ...current, [box.id]: event.target.value }))}
+                                className="input mt-0 text-right"
+                                aria-label={"Advance amount for " + box.box_name}
+                              />
+                            </td>
+                          </tr>
+                        ))}
+                      </Table>
+                    </section>
+                  );
+                })}
+                {!productionAdvanceBoxes.length && (
+                  <Empty>No boxes are currently eligible for a new advance request.</Empty>
+                )}
+                <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
+                  Shared request note
+                  <textarea required rows={3} maxLength={2000} value={advanceRequestNote} onChange={(event) => setAdvanceRequestNote(event.target.value)} className="input mt-0 min-h-[76px] resize-y" placeholder="Explain the advance request for Finance" />
+                </label>
+              </div>
+              <div className="mt-5 flex justify-end gap-2">
+                <Button secondary disabled={detailsSaving} onClick={requestCloseForm}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
+                <Button loading={detailsSaving} disabled={detailsSaving || !productionAdvanceBoxes.length} onClick={() => void submitAdvanceRequest()}><Check size={14} className="button-icon" aria-hidden="true" />Confirm requests</Button>
+              </div>
+            </form>
+          ) : activeBoxMakerAssignment && recordForm === "add-boxes" ? (
+            <form
+              ref={formRef}
+              onKeyDownCapture={rememberStart}
+              onPointerDownCapture={rememberStart}
+              className="p-4 sm:p-5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveBoxes();
+              }}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">Add boxes</h2>
+                  <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
+                    Add boxes for {activeBoxMakerAssignment.box_maker_name}. Names and quantities still needed come from the quotation. Remove the boxes this Box Maker will not make.
+                  </p>
+                </div>
+              </div>
+              <div className="mt-5 grid gap-3">
+                {boxDrafts.map((draft, index) => (
+                  <div key={index} className="grid gap-3 rounded-[var(--radius-control)] border border-[var(--color-border)] p-3 sm:grid-cols-[minmax(0,1.4fr)_110px_140px_150px_88px] sm:items-end">
+                    <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
+                      Box {index + 1} name
+                      <input
+                        required
+                        maxLength={160}
+                        autoFocus={index === boxDrafts.length - 1}
+                        value={draft.box_name}
+                        onChange={(event) => setBoxDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, box_name: event.target.value } : item))}
+                        className="input mt-0"
+                      />
+                    </label>
+                    <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
+                      Quantity
+                      <input
+                        required
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={draft.quantity}
+                        onChange={(event) => setBoxDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, quantity: event.target.value } : item))}
+                        className="input mt-0 text-right"
+                      />
+                    </label>
+                    <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
+                      Labor cost / box
+                      <input
+                        required
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={draft.labor_cost}
+                        onChange={(event) => setBoxDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, labor_cost: event.target.value } : item))}
+                        className="input mt-0 text-right"
+                      />
+                    </label>
+                    <div className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
+                      Total labor cost
+                      <div className="flex min-h-9 items-center justify-end rounded-[var(--radius-control)] bg-[var(--color-surface-subtle)] px-3 tabular-nums">
+                        {peso.format((Number(draft.quantity) || 0) * (Number(draft.labor_cost) || 0))}
+                      </div>
+                    </div>
+                    {draft.labor_cost.trim() && Number(draft.labor_cost) === 0 ? (
+                      <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)] sm:col-span-5 sm:row-start-2">
+                        Reason for zero labor
+                        <input
+                          required
+                          maxLength={500}
+                          value={draft.labor_note}
+                          placeholder="For example: labor is included in the lid"
+                          onChange={(event) => setBoxDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, labor_note: event.target.value } : item))}
+                          className="input mt-0"
+                        />
+                      </label>
+                    ) : null}
+                    <div className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
+                      Remove
                       <Button
+                        secondary
                         compact
                         small
-                        disabled={Boolean(savingId)}
-                        onClick={() => {
-                          setSelectedProjectId(project.quotation_id);
-                          setProjectDueDate("");
-                          setAddProjectOpen(true);
-                        }}
+                        disabled={boxDrafts.length <= 1 || detailsSaving}
+                        onClick={() => removeBoxDraft(index)}
                       >
-                        <Plus size={13} /> Add
+                        <Trash2 size={13} /> Remove
                       </Button>
-                    ) : "-"}
-                  </td>
-                </tr>
-              ))}
-            </Table>
-            <TablePagination
-              page={activeProductionPage}
-              pageCount={productionPageCount}
-              total={productionTableProjects.length}
-              onPageChange={setProductionPage}
-              label="Waiting projects pagination"
-            />
-          </>
-        ) : visibleProductionRows.length ? (
-          <>
-            <Table
-              labels={["Quotation ID", "Project", "Project Type", "Due Date", "Status", "Remarks", "Actions"]}
-              minWidth={1280}
-              columnWidths={["14%", "21%", "17%", "12%", "12%", "14%", "10%"]}
-            >
-              {visibleProductionRows.map((project) => {
-                const overdue = isProductionProjectOverdue(project);
-                const statusKey = productionProjectStatusKey(project);
-                return (
-                  <tr key={project.production_job_id ?? project.quotation_id}>
-                    <td className="whitespace-nowrap px-5 py-3 font-medium">
-                      {text(project.quotation_no, "-")}
-                    </td>
-                    <td className="px-5 py-3">
-                      <ProjectIdentity
-                        projectName={project.project_name}
-                        companyName={project.client_name}
-                        className="block"
-                        projectClassName="font-medium"
-                        partyClassName="text-[var(--color-text-secondary)]"
-                      />
-                    </td>
-                    <td className="px-5 py-3 text-[var(--color-text-secondary)]">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span
-                          className="size-2.5 shrink-0 rounded-full ring-1 ring-black/10"
-                          style={{ backgroundColor: quotationProjectTypeColors[text(project.project_type, "").trim()] ?? "#64748b" }}
-                          aria-hidden="true"
-                        />
-                        {text(project.project_type, "-")}
-                      </span>
-                    </td>
-                    <td
-                      className={`whitespace-nowrap px-5 py-3 ${overdue ? "font-semibold text-[var(--color-danger-text)]" : "text-[var(--color-text-secondary)]"}`}
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span>{day(project.due_date)}</span>
-                        {overdue ? (
-                          <span className="inline-flex items-center rounded-full border border-[var(--color-danger-border)] bg-[var(--color-danger-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--color-danger-text)]">
-                            Overdue
-                          </span>
-                        ) : null}
-                      </div>
-                    </td>
-                    <td className="px-5 py-3">
-                      <span
-                        className={"inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium capitalize " + statusStyle(project.quantity_check_needed ? "pending" : statusKey)}
-                      >
-                        {productionProjectStatusLabel(project)}
-                      </span>
-                      {project.quotation_under_revision ? (
-                        <span className="mt-1 block text-[10px] font-medium text-[var(--color-warning-text)]">Quotation being revised</span>
-                      ) : null}
-                    </td>
-                    <td className="px-5 py-3 text-center text-[var(--color-text-secondary)]">
-                      {text(project.operator_remark, "").trim() ? (
-                        <NoteAction
-                          label="View production remark"
-                          onClick={() => setProductionRemarkProject(project)}
-                        />
-                      ) : (
-                        "-"
-                      )}
-                    </td>
-                    <td className="px-5 py-3"><TableActions>
-                      <div className="flex min-w-max flex-nowrap items-center justify-center gap-2 whitespace-nowrap">
-                        <ActionIcon
-                          label={project.pdf_available === false ? "Price Quotation PDF unavailable" : "View Price Quotation PDF"}
-                          confirm={false}
-                          loading={pdfLoadingId === project.quotation_id}
-                          disabled={project.pdf_available === false || Boolean(pdfLoadingId)}
-                          onClick={() => void openQuotationPdf(project)}
-                        >
-                          <FileText size={15} />
-                        </ActionIcon>
-                        <ActionIcon label="Manage" confirm={false} disabled={!project.production_job_id || Boolean(detailsSaving)} loading={detailsLoading && detailsProject?.production_job_id === project.production_job_id} onClick={() => void openProductionDetails(project)}><Settings size={15} aria-hidden="true" /></ActionIcon>
-                      </div>
-                    </TableActions></td>
-                  </tr>
-                );
-              })}
-            </Table>
-            <TablePagination
-              page={activeProductionPage}
-              pageCount={productionPageCount}
-              total={productionTableProjects.length}
-              onPageChange={setProductionPage}
-              label="Projects pagination"
-            />
-          </>
-        ) : (
-          <Empty>
-            {projectSearch.trim()
-              ? "No projects match your search."
-              : productionProjectTab === "waiting"
-              ? "No newly approved quotations are waiting. Older ones are in Add project."
-              : productionProjectTab === "completed"
-              ? "No completed projects yet."
-              : calendarDateFilter
-              ? "No projects are due on " + day(calendarDateFilter) + "."
-              : "No projects are in Production. Use Add project to select an approved quotation."}
-          </Empty>
-        )}
-      </Panel>
-
-      {detailsProject && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-[#151922]/30 p-4">
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="production-details-title"
-            className="flex max-h-[calc(100vh-2rem)] w-full max-w-[1200px] flex-col overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-xl"
-          >
-            <header className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] p-4">
-              <div className="min-w-0">
-                <h2
-                  id="production-details-title"
-                  className="text-[15px] font-semibold text-[var(--color-text-primary)]"
-                >
-                  Project details
-                </h2>
-                <p className="mt-1 truncate text-[12px] text-[var(--color-text-secondary)]">
-                  {text(detailsProject.quotation_no, "-")} - {text(detailsProject.project_name, "Untitled project")}
-                </p>
-                <p className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-[var(--color-text-secondary)]">
-                  Due {detailsProject.due_date ? day(detailsProject.due_date) : "date not set"}
-                  {canEdit && !isCompletedProductionProject(detailsProject) ? (
-                    <button
-                      type="button"
-                      className="font-medium text-[var(--color-accent-text)] hover:underline"
-                      disabled={detailsSaving}
-                      onClick={() => setDueDateEditor({ due_date: text(detailsProject.due_date, "").slice(0, 10), reason: "" })}
-                    >
-                      Change due date
-                    </button>
-                  ) : null}
-                </p>
+                    </div>
+                  </div>
+                ))}
               </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {detailsCanEdit && !detailsProject.production_completed_at && (
-                  <Button
-                    tone="green"
-                    compact
-                    small
-                    confirm
-                    confirmationText="Mark Production as complete? All boxes must be finished. The project stays Active until everything is delivered."
-                    loading={savingId === detailsProject.production_job_id}
-                    disabled={Boolean(savingId) || detailsSaving || !productionCanBeCompleted}
-                    onClick={() => void completeProductionProject(detailsProject)}
-                  >
-                    <CheckCircle2 size={13} />
-                    Mark Production Complete
+              <div className="mt-4 grid gap-3 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 sm:grid-cols-3">
+                <div>
+                  <p className="text-[10px] uppercase tracking-wide text-[var(--color-text-tertiary)]">New boxes</p>
+                  <p className="mt-1 text-[14px] font-semibold text-[var(--color-text-primary)]">{boxDrafts.length}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-wide text-[var(--color-text-tertiary)]">Total quantity</p>
+                  <p className="mt-1 text-[14px] font-semibold tabular-nums text-[var(--color-text-primary)]">{boxDraftTotalQuantity.toLocaleString()}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-wide text-[var(--color-text-tertiary)]">Total labor cost</p>
+                  <p className="mt-1 text-[14px] font-semibold tabular-nums text-[var(--color-text-primary)]">{peso.format(boxDraftTotalLaborCost)}</p>
+                </div>
+              </div>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                <Button secondary compact onClick={addBoxDraft}>
+                  <Plus size={13} /> Add another box
+                </Button>
+                <div className="flex gap-2">
+                  <Button secondary disabled={detailsSaving} onClick={requestCloseForm}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
+                  <Button loading={detailsSaving} disabled={detailsSaving} onClick={() => void saveBoxes()}><Check size={14} className="button-icon" aria-hidden="true" />
+                    Confirm {boxDrafts.length} box{boxDrafts.length === 1 ? "" : "es"}
                   </Button>
+                </div>
+              </div>
+            </form>
+          ) : activeBoxMakerAssignment ? (
+            <>
+              <header className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] p-4">
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">
+                    {activeBoxMakerAssignment.box_maker_name}
+                  </h2>
+                  <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
+                    {detailsProjectName} · Assignment history and box progress
+                  </p>
+                </div>
+              </header>
+              <div className="p-4">
+                <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  {[
+                    ["Production", `${activeBoxMakerAssignment.completed_quantity.toLocaleString()} / ${activeBoxMakerAssignment.assigned_quantity.toLocaleString()}`, `${activeBoxMakerAssignment.remaining_to_make.toLocaleString()} remaining to make`],
+                    ["Delivery", `${activeBoxMakerAssignment.delivered_quantity.toLocaleString()} / ${activeBoxMakerAssignment.assigned_quantity.toLocaleString()}`, `${activeBoxMakerAssignment.remaining_to_deliver.toLocaleString()} remaining to deliver`],
+                    ["Advances", canViewPaymentDetails ? peso.format(n(activeBoxMakerAssignment.paid_advances)) : "Restricted", canViewPaymentDetails ? `${peso.format(n(activeBoxMakerAssignment.pending_advances))} pending` : "Production / Finance only"],
+                    ["Balance", canViewPaymentDetails ? peso.format(n(activeBoxMakerAssignment.outstanding_balance)) : "Restricted", canViewPaymentDetails ? "Outstanding labor balance" : "Production / Finance only"],
+                  ].map(([label, value, detail]) => (
+                    <div key={label} className="rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3">
+                      <p className="text-[10px] uppercase tracking-wide text-[var(--color-text-tertiary)]">{label}</p>
+                      <p className="mt-1 text-[15px] font-semibold tabular-nums text-[var(--color-text-primary)]">{value}</p>
+                      <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{detail}</p>
+                    </div>
+                  ))}
+                </div>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <p className="text-[12px] font-semibold text-[var(--color-text-primary)]">Status</p>
+                      <Status value={activeBoxMakerAssignment.status || "Not Started"} />
+                      {!activeBoxMakerAssignment.is_active && <Status value="Archived" />}
+                    </div>
+                    <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">
+                      {activeBoxMakerAssignment.is_active
+                        ? "Production Manager can update completed quantities. Box edits and transfers require General Manager approval."
+                        : "This assignment is archived. Its boxes and payment history remain available for audit."}
+                    </p>
+                  </div>
+                  {selectedBoxMakerCanEdit && (
+                    <Button
+                      compact
+                      disabled={detailsSaving}
+                      onClick={() => openRecord(productionRecordPath(recordJobId ?? "", activeBoxMakerAssignment.id, "add-boxes"))}
+                    >
+                      <Plus size={13} /> Add box
+                    </Button>
+                  )}
+                </div>
+                <Table className="table-sticky-first" labels={["Box", "Production", "Delivered", "Status", "Total Labor Cost", "Paid", "Remaining", "Action"]} minWidth={1040}>
+                  {activeBoxMakerAssignment.boxes?.length ? (
+                    activeBoxMakerAssignment.boxes.map((box) => (
+                      <tr key={box.id}>
+                        <td className="px-4 py-3 font-medium"><span>{box.box_name}</span></td>
+                        <td className="px-4 py-3 tabular-nums">
+                          {box.completed_quantity}/{box.quantity}
+                          <span className="block text-[10px] text-[var(--color-text-secondary)]">
+                            {box.remaining_quantity} remaining
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 tabular-nums">
+                          {box.delivered_quantity}/{box.quantity}
+                          <span className="block text-[10px] text-[var(--color-text-secondary)]">
+                            {box.remaining_to_deliver} remaining
+                          </span>
+                        </td>
+                        <td className="px-4 py-3"><Status value={box.status} /></td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          {canViewPaymentDetails ? peso.format(n(box.total_labor_cost)) : "Restricted"}
+                          {canViewPaymentDetails && projectContext?.labor_notes[box.id] ? (
+                            <span className="ml-auto block max-w-[180px] whitespace-normal break-words text-[10px] text-[var(--color-text-secondary)]">{projectContext.labor_notes[box.id]}</span>
+                          ) : null}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums">{canViewPaymentDetails ? peso.format(n(box.paid_amount)) : "Restricted"}</td>
+                        <td className="px-4 py-3 text-right font-medium tabular-nums">
+                          {canViewPaymentDetails ? peso.format(n(box.remaining_amount)) : "Restricted"}
+                          {canViewPaymentDetails && n(box.pending_amount) > 0 && (
+                            <span className="block text-[10px] text-[var(--color-warning-text)]">
+                              Pending: {peso.format(n(box.pending_amount))}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex min-w-max items-center justify-center gap-1">
+                            {selectedBoxMakerCanEdit ? (
+                              <>
+                                <span className="hidden sm:contents">
+                                  {boxRowActions(box).slice(0, 3).map(({ label, icon: Icon, tone, disabled, disabledReason, onSelect }) => (
+                                    <ActionIcon
+                                      key={label}
+                                      label={disabledReason ?? label}
+                                      tone={tone}
+                                      confirm={false}
+                                      disabled={disabled}
+                                      onClick={onSelect}
+                                    >
+                                      <Icon size={15} aria-hidden="true" />
+                                    </ActionIcon>
+                                  ))}
+                                  <RowActionsMenu
+                                    heading="Box"
+                                    label={`More actions for ${box.box_name}`}
+                                    actions={boxRowActions(box).slice(3)}
+                                  />
+                                </span>
+                                <span className="sm:hidden">
+                                  <RowActionsMenu
+                                    heading="Box"
+                                    label={`Actions for ${box.box_name}`}
+                                    actions={boxRowActions(box)}
+                                  />
+                                </span>
+                                {box.transfer_pending && (
+                                  <span className="self-center text-[10px] text-[var(--color-warning-text)]">Transfer pending</span>
+                                )}
+                              </>
+                            ) : "-"}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-10 text-center text-[var(--color-text-secondary)]">
+                        No boxes assigned. Use Add box to create the first box for this Box Maker.
+                      </td>
+                    </tr>
+                  )}
+                </Table>
+                <section className="mt-4 overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)]">
+                  <div className="border-b border-[var(--color-border)] px-3 py-2">
+                    <h3 className="text-[12px] font-semibold text-[var(--color-text-primary)]">Advance and payment history</h3>
+                    <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">Every request is retained with its approval, cash-out, and payment-form status.</p>
+                  </div>
+                  {!canViewPaymentDetails ? (
+                    <p className="p-4 text-[11px] text-[var(--color-text-secondary)]">Payment amounts and transaction details are restricted to authorized Production and Finance users.</p>
+                  ) : boxMakerPaymentHistoryLoading ? (
+                    <div className="p-4 text-[11px] text-[var(--color-text-secondary)]">Loading payment history...</div>
+                  ) : boxMakerPaymentHistory.length ? (
+                      <Table labels={["Requested Date", "Box", "Requested", "Approved", "Status", "Payment", "Reference"]} minWidth={920}>
+                      {boxMakerPaymentHistory.map((payment) => {
+                        // Request status wins: returned and cancelled rows keep their cashout value.
+                        const returnedByFinance = payment.status === "needs_revision" && Boolean(payment.payment_form_id);
+                        const unfinished = payment.status === "approved" && payment.payment_form_status === "awaiting_pdf";
+                        const paymentStatus = returnedByFinance
+                          ? "Returned by Finance"
+                          : payment.status !== "approved"
+                            ? productionOperatorStatusLabel(payment.status)
+                            : unfinished
+                              ? "Unfinished"
+                              : payment.cashout_status === "paid"
+                                ? "Paid"
+                                : payment.cashout_status === "awaiting_cashout"
+                                  ? "Awaiting Cashout"
+                                  : "Approved";
+                        return (
+                          <tr key={payment.id}>
+                            <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{day(payment.requested_at)}</td>
+                            <td className="px-4 py-3">{text(payment.box_name, "Project advance")}</td>
+                            <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(payment.requested_amount))}</td>
+                            <td className="px-4 py-3 text-right tabular-nums">{payment.approved_amount == null ? "—" : peso.format(n(payment.approved_amount))}</td>
+                            <td className="px-4 py-3"><TableActions>
+                              <Status value={paymentStatus} />
+                              {returnedByFinance && payment.decision_note && (
+                                <span className="mt-1 block max-w-56 whitespace-normal text-[10px] text-[var(--color-text-secondary)]">
+                                  Finance returned this form: {payment.decision_note}
+                                </span>
+                              )}
+                              {unfinished && payment.payment_form_id && discardableFormIds.includes(payment.payment_form_id) && (
+                                <div className="mt-1">
+                                  <ActionIcon label="Discard" confirmationDescription="Discard this unfinished request? Every box on the same payment form is released so you can submit it again." disabled={detailsSaving} onClick={() => void discardUnfinishedPaymentForm(payment.payment_form_id!, payment.assignment_id)}><Trash2 size={15} aria-hidden="true" /></ActionIcon>
+                                </div>
+                              )}
+                            </TableActions></td>
+                            <td className="px-4 py-3">
+                              <span className="whitespace-nowrap">{payment.payment_date ? day(payment.payment_date) : "—"}</span>
+                            </td>
+                            <td className="px-4 py-3">
+                              <span>{payment.cashout_reference_number || payment.finance_reference_number || "—"}</span>
+                              {payment.cashout_note && <span className="block max-w-48 truncate text-[10px] text-[var(--color-text-secondary)]" title={payment.cashout_note}>{payment.cashout_note}</span>}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </Table>
+                  ) : (
+                    <Empty>No advance or payment transactions have been recorded for this Box Maker.</Empty>
+                  )}
+                </section>
+                {boxRequestDecisions.length > 0 && (
+                  <section className="mt-4 overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)]">
+                    <div className="border-b border-[var(--color-border)] px-3 py-2">
+                      <h3 className="text-[12px] font-semibold text-[var(--color-text-primary)]">Declined box requests</h3>
+                    </div>
+                    <Table labels={["Date", "Box", "Request", "Status", "General Manager note"]} minWidth={720}>
+                      {boxRequestDecisions.map((decision) => (
+                        <tr key={decision.id}>
+                          <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{day(decision.decided_at)}</td>
+                          <td className="px-4 py-3">{decision.box_name}</td>
+                          <td className="px-4 py-3">{decision.request_type === "edit" ? "Box edit" : "Transfer"}</td>
+                          <td className="px-4 py-3"><Status value={productionOperatorStatusLabel(decision.status)} /></td>
+                          <td className="max-w-[320px] whitespace-normal px-4 py-3 text-[var(--color-text-secondary)]">{text(decision.decision_note, "-")}</td>
+                        </tr>
+                      ))}
+                    </Table>
+                  </section>
                 )}
-                {canEdit && detailsProject.production_completed_at && !detailsIsFullyDelivered && (
-                  <Button
-                    secondary
-                    compact
-                    small
-                    disabled={detailsSaving || Boolean(savingId)}
-                    onClick={() => setProductionReopenNote("")}
-                  >
-                    <RotateCcw size={13} />
-                    Reopen Production
-                  </Button>
-                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--color-border)] p-4">
+                <div className="min-w-0">
+                  <h2 className="break-words text-[15px] font-semibold text-[var(--color-text-primary)]">
+                    {detailsProjectName}
+                  </h2>
+                  <p className="mt-1 truncate text-[12px] text-[var(--color-text-secondary)]">
+                    {[text(detailsProject.quotation_no, ""), text(detailsProject.client_name, "")].filter(Boolean).join(" · ") || "-"}
+                  </p>
+                  <p className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-[var(--color-text-secondary)]">
+                    Due {detailsProject.due_date ? day(detailsProject.due_date) : "date not set"}
+                    {canEdit && !isCompletedProductionProject(detailsProject) ? (
+                      <button
+                        type="button"
+                        className="font-medium text-[var(--color-accent-text)] hover:underline"
+                        disabled={detailsSaving}
+                        onClick={() => setDueDateEditor({ due_date: text(detailsProject.due_date, "").slice(0, 10), reason: "" })}
+                      >
+                        Change due date
+                      </button>
+                    ) : null}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {detailsCanEdit && !detailsProject.production_completed_at && (
+                    <Button
+                      tone="green"
+                      compact
+                      small
+                      confirm
+                      confirmationText="Mark Production as complete? All boxes must be finished. The project stays Active until everything is delivered."
+                      loading={savingId === detailsProject.production_job_id}
+                      disabled={Boolean(savingId) || detailsSaving || !productionCanBeCompleted}
+                      onClick={() => void completeProductionProject(detailsProject)}
+                    >
+                      <CheckCircle2 size={13} />
+                      Mark Production Complete
+                    </Button>
+                  )}
+                  {canEdit && detailsProject.production_completed_at && !detailsIsFullyDelivered && (
+                    <Button
+                      secondary
+                      compact
+                      small
+                      disabled={detailsSaving || Boolean(savingId)}
+                      onClick={() => setProductionReopenNote("")}
+                    >
+                      <RotateCcw size={13} />
+                      Reopen Production
+                    </Button>
+                  )}
+                </div>
+              </header>
+
+              <nav role="tablist" aria-label="Production project sections" className="app-tabs px-4">
                 <button
                   type="button"
-                  aria-label="Close Production details"
-                  className="text-[var(--color-text-secondary)]"
-                  onClick={closeProductionDetails}
+                  role="tab"
+                  id="production-box-makers-tab"
+                  aria-selected={productionDetailsTab === "box_makers"}
+                  aria-controls="production-box-makers-panel"
+                  className="app-tab"
+                  onClick={() => setProductionDetailsTab("box_makers")}
                 >
-                  <X size={17} />
+                  Box Makers
                 </button>
-              </div>
-            </header>
+                <button
+                  type="button"
+                  role="tab"
+                  id="production-delivery-tab"
+                  aria-selected={productionDetailsTab === "delivery"}
+                  aria-controls="production-delivery-panel"
+                  className="app-tab"
+                  onClick={() => setProductionDetailsTab("delivery")}
+                >
+                  Delivery
+                </button>
+              </nav>
 
-            <nav role="tablist" aria-label="Production project sections" className="app-tabs px-4">
-              <button
-                type="button"
-                role="tab"
-                id="production-box-makers-tab"
-                aria-selected={productionDetailsTab === "box_makers"}
-                aria-controls="production-box-makers-panel"
-                className="app-tab"
-                onClick={() => setProductionDetailsTab("box_makers")}
-              >
-                Box Makers
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="production-delivery-tab"
-                aria-selected={productionDetailsTab === "delivery"}
-                aria-controls="production-delivery-panel"
-                className="app-tab"
-                onClick={() => setProductionDetailsTab("delivery")}
-              >
-                Delivery
-              </button>
-            </nav>
-
-            {detailsLoading && !productionDetails ? (
-              <div className="grid min-h-64 place-items-center p-6 text-[12px] text-[var(--color-text-secondary)]">
-                Loading Production details...
-              </div>
-            ) : productionDetails ? (
-              <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              <div className="p-4">
                 <div
                   id="production-box-makers-panel"
                   role="tabpanel"
@@ -23471,7 +23612,7 @@ function ProductionOperator({
                         <Button
                           compact
                           disabled={detailsSaving || productionAdvanceBoxes.length === 0 || projectContext?.quotation_under_revision}
-                          onClick={openAdvanceRequest}
+                          onClick={() => openRecord(productionRecordPath(recordJobId ?? "", undefined, "request-payment"))}
                         >
                           <Wallet size={13} />
                           Request Advance Payment
@@ -23560,7 +23701,7 @@ function ProductionOperator({
                   role="tabpanel"
                   aria-labelledby="production-delivery-tab"
                   hidden={productionDetailsTab !== "delivery"}
-                  className="mt-4 overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)]"
+                  className="overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)]"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--color-border)] p-3">
                     <div>
@@ -23573,7 +23714,7 @@ function ProductionOperator({
                       <Button
                         compact
                         disabled={deliverySaving || !productionDeliveryBoxes.some((box) => box.available_to_deliver > 0)}
-                        onClick={openProductionDeliveryEditor}
+                        onClick={() => openRecord(productionRecordPath(recordJobId ?? "", undefined, "record-delivery"))}
                       >
                         <Send size={13} /> Record Delivery
                       </Button>
@@ -23655,12 +23796,402 @@ function ProductionOperator({
                   </div>
                 </div>
               </div>
-            ) : (
-              <Empty>Production details could not be loaded.</Empty>
-            )}
+            </>
+          )}
+        </RecordPage>
+      ) : (
+        <Panel
+          title="Projects"
+          detail={canEdit
+            ? "Projects added to Production. Track project dates, box makers, and box progress."
+            : "View-only access. Review production projects, remarks, details, and quotation PDFs."}
+          action={(
+            <div className="flex flex-wrap justify-end gap-2">
+              <label className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-[11px] font-medium text-[var(--color-text-secondary)] sm:w-64">
+                <Search size={13} aria-hidden="true" />
+                <span className="sr-only">Search Production projects</span>
+                <input
+                  type="search"
+                  value={projectSearch}
+                  onChange={(event) => {
+                    setProjectSearch(event.target.value);
+                    setProductionPage(1);
+                  }}
+                  placeholder="Search client, project, or quotation"
+                  className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[11px] text-[var(--color-text-primary)] outline-none"
+                />
+              </label>
+              {canEdit ? (
+                <Button
+                  compact
+                  disabled={loading || Boolean(savingId) || approvedProjects.length === 0}
+                  onClick={() => {
+                    setSelectedProjectId("");
+                    setProjectDueDate("");
+                    setAddProjectOpen(true);
+                  }}
+                >
+                  <Plus size={14} />
+                  Add project
+                </Button>
+              ) : null}
+            </div>
+          )}
+        >
+          <nav role="tablist" aria-label="Production project status" className="app-tabs mb-4">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={productionProjectTab === "waiting"}
+              className="app-tab"
+              onClick={() => {
+                setProductionProjectTab("waiting");
+                setCalendarDateFilter(null);
+                setProductionPage(1);
+              }}
+            >
+              Waiting for Production
+              <span className="ml-1 text-[11px] text-[var(--color-text-tertiary)]">
+                {waitingProjects.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={productionProjectTab === "active"}
+              className="app-tab"
+              onClick={() => {
+                setProductionProjectTab("active");
+                setCalendarDateFilter(null);
+                setProductionPage(1);
+              }}
+            >
+              Active
+              <span className="ml-1 text-[11px] text-[var(--color-text-tertiary)]">
+                {visibleActiveProductionProjects.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={productionProjectTab === "completed"}
+              className="app-tab"
+              onClick={() => {
+                setProductionProjectTab("completed");
+                setCalendarDateFilter(null);
+                setProductionPage(1);
+              }}
+            >
+              Completed
+              <span className="ml-1 text-[11px] text-[var(--color-text-tertiary)]">
+                {visibleCompletedProductionProjects.length}
+              </span>
+            </button>
+          </nav>
+          {productionProjectTab === "active" && (
+          <section className="mb-5 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Button
+                  secondary
+                  compact
+                  onClick={() => {
+                    const start = monthStartFromValue(calendarMonth);
+                    start.setMonth(start.getMonth() - 3);
+                    setCalendarMonth(monthValue(start));
+                    setCalendarDateFilter(null);
+                    setProductionPage(1);
+                  }}
+                  aria-label="Show previous three months"
+                >
+                  <ChevronLeft size={14} />
+                </Button>
+                <label className="flex min-h-8 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-[11px] font-medium text-[var(--color-text-secondary)]">
+                  <CalendarDays size={14} className="text-[var(--color-accent)]" />
+                  <span className="sr-only">Starting month</span>
+                  <input
+                    type="month"
+                    value={calendarMonth}
+                    onChange={(event) => {
+                      setCalendarMonth(event.target.value);
+                      setCalendarDateFilter(null);
+                      setProductionPage(1);
+                    }}
+                    className="border-0 bg-transparent p-0 text-[11px] font-medium outline-none"
+                  />
+                </label>
+                <Button
+                  secondary
+                  compact
+                  onClick={() => {
+                    const start = monthStartFromValue(calendarMonth);
+                    start.setMonth(start.getMonth() + 3);
+                    setCalendarMonth(monthValue(start));
+                    setCalendarDateFilter(null);
+                    setProductionPage(1);
+                  }}
+                  aria-label="Show next three months"
+                >
+                  <ChevronRight size={14} />
+                </Button>
+              </div>
+              <p className="text-[11px] text-[var(--color-text-secondary)]">
+                Due dates for projects, colored by Project Type. Select a date to filter the table.
+              </p>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-[var(--color-text-secondary)]">
+              {calendarProjectTypeLegend.map((legend) => (
+                <span key={legend.label} className="inline-flex items-center gap-1.5">
+                  <span className="size-2.5 rounded-full" style={{ backgroundColor: legend.color }} aria-hidden="true" />
+                  {legend.label}
+                </span>
+              ))}
+              {!calendarProjectTypeLegend.length && <span>No due dates in this stage.</span>}
+              {calendarDateFilter && (
+                <button
+                  type="button"
+                  className="font-medium text-[var(--color-accent-text)] hover:underline"
+                  onClick={() => {
+                    setCalendarDateFilter(null);
+                    setProductionPage(1);
+                  }}
+                >
+                  Clear date filter
+                </button>
+              )}
+            </div>
+            <div className="mt-3 grid gap-3 xl:grid-cols-3">
+              {calendarMonths.map((calendarMonthDate) => {
+                const year = calendarMonthDate.getFullYear();
+                const monthIndex = calendarMonthDate.getMonth();
+                const firstWeekday = calendarMonthDate.getDay();
+                const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+                return (
+                  <section key={monthValue(calendarMonthDate)} className="overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)]">
+                    <h3 className="border-b border-[var(--color-border)] px-3 py-2 text-center text-[12px] font-semibold text-[var(--color-text-primary)]">
+                      {new Intl.DateTimeFormat("en-PH", { month: "long", year: "numeric" }).format(calendarMonthDate)}
+                    </h3>
+                    <div className="grid grid-cols-7 bg-[var(--color-surface-muted)] text-center text-[9px] font-semibold uppercase text-[var(--color-text-tertiary)]">
+                      {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((weekday) => (
+                        <span key={weekday} className="border-r border-[var(--color-border)] py-1 last:border-r-0">{weekday}</span>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-7">
+                      {Array.from({ length: 42 }, (_, index) => {
+                        const dayNumber = index - firstWeekday + 1;
+                        if (dayNumber < 1 || dayNumber > daysInMonth) {
+                          return <div key={index} className="min-h-11 border-b border-r border-[var(--color-border)] bg-[var(--color-surface-subtle)] last:border-r-0" />;
+                        }
+                        const date = new Date(year, monthIndex, dayNumber);
+                        const key = localDateKey(date);
+                        const dueProjects = calendarProjectsByDate.get(key) ?? [];
+                        const selected = calendarDateFilter === key;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => {
+                              setCalendarDateFilter(selected ? null : key);
+                              setProductionPage(1);
+                            }}
+                            aria-pressed={selected}
+                            title={dueProjects.map((project) => text(project.project_name, text(project.quotation_no))).join(" · ") || undefined}
+                            className={`min-h-11 border-b border-r border-[var(--color-border)] p-1 text-right text-[10px] text-[var(--color-text-secondary)] last:border-r-0 hover:bg-[var(--color-surface-subtle)] ${selected ? "bg-[var(--color-accent-subtle)]" : ""}`}
+                          >
+                            <span className="block">{dayNumber}</span>
+                            {dueProjects.length > 0 && (
+                              <span className="mt-1 flex flex-wrap justify-end gap-1">
+                                {dueProjects.slice(0, 4).map((project) => (
+                                  <span
+                                    key={`${project.production_job_id}-${project.status_key}`}
+                                    className="size-2.5 rounded-full ring-1 ring-black/10"
+                                    style={{ backgroundColor: productionCalendarDotColor(productionCalendarProjectType(project)) }}
+                                    aria-label={`${productionCalendarProjectType(project)} due`}
+                                  />
+                                ))}
+                                {dueProjects.length > 4 && <span className="text-[9px] font-semibold text-[var(--color-text-tertiary)]">+{dueProjects.length - 4}</span>}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
           </section>
-        </div>
+          )}
+          {productionProjectTab === "active" && lateProjectCount > 0 && (
+            <div className="mb-3">
+              <Button
+                secondary
+                compact
+                small
+                aria-pressed={lateOnly}
+                onClick={() => {
+                  setLateOnly((current) => !current);
+                  setProductionPage(1);
+                }}
+              >
+                <CalendarDays size={13} /> {lateOnly ? "Show all projects" : `Show late projects (${lateProjectCount})`}
+              </Button>
+            </div>
+          )}
+          {loading ? (
+            <Empty>Loading Production projects...</Empty>
+          ) : productionProjectTab === "waiting" && visibleProductionRows.length ? (
+            <>
+              <Table labels={["Quotation ID", "Project", "Project Type", "Approved", "Action"]} minWidth={760}>
+                {visibleProductionRows.map((project) => (
+                  <tr key={project.quotation_id}>
+                    <td className="whitespace-nowrap px-5 py-3 font-medium">{text(project.quotation_no, "-")}</td>
+                    <td className="px-5 py-3">
+                      <ProjectIdentity
+                        projectName={project.project_name}
+                        companyName={project.client_name}
+                        className="block"
+                        projectClassName="font-medium"
+                        partyClassName="text-[var(--color-text-secondary)]"
+                      />
+                    </td>
+                    <td className="px-5 py-3 text-[var(--color-text-secondary)]">{text(project.project_type, "-")}</td>
+                    <td className="whitespace-nowrap px-5 py-3 text-[var(--color-text-secondary)]">{project.approved_at ? day(project.approved_at) : "-"}</td>
+                    <td className="px-5 py-3 text-center">
+                      {canEdit ? (
+                        <Button
+                          compact
+                          small
+                          disabled={Boolean(savingId)}
+                          onClick={() => {
+                            setSelectedProjectId(project.quotation_id);
+                            setProjectDueDate("");
+                            setAddProjectOpen(true);
+                          }}
+                        >
+                          <Plus size={13} /> Add
+                        </Button>
+                      ) : "-"}
+                    </td>
+                  </tr>
+                ))}
+              </Table>
+              <TablePagination
+                page={activeProductionPage}
+                pageCount={productionPageCount}
+                total={productionTableProjects.length}
+                onPageChange={setProductionPage}
+                label="Waiting projects pagination"
+              />
+            </>
+          ) : visibleProductionRows.length ? (
+            <>
+              <Table
+                labels={["Quotation ID", "Project", "Project Type", "Due Date", "Status", "Remarks", "Actions"]}
+                minWidth={1280}
+                columnWidths={["14%", "21%", "17%", "12%", "12%", "14%", "10%"]}
+              >
+                {visibleProductionRows.map((project) => {
+                  const overdue = isProductionProjectOverdue(project);
+                  const statusKey = productionProjectStatusKey(project);
+                  return (
+                    <tr key={project.production_job_id ?? project.quotation_id}>
+                      <td className="whitespace-nowrap px-5 py-3 font-medium">
+                        {text(project.quotation_no, "-")}
+                      </td>
+                      <td className="px-5 py-3">
+                        <ProjectIdentity
+                          projectName={project.project_name}
+                          companyName={project.client_name}
+                          className="block"
+                          projectClassName="font-medium"
+                          partyClassName="text-[var(--color-text-secondary)]"
+                        />
+                      </td>
+                      <td className="px-5 py-3 text-[var(--color-text-secondary)]">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span
+                            className="size-2.5 shrink-0 rounded-full ring-1 ring-black/10"
+                            style={{ backgroundColor: quotationProjectTypeColors[text(project.project_type, "").trim()] ?? "#64748b" }}
+                            aria-hidden="true"
+                          />
+                          {text(project.project_type, "-")}
+                        </span>
+                      </td>
+                      <td
+                        className={`whitespace-nowrap px-5 py-3 ${overdue ? "font-semibold text-[var(--color-danger-text)]" : "text-[var(--color-text-secondary)]"}`}
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span>{day(project.due_date)}</span>
+                          {overdue ? (
+                            <span className="inline-flex items-center rounded-full border border-[var(--color-danger-border)] bg-[var(--color-danger-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--color-danger-text)]">
+                              Overdue
+                            </span>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3">
+                        <span
+                          className={"inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium capitalize " + statusStyle(project.quantity_check_needed ? "pending" : statusKey)}
+                        >
+                          {productionProjectStatusLabel(project)}
+                        </span>
+                        {project.quotation_under_revision ? (
+                          <span className="mt-1 block text-[10px] font-medium text-[var(--color-warning-text)]">Quotation being revised</span>
+                        ) : null}
+                      </td>
+                      <td className="px-5 py-3 text-center text-[var(--color-text-secondary)]">
+                        {text(project.operator_remark, "").trim() ? (
+                          <NoteAction
+                            label="View production remark"
+                            onClick={() => setProductionRemarkProject(project)}
+                          />
+                        ) : (
+                          "-"
+                        )}
+                      </td>
+                      <td className="px-5 py-3"><TableActions>
+                        <div className="flex min-w-max flex-nowrap items-center justify-center gap-2 whitespace-nowrap">
+                          <ActionIcon
+                            label={project.pdf_available === false ? "Price Quotation PDF unavailable" : "View Price Quotation PDF"}
+                            confirm={false}
+                            loading={pdfLoadingId === project.quotation_id}
+                            disabled={project.pdf_available === false || Boolean(pdfLoadingId)}
+                            onClick={() => void openQuotationPdf(project)}
+                          >
+                            <FileText size={15} />
+                          </ActionIcon>
+                          <ActionIcon label="Manage" confirm={false} disabled={!project.production_job_id || Boolean(detailsSaving)} onClick={() => openProductionDetails(project)}><Settings size={15} aria-hidden="true" /></ActionIcon>
+                        </div>
+                      </TableActions></td>
+                    </tr>
+                  );
+                })}
+              </Table>
+              <TablePagination
+                page={activeProductionPage}
+                pageCount={productionPageCount}
+                total={productionTableProjects.length}
+                onPageChange={setProductionPage}
+                label="Projects pagination"
+              />
+            </>
+          ) : (
+            <Empty>
+              {projectSearch.trim()
+                ? "No projects match your search."
+                : productionProjectTab === "waiting"
+                ? "No newly approved quotations are waiting. Older ones are in Add project."
+                : productionProjectTab === "completed"
+                ? "No completed projects yet."
+                : calendarDateFilter
+                ? "No projects are due on " + day(calendarDateFilter) + "."
+                : "No projects are in Production. Use Add project to select an approved quotation."}
+            </Empty>
+          )}
+        </Panel>
       )}
+      {discardDialog}
 
       {productionReopenNote !== null && detailsProject && (
         <div className="fixed inset-0 z-[85] grid place-items-center bg-[#151922]/30 p-4">
@@ -23801,126 +24332,6 @@ function ProductionOperator({
         </div>
       )}
 
-      {detailsCanManageDelivery && deliveryEditor && productionDetails && detailsProject && (
-        <div className="fixed inset-0 z-[65] grid place-items-center overflow-y-auto bg-[#151922]/30 p-4">
-          <form
-            className="w-full max-w-4xl rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-xl"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submitProductionDelivery();
-            }}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">Record delivery</h2>
-                <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
-                  {text(detailsProject.project_name, "Untitled project")} · Enter only the completed quantities being delivered now.
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close record delivery"
-                className="text-[var(--color-text-secondary)]"
-                onClick={closeProductionDeliveryEditor}
-              >
-                <X size={17} />
-              </button>
-            </div>
-            {projectContext && projectContext.client_payment !== "paid" && (
-              <p role="status" className="mt-4 rounded-[var(--radius-control)] border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-3 py-2 text-[12px] text-[var(--color-warning-text)]">
-                {projectContext.client_payment === "partial"
-                  ? "The client has not paid in full yet. You can still record this delivery."
-                  : "Finance has not recorded any client payment yet. You can still record this delivery."}
-              </p>
-            )}
-            <div className="mt-5 grid gap-4 sm:grid-cols-2">
-              <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
-                Delivery date
-                <input
-                  required
-                  type="date"
-                  max={isoToday()}
-                  value={deliveryEditor.delivery_date}
-                  onChange={(event) => setDeliveryEditor((current) => current ? { ...current, delivery_date: event.target.value } : current)}
-                  className="input mt-0"
-                />
-              </label>
-              <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
-                Received by
-                <input
-                  required
-                  maxLength={160}
-                  value={deliveryEditor.recipient}
-                  onChange={(event) => setDeliveryEditor((current) => current ? { ...current, recipient: event.target.value } : current)}
-                  placeholder="Client or authorized receiver"
-                  className="input mt-0"
-                />
-              </label>
-            </div>
-            <div className="mt-4 overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)]">
-              <Table labels={["Box", "Box Maker", "Completed", "Already Delivered", "Available", "Deliver Now"]} minWidth={820}>
-                {productionDeliveryBoxes.map((box) => (
-                  <tr key={box.id}>
-                    <td className="px-4 py-3 font-medium">{box.box_name}</td>
-                    <td className="px-4 py-3 text-[var(--color-text-secondary)]">{box.box_maker_name}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{box.completed_quantity}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{box.delivered_quantity}</td>
-                    <td className="px-4 py-3 text-right font-medium tabular-nums">{box.available_to_deliver}</td>
-                    <td className="px-4 py-3">
-                      <input
-                        aria-label={`Quantity to deliver for ${box.box_name}`}
-                        type="number"
-                        min="0"
-                        max={box.available_to_deliver}
-                        step="1"
-                        value={deliveryEditor.quantities[box.id] ?? ""}
-                        disabled={box.available_to_deliver <= 0 || deliverySaving}
-                        onChange={(event) => setDeliveryEditor((current) => current ? {
-                          ...current,
-                          quantities: { ...current.quantities, [box.id]: event.target.value },
-                        } : current)}
-                        className="input mt-0 w-28 text-right"
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </Table>
-            </div>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
-                Proof of Delivery
-                <FileUploadControl
-                  inputKey={deliveryFileInputKey}
-                  accept="image/jpeg,image/png,image/webp"
-                  ariaLabel="Choose Proof of Delivery image"
-                  emptyLabel="Choose JPEG, PNG, or WebP image"
-                  files={deliveryFile ? [deliveryFile] : []}
-                  disabled={deliverySaving}
-                  onFilesSelected={(files) => setDeliveryFile(files[0] ?? null)}
-                />
-              </label>
-              <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
-                Notes
-                <textarea
-                  maxLength={2000}
-                  rows={4}
-                  value={deliveryEditor.delivery_note}
-                  onChange={(event) => setDeliveryEditor((current) => current ? { ...current, delivery_note: event.target.value } : current)}
-                  placeholder="Optional delivery notes"
-                  className="input mt-0 min-h-[96px] resize-y"
-                />
-              </label>
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button secondary disabled={deliverySaving} onClick={closeProductionDeliveryEditor}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
-              <Button loading={deliverySaving} onClick={() => void submitProductionDelivery()}>
-                <Check size={14} /> Confirm Delivery
-              </Button>
-            </div>
-          </form>
-        </div>
-      )}
-
       {detailsCanManageDelivery && deliveryCorrectionRecord && detailsProject && (
         <div className="fixed inset-0 z-[70] grid place-items-center bg-[#151922]/30 p-4">
           <form
@@ -23998,373 +24409,6 @@ function ProductionOperator({
         </div>
       )}
 
-      {activeBoxMakerAssignment && productionDetails && (
-        <div className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto bg-[#151922]/30 p-4">
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="box-maker-detail-title"
-            className="modal-size-data w-full overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-xl"
-          >
-            <header className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] p-4">
-              <div>
-                <h2 id="box-maker-detail-title" className="text-[15px] font-semibold text-[var(--color-text-primary)]">
-                  {activeBoxMakerAssignment.box_maker_name}
-                </h2>
-                <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
-                  {text(detailsProject?.project_name, "Project")} · Assignment history and box progress
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close Box Maker details"
-                className="text-[var(--color-text-secondary)]"
-                onClick={() => {
-                  setBoxMakerAssignment(null);
-                  setBoxDrafts([]);
-                }}
-              >
-                <X size={17} />
-              </button>
-            </header>
-            <div className="max-h-[70vh] overflow-y-auto p-4">
-              <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                {[
-                  ["Production", `${activeBoxMakerAssignment.completed_quantity.toLocaleString()} / ${activeBoxMakerAssignment.assigned_quantity.toLocaleString()}`, `${activeBoxMakerAssignment.remaining_to_make.toLocaleString()} remaining to make`],
-                  ["Delivery", `${activeBoxMakerAssignment.delivered_quantity.toLocaleString()} / ${activeBoxMakerAssignment.assigned_quantity.toLocaleString()}`, `${activeBoxMakerAssignment.remaining_to_deliver.toLocaleString()} remaining to deliver`],
-                  ["Advances", canViewPaymentDetails ? peso.format(n(activeBoxMakerAssignment.paid_advances)) : "Restricted", canViewPaymentDetails ? `${peso.format(n(activeBoxMakerAssignment.pending_advances))} pending` : "Production / Finance only"],
-                  ["Balance", canViewPaymentDetails ? peso.format(n(activeBoxMakerAssignment.outstanding_balance)) : "Restricted", canViewPaymentDetails ? "Outstanding labor balance" : "Production / Finance only"],
-                ].map(([label, value, detail]) => (
-                  <div key={label} className="rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3">
-                    <p className="text-[10px] uppercase tracking-wide text-[var(--color-text-tertiary)]">{label}</p>
-                    <p className="mt-1 text-[15px] font-semibold tabular-nums text-[var(--color-text-primary)]">{value}</p>
-                    <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{detail}</p>
-                  </div>
-                ))}
-              </div>
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <p className="text-[12px] font-semibold text-[var(--color-text-primary)]">Status</p>
-                    <Status value={activeBoxMakerAssignment.status || "Not Started"} />
-                    {!activeBoxMakerAssignment.is_active && <Status value="Archived" />}
-                  </div>
-                  <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">
-                    {activeBoxMakerAssignment.is_active
-                      ? "Production Manager can update completed quantities. Box edits and transfers require General Manager approval."
-                      : "This assignment is archived. Its boxes and payment history remain available for audit."}
-                  </p>
-                </div>
-                {selectedBoxMakerCanEdit && (
-                  <Button
-                    compact
-                    disabled={detailsSaving}
-                    onClick={openBoxDrafts}
-                  >
-                    <Plus size={13} /> Add box
-                  </Button>
-                )}
-              </div>
-              <Table className="table-sticky-first" labels={["Box", "Production", "Delivered", "Status", "Total Labor Cost", "Paid", "Remaining", "Action"]} minWidth={1180}>
-                {activeBoxMakerAssignment.boxes?.length ? (
-                  activeBoxMakerAssignment.boxes.map((box) => (
-                    <tr key={box.id}>
-                      <td className="px-4 py-3 font-medium"><span>{box.box_name}</span></td>
-                      <td className="px-4 py-3 tabular-nums">
-                        {box.completed_quantity}/{box.quantity}
-                        <span className="block text-[10px] text-[var(--color-text-secondary)]">
-                          {box.remaining_quantity} remaining
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 tabular-nums">
-                        {box.delivered_quantity}/{box.quantity}
-                        <span className="block text-[10px] text-[var(--color-text-secondary)]">
-                          {box.remaining_to_deliver} remaining
-                        </span>
-                      </td>
-                      <td className="px-4 py-3"><Status value={box.status} /></td>
-                      <td className="px-4 py-3 text-right tabular-nums">
-                        {canViewPaymentDetails ? peso.format(n(box.total_labor_cost)) : "Restricted"}
-                        {canViewPaymentDetails && projectContext?.labor_notes[box.id] ? (
-                          <span className="ml-auto block max-w-[180px] whitespace-normal break-words text-[10px] text-[var(--color-text-secondary)]">{projectContext.labor_notes[box.id]}</span>
-                        ) : null}
-                      </td>
-                      <td className="px-4 py-3 text-right tabular-nums">{canViewPaymentDetails ? peso.format(n(box.paid_amount)) : "Restricted"}</td>
-                      <td className="px-4 py-3 text-right font-medium tabular-nums">
-                        {canViewPaymentDetails ? peso.format(n(box.remaining_amount)) : "Restricted"}
-                        {canViewPaymentDetails && n(box.pending_amount) > 0 && (
-                          <span className="block text-[10px] text-[var(--color-warning-text)]">
-                            Pending: {peso.format(n(box.pending_amount))}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex min-w-max items-center justify-center gap-1">
-                          {selectedBoxMakerCanEdit ? (
-                            <>
-                              <span className="hidden sm:contents">
-                                {boxRowActions(box).slice(0, 3).map(({ label, icon: Icon, tone, disabled, disabledReason, onSelect }) => (
-                                  <ActionIcon
-                                    key={label}
-                                    label={disabledReason ?? label}
-                                    tone={tone}
-                                    confirm={false}
-                                    disabled={disabled}
-                                    onClick={onSelect}
-                                  >
-                                    <Icon size={15} aria-hidden="true" />
-                                  </ActionIcon>
-                                ))}
-                                <RowActionsMenu
-                                  heading="Box"
-                                  label={`More actions for ${box.box_name}`}
-                                  actions={boxRowActions(box).slice(3)}
-                                />
-                              </span>
-                              <span className="sm:hidden">
-                                <RowActionsMenu
-                                  heading="Box"
-                                  label={`Actions for ${box.box_name}`}
-                                  actions={boxRowActions(box)}
-                                />
-                              </span>
-                              {box.transfer_pending && (
-                                <span className="self-center text-[10px] text-[var(--color-warning-text)]">Transfer pending</span>
-                              )}
-                            </>
-                          ) : "-"}
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={8} className="px-4 py-10 text-center text-[var(--color-text-secondary)]">
-                      No boxes assigned. Use Add box to create the first box for this Box Maker.
-                    </td>
-                  </tr>
-                )}
-              </Table>
-              <section className="mt-4 overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)]">
-                <div className="border-b border-[var(--color-border)] px-3 py-2">
-                  <h3 className="text-[12px] font-semibold text-[var(--color-text-primary)]">Advance and payment history</h3>
-                  <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">Every request is retained with its approval, cash-out, and payment-form status.</p>
-                </div>
-                {!canViewPaymentDetails ? (
-                  <p className="p-4 text-[11px] text-[var(--color-text-secondary)]">Payment amounts and transaction details are restricted to authorized Production and Finance users.</p>
-                ) : boxMakerPaymentHistoryLoading ? (
-                  <div className="p-4 text-[11px] text-[var(--color-text-secondary)]">Loading payment history...</div>
-                ) : boxMakerPaymentHistory.length ? (
-                    <Table labels={["Requested Date", "Box", "Requested", "Approved", "Status", "Payment", "Reference"]} minWidth={920}>
-                    {boxMakerPaymentHistory.map((payment) => {
-                      // Request status wins: returned and cancelled rows keep their cashout value.
-                      const returnedByFinance = payment.status === "needs_revision" && Boolean(payment.payment_form_id);
-                      const unfinished = payment.status === "approved" && payment.payment_form_status === "awaiting_pdf";
-                      const paymentStatus = returnedByFinance
-                        ? "Returned by Finance"
-                        : payment.status !== "approved"
-                          ? productionOperatorStatusLabel(payment.status)
-                          : unfinished
-                            ? "Unfinished"
-                            : payment.cashout_status === "paid"
-                              ? "Paid"
-                              : payment.cashout_status === "awaiting_cashout"
-                                ? "Awaiting Cashout"
-                                : "Approved";
-                      return (
-                        <tr key={payment.id}>
-                          <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{day(payment.requested_at)}</td>
-                          <td className="px-4 py-3">{text(payment.box_name, "Project advance")}</td>
-                          <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(payment.requested_amount))}</td>
-                          <td className="px-4 py-3 text-right tabular-nums">{payment.approved_amount == null ? "—" : peso.format(n(payment.approved_amount))}</td>
-                          <td className="px-4 py-3"><TableActions>
-                            <Status value={paymentStatus} />
-                            {returnedByFinance && payment.decision_note && (
-                              <span className="mt-1 block max-w-56 whitespace-normal text-[10px] text-[var(--color-text-secondary)]">
-                                Finance returned this form: {payment.decision_note}
-                              </span>
-                            )}
-                            {unfinished && payment.payment_form_id && discardableFormIds.includes(payment.payment_form_id) && (
-                              <div className="mt-1">
-                                <ActionIcon label="Discard" confirmationDescription="Discard this unfinished request? Every box on the same payment form is released so you can submit it again." disabled={detailsSaving} onClick={() => void discardUnfinishedPaymentForm(payment.payment_form_id!, payment.assignment_id)}><Trash2 size={15} aria-hidden="true" /></ActionIcon>
-                              </div>
-                            )}
-                          </TableActions></td>
-                          <td className="px-4 py-3">
-                            <span className="whitespace-nowrap">{payment.payment_date ? day(payment.payment_date) : "—"}</span>
-                          </td>
-                          <td className="px-4 py-3">
-                            <span>{payment.cashout_reference_number || payment.finance_reference_number || "—"}</span>
-                            {payment.cashout_note && <span className="block max-w-48 truncate text-[10px] text-[var(--color-text-secondary)]" title={payment.cashout_note}>{payment.cashout_note}</span>}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </Table>
-                ) : (
-                  <Empty>No advance or payment transactions have been recorded for this Box Maker.</Empty>
-                )}
-              </section>
-              {boxRequestDecisions.length > 0 && (
-                <section className="mt-4 overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)]">
-                  <div className="border-b border-[var(--color-border)] px-3 py-2">
-                    <h3 className="text-[12px] font-semibold text-[var(--color-text-primary)]">Declined box requests</h3>
-                  </div>
-                  <Table labels={["Date", "Box", "Request", "Status", "General Manager note"]} minWidth={720}>
-                    {boxRequestDecisions.map((decision) => (
-                      <tr key={decision.id}>
-                        <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{day(decision.decided_at)}</td>
-                        <td className="px-4 py-3">{decision.box_name}</td>
-                        <td className="px-4 py-3">{decision.request_type === "edit" ? "Box edit" : "Transfer"}</td>
-                        <td className="px-4 py-3"><Status value={productionOperatorStatusLabel(decision.status)} /></td>
-                        <td className="max-w-[320px] whitespace-normal px-4 py-3 text-[var(--color-text-secondary)]">{text(decision.decision_note, "-")}</td>
-                      </tr>
-                    ))}
-                  </Table>
-                </section>
-              )}
-            </div>
-            <footer className="flex justify-end border-t border-[var(--color-border)] p-4">
-              <Button
-                secondary
-                onClick={() => {
-                  setBoxMakerAssignment(null);
-                  setBoxDrafts([]);
-                }}
-              ><X size={14} className="button-icon" aria-hidden="true" />
-                Close
-              </Button>
-            </footer>
-          </section>
-        </div>
-      )}
-
-      {detailsCanEdit && boxMakerAssignment && boxDrafts.length > 0 && (
-        <div className="fixed inset-0 z-[80] grid place-items-center overflow-y-auto bg-[#151922]/30 p-4">
-          <form
-            className="w-full max-w-3xl rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-xl"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void saveBoxes();
-            }}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">Add boxes</h2>
-                <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
-                  Add boxes for {boxMakerAssignment.box_maker_name}. Names and quantities still needed come from the quotation. Remove the boxes this Box Maker will not make.
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close Add boxes"
-                className="text-[var(--color-text-secondary)]"
-                onClick={requestCloseBoxDrafts}
-              >
-                <X size={17} />
-              </button>
-            </div>
-            <div className="mt-5 grid gap-3">
-              {boxDrafts.map((draft, index) => (
-                <div key={index} className="grid gap-3 rounded-[var(--radius-control)] border border-[var(--color-border)] p-3 sm:grid-cols-[minmax(0,1.4fr)_110px_140px_150px_88px] sm:items-end">
-                  <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
-                    Box {index + 1} name
-                    <input
-                      required
-                      maxLength={160}
-                      autoFocus={index === boxDrafts.length - 1}
-                      value={draft.box_name}
-                      onChange={(event) => setBoxDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, box_name: event.target.value } : item))}
-                      className="input mt-0"
-                    />
-                  </label>
-                  <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
-                    Quantity
-                    <input
-                      required
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={draft.quantity}
-                      onChange={(event) => setBoxDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, quantity: event.target.value } : item))}
-                      className="input mt-0 text-right"
-                    />
-                  </label>
-                  <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
-                    Labor cost / box
-                    <input
-                      required
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={draft.labor_cost}
-                      onChange={(event) => setBoxDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, labor_cost: event.target.value } : item))}
-                      className="input mt-0 text-right"
-                    />
-                  </label>
-                  <div className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
-                    Total labor cost
-                    <div className="flex min-h-9 items-center justify-end rounded-[var(--radius-control)] bg-[var(--color-surface-subtle)] px-3 tabular-nums">
-                      {peso.format((Number(draft.quantity) || 0) * (Number(draft.labor_cost) || 0))}
-                    </div>
-                  </div>
-                  {draft.labor_cost.trim() && Number(draft.labor_cost) === 0 ? (
-                    <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)] sm:col-span-5 sm:row-start-2">
-                      Reason for zero labor
-                      <input
-                        required
-                        maxLength={500}
-                        value={draft.labor_note}
-                        placeholder="For example: labor is included in the lid"
-                        onChange={(event) => setBoxDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, labor_note: event.target.value } : item))}
-                        className="input mt-0"
-                      />
-                    </label>
-                  ) : null}
-                  <div className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
-                    Remove
-                    <Button
-                      secondary
-                      compact
-                      small
-                      disabled={boxDrafts.length <= 1 || detailsSaving}
-                      onClick={() => removeBoxDraft(index)}
-                    >
-                      <Trash2 size={13} /> Remove
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
-            <div className="mt-4 grid gap-3 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 sm:grid-cols-3">
-              <div>
-                <p className="text-[10px] uppercase tracking-wide text-[var(--color-text-tertiary)]">New boxes</p>
-                <p className="mt-1 text-[14px] font-semibold text-[var(--color-text-primary)]">{boxDrafts.length}</p>
-              </div>
-              <div>
-                <p className="text-[10px] uppercase tracking-wide text-[var(--color-text-tertiary)]">Total quantity</p>
-                <p className="mt-1 text-[14px] font-semibold tabular-nums text-[var(--color-text-primary)]">{boxDraftTotalQuantity.toLocaleString()}</p>
-              </div>
-              <div>
-                <p className="text-[10px] uppercase tracking-wide text-[var(--color-text-tertiary)]">Total labor cost</p>
-                <p className="mt-1 text-[14px] font-semibold tabular-nums text-[var(--color-text-primary)]">{peso.format(boxDraftTotalLaborCost)}</p>
-              </div>
-            </div>
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-              <Button secondary compact onClick={addBoxDraft}>
-                <Plus size={13} /> Add another box
-              </Button>
-              <div className="flex gap-2">
-                <Button secondary onClick={requestCloseBoxDrafts}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
-                <Button loading={detailsSaving} disabled={detailsSaving} onClick={() => void saveBoxes()}><Check size={14} className="button-icon" aria-hidden="true" />
-                  Confirm {boxDrafts.length} box{boxDrafts.length === 1 ? "" : "es"}
-                </Button>
-              </div>
-            </div>
-          </form>
-        </div>
-      )}
-
       <ConfirmationDialog
         open={Boolean(boxPendingDelete)}
         title="Delete this box?"
@@ -24379,18 +24423,6 @@ function ProductionOperator({
           const box = boxPendingDelete;
           setBoxPendingDelete(null);
           if (box) void deleteBox(box);
-        }}
-      />
-
-      <ConfirmationDialog
-        open={discardBoxDraftsOpen}
-        title="Discard unsaved boxes?"
-        description="The box rows you entered will be cleared and nothing will be added to this Box Maker."
-        zIndexClassName="z-[100]"
-        onCancel={() => setDiscardBoxDraftsOpen(false)}
-        onConfirm={() => {
-          setDiscardBoxDraftsOpen(false);
-          setBoxDrafts([]);
         }}
       />
 
@@ -24561,76 +24593,6 @@ function ProductionOperator({
               <Button loading={detailsSaving} disabled={detailsSaving} onClick={() => void submitBoxTransferRequest()}>
                 <ArrowRightLeft size={14} /> Send for GM approval
               </Button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {canEdit && advanceRequestOpen && productionDetails && (
-        <div className="fixed inset-0 z-[80] grid place-items-center overflow-y-auto bg-[#151922]/30 p-4">
-          <form
-            className="w-full max-w-5xl rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-xl"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submitAdvanceRequest();
-            }}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">Request Advance Payment</h2>
-                <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
-                  Enter a partial amount for any box. Requests go directly to Finance; GM payment approval is not required.
-                </p>
-              </div>
-              <button type="button" aria-label="Close advance request" className="text-[var(--color-text-secondary)]" onClick={() => setAdvanceRequestOpen(false)}>
-                <X size={17} />
-              </button>
-            </div>
-            <div className="mt-5 space-y-4">
-              {productionDetails.assignments.map((assignment) => {
-                const boxes = (assignment.boxes ?? []).filter(canPayForBox);
-                if (!boxes.length) return null;
-                return (
-                  <section key={assignment.id} className="overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)]">
-                    <div className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 text-[12px] font-semibold">{assignment.box_maker_name}</div>
-                    <Table labels={["Box", "Boxes Finished", "Total Labor Cost", "Paid", "Pending", "Remaining", "Request Amount"]} minWidth={860}>
-                      {boxes.map((box) => (
-                        <tr key={box.id}>
-                          <td className="px-4 py-3 font-medium">{box.box_name}</td>
-                          <td className="px-4 py-3 tabular-nums">{box.completed_quantity.toLocaleString()} of {box.quantity.toLocaleString()}</td>
-                          <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(box.total_labor_cost))}</td>
-                          <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(box.paid_amount))}</td>
-                          <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(box.pending_amount))}</td>
-                          <td className="px-4 py-3 text-right font-medium tabular-nums">{peso.format(n(box.remaining_amount))}</td>
-                          <td className="px-4 py-3">
-                            <input
-                              type="number"
-                              min="0"
-                              max={n(box.remaining_amount)}
-                              step="0.01"
-                              value={advanceRequestAmounts[box.id] ?? ""}
-                              onChange={(event) => setAdvanceRequestAmounts((current) => ({ ...current, [box.id]: event.target.value }))}
-                              className="input mt-0 text-right"
-                              aria-label={"Advance amount for " + box.box_name}
-                            />
-                          </td>
-                        </tr>
-                      ))}
-                    </Table>
-                  </section>
-                );
-              })}
-              {!productionAdvanceBoxes.length && (
-                <Empty>No boxes are currently eligible for a new advance request.</Empty>
-              )}
-              <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
-                Shared request note
-                <textarea required rows={3} maxLength={2000} value={advanceRequestNote} onChange={(event) => setAdvanceRequestNote(event.target.value)} className="input mt-0 min-h-[76px] resize-y" placeholder="Explain the advance request for Finance" />
-              </label>
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button secondary onClick={() => setAdvanceRequestOpen(false)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
-              <Button loading={detailsSaving} disabled={detailsSaving || !productionAdvanceBoxes.length} onClick={() => void submitAdvanceRequest()}><Check size={14} className="button-icon" aria-hidden="true" />Confirm requests</Button>
             </div>
           </form>
         </div>
@@ -25699,10 +25661,14 @@ function ProductionOperator({
 function BoxMakerPayroll({
   organizationId,
   notice,
+  recordPath,
+  openRecord,
+  closeRecord,
 }: {
   organizationId: string;
   notice: (message: string) => void;
-}) {
+} & RecordNavigation) {
+  const recordJobId = payrollRecordJobId(recordPath);
   const [projects, setProjects] = useState<BoxMakerPayrollProject[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [projectsRefreshing, setProjectsRefreshing] = useState(false);
@@ -25710,7 +25676,7 @@ function BoxMakerPayroll({
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
-  const [selectedProject, setSelectedProject] = useState<BoxMakerPayrollProject | null>(null);
+  const selectedProject = projects.find((project) => project.production_job_id === recordJobId) ?? null;
   const [forms, setForms] = useState<BoxMakerPayrollForm[]>([]);
   const [transactions, setTransactions] = useState<BoxMakerPayrollTransaction[]>([]);
   const [detailsLoading, setDetailsLoading] = useState(false);
@@ -25718,17 +25684,7 @@ function BoxMakerPayroll({
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
   const hasLoadedProjectsRef = useRef(false);
   const projectDetailsRequestRef = useRef(0);
-  const projectDialogRef = useRef<HTMLElement | null>(null);
-  const projectCloseButtonRef = useRef<HTMLButtonElement | null>(null);
-
-  const closeSelectedProject = useCallback(() => {
-    projectDetailsRequestRef.current += 1;
-    setSelectedProject(null);
-    setForms([]);
-    setTransactions([]);
-    setDetailsLoading(false);
-    setDetailsError(null);
-  }, []);
+  const pageRef = useRef<HTMLDivElement>(null);
 
   const loadProjects = useCallback(async () => {
     const initialLoad = !hasLoadedProjectsRef.current;
@@ -25795,42 +25751,13 @@ function BoxMakerPayroll({
     setPage(1);
   }, [search]);
 
+  const shownPath = useRef(recordPath);
   useEffect(() => {
-    if (!selectedProject) return;
-    const previousActiveElement = document.activeElement as HTMLElement | null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const focusTimer = window.requestAnimationFrame(() => projectCloseButtonRef.current?.focus());
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeSelectedProject();
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const dialog = projectDialogRef.current;
-      if (!dialog) return;
-      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
-      ));
-      if (!focusable.length) return;
-      const currentIndex = focusable.indexOf(document.activeElement as HTMLElement);
-      if (event.shiftKey && (currentIndex <= 0 || currentIndex === -1)) {
-        event.preventDefault();
-        focusable[focusable.length - 1].focus();
-      } else if (!event.shiftKey && (currentIndex === focusable.length - 1 || currentIndex === -1)) {
-        event.preventDefault();
-        focusable[0].focus();
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.cancelAnimationFrame(focusTimer);
-      document.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = previousOverflow;
-      if (previousActiveElement?.isConnected) previousActiveElement.focus();
-    };
-  }, [closeSelectedProject, selectedProject]);
+    if (shownPath.current === recordPath) return;
+    shownPath.current = recordPath;
+    // The button that opened this page is gone, so keep the keyboard here.
+    if (document.activeElement === document.body) pageRef.current?.focus({ preventScroll: true });
+  }, [recordPath]);
 
   useEffect(() => () => {
     projectDetailsRequestRef.current += 1;
@@ -25857,11 +25784,10 @@ function BoxMakerPayroll({
     activePage * TABLE_PAGE_SIZE,
   );
 
-  const openProject = async (project: BoxMakerPayrollProject) => {
+  const loadProjectHistory = async (project: BoxMakerPayrollProject) => {
     const requestId = projectDetailsRequestRef.current + 1;
     projectDetailsRequestRef.current = requestId;
     const isCurrentRequest = () => projectDetailsRequestRef.current === requestId;
-    setSelectedProject(project);
     setForms([]);
     setTransactions([]);
     setDetailsError(null);
@@ -25944,6 +25870,16 @@ function BoxMakerPayroll({
     }
   };
 
+  const selectedProjectId = selectedProject?.production_job_id ?? null;
+  const loadSelectedHistory = useEffectEvent(() => {
+    if (selectedProject) void loadProjectHistory(selectedProject);
+  });
+  // Before the page is drawn, so it starts on "Loading" and not on empty tables.
+  useLayoutEffect(() => {
+    projectDetailsRequestRef.current += 1;
+    if (selectedProjectId) loadSelectedHistory();
+  }, [selectedProjectId]);
+
   const openFormPdf = async (form: BoxMakerPayrollForm, options: { print?: boolean; download?: boolean } = {}) => {
     if (!form.pdf_storage_path) {
       notice("This payment form does not have a PDF attached yet.");
@@ -25989,210 +25925,217 @@ function BoxMakerPayroll({
     : null;
 
   return (
-    <div className="space-y-5">
-      <Panel
-        title="BM Payroll"
-        detail="Review Box Maker advance transactions by project and open the payment forms sent to Finance."
-        action={(
-          <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
-            <label className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-[11px] font-medium text-[var(--color-text-secondary)] sm:flex-none sm:w-56">
-              <Search size={13} aria-hidden="true" />
-              <span className="sr-only">Search BM Payroll</span>
-              <input
-                type="search"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search project, control, or Box Maker"
-                className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[11px] text-[var(--color-text-primary)] outline-none"
-              />
-              {search ? (
-                <button type="button" aria-label="Clear BM Payroll search" className="shrink-0 text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]" onClick={() => setSearch("")}>
-                  <X size={13} aria-hidden="true" />
-                </button>
-              ) : null}
-            </label>
-            <Button secondary compact small loading={projectsRefreshing} disabled={projectsLoading} onClick={() => void loadProjects()}>
-              <RotateCcw size={13} /> <span>Refresh</span>
-            </Button>
-            {lastUpdatedLabel ? <span className="w-full text-right text-[10px] text-[var(--color-text-tertiary)] sm:w-auto">Updated {lastUpdatedLabel}</span> : null}
-          </div>
-        )}
-      >
-        {projectsLoading ? (
-          <LoadingState variant="section" label="Loading BM Payroll..." />
-        ) : projectsError && !projects.length ? (
-          <div className="flex min-h-[160px] flex-col items-center justify-center gap-2 px-4 py-10 text-center" role="alert">
-            <p className="text-[12px] font-medium text-[var(--color-text-primary)]">BM Payroll could not load.</p>
-            <p className="max-w-lg text-[11px] text-[var(--color-text-secondary)]">{friendlyMessage(projectsError)}</p>
-            <Button secondary compact small onClick={() => void loadProjects()}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry</Button>
-          </div>
-        ) : (
-          <>
-            {projectsError ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 text-[11px]" role="alert">
-                <span className="text-[var(--color-text-secondary)]">BM Payroll could not refresh. {friendlyMessage(projectsError)}</span>
-                <Button secondary compact small onClick={() => void loadProjects()}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry</Button>
-              </div>
-            ) : null}
-            {visibleProjects.length ? (
-              <>
-                <p className="border-b border-[var(--color-border)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)] sm:hidden">Swipe horizontally to view all project columns.</p>
-                <Table labels={["Project", "Box Makers", "Paid / Requested", "Unpaid Labor", "Status", "Action"]} alignRightLabels={["Paid / Requested", "Unpaid Labor"]} minWidth={800}>
-                {visibleProjects.map((project) => (
-                  <tr key={project.production_job_id}>
-                    <td className="px-4 py-2.5">
-                      <div className="mx-auto max-w-60">
-                        <p className="truncate font-semibold" title={project.project_name}>{project.project_name}</p>
-                        <p className="truncate text-[10px] text-[var(--color-text-secondary)]" title={[project.quotation_no, project.client_name, project.company_name].filter(Boolean).join(" · ")}>
-                          {project.quotation_no}
-                          <ClientCompanyNames
-                            className="[&>span]:inline [&>span]:before:mx-1 [&>span]:before:content-['·']"
-                            clientName={project.client_name}
-                            companyName={project.company_name}
-                            emptyLabel=""
-                            excludeNames={[project.project_name, project.quotation_no]}
-                          />
-                        </p>
-                      </div>
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <div className="mx-auto max-w-40">
-                        <p className="truncate" title={project.box_maker_names}>{project.box_maker_names || project.box_maker_count}</p>
-                        <p className="text-[10px] text-[var(--color-text-secondary)]">{project.form_count} {project.form_count === 1 ? "form" : "forms"}</p>
-                      </div>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums">
-                      <p className="font-medium">{peso.format(project.total_paid)}</p>
-                      <p className="text-[10px] text-[var(--color-text-secondary)]">of {peso.format(project.total_requested)}</p>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-right font-medium tabular-nums">{project.unpaid_labor === null ? "-" : peso.format(project.unpaid_labor)}</td>
-                    <td className="px-4 py-2.5">
-                      <Status value={statusLabel(payrollProjectStatus(project.status, project.total_paid, project.total_requested))} />
-                      {project.last_cashout_date ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">Cashout {day(project.last_cashout_date)}</p> : null}
-                    </td>
-                    <td className="px-4 py-2.5 text-center"><TableActions><ActionIcon label="Open" confirm={false} onClick={() => void openProject(project)}><Eye size={15} aria-hidden="true" /></ActionIcon></TableActions></td>
-                  </tr>
-                ))}
-                </Table>
-              </>
-            ) : (
-              <Empty>{projects.length ? "No BM Payroll projects match your search." : "No Box Maker labor has been recorded yet."}</Empty>
-            )}
-          </>
-        )}
-        {projects.length ? (
-          <TablePagination
-            page={activePage}
-            pageCount={pageCount}
-            total={filteredProjects.length}
-            onPageChange={setPage}
-            label="BM Payroll project pagination"
-          />
-        ) : null}
-      </Panel>
-
-      {selectedProject && (
-        <div className="fixed inset-0 z-[70] grid place-items-center overflow-y-auto bg-[#151922]/30 p-4">
-          <section ref={projectDialogRef} tabIndex={-1} className="modal-size-data w-full overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-xl" role="dialog" aria-modal="true" aria-labelledby="bm-payroll-project-title" aria-describedby="bm-payroll-project-description">
-            <header className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] p-4">
-              <div>
-                <h2 id="bm-payroll-project-title" className="text-[15px] font-semibold text-[var(--color-text-primary)]">{selectedProject.project_name}</h2>
-                <ClientCompanyNames className="mt-1 text-[11px] text-[var(--color-text-secondary)]" clientName={selectedProject.client_name} companyName={selectedProject.company_name} excludeNames={[selectedProject.project_name, selectedProject.quotation_no]} />
-                <p id="bm-payroll-project-description" className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{selectedProject.quotation_no} · Advance payment history</p>
-              </div>
-              <button ref={projectCloseButtonRef} type="button" aria-label="Close BM Payroll project" className="text-[var(--color-text-secondary)]" onClick={closeSelectedProject}><X size={17} /></button>
-            </header>
-            <div className="max-h-[76vh] overflow-y-auto p-4">
-              <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                {[
-                  ["Box Makers", selectedProject.box_maker_count.toLocaleString()],
-                  ["Payment Forms", selectedProject.form_count.toLocaleString()],
-                  ["Total Requested", peso.format(selectedProject.total_requested)],
-                  ["Total Paid", peso.format(selectedProject.total_paid)],
-                ].map(([label, value]) => (
-                  <div key={label} className="rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3">
-                    <p className="text-[10px] uppercase tracking-wide text-[var(--color-text-tertiary)]">{label}</p>
-                    <p className="mt-1 text-[15px] font-semibold tabular-nums text-[var(--color-text-primary)]">{value}</p>
+    <div ref={pageRef} tabIndex={-1} className="space-y-5 outline-none">
+      {recordPath ? (
+        <RecordPage backLabel="BM Payroll" onBack={() => closeRecord(PAYROLL_LIST_PATH)}>
+          {selectedProject ? (
+            <>
+              <header className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] p-4">
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">{selectedProject.project_name}</h2>
+                  <ClientCompanyNames className="mt-1 text-[11px] text-[var(--color-text-secondary)]" clientName={selectedProject.client_name} companyName={selectedProject.company_name} excludeNames={[selectedProject.project_name, selectedProject.quotation_no]} />
+                  <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{selectedProject.quotation_no} · Advance payment history</p>
+                </div>
+              </header>
+              <div className="p-4">
+                <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  {[
+                    ["Box Makers", selectedProject.box_maker_count.toLocaleString()],
+                    ["Payment Forms", selectedProject.form_count.toLocaleString()],
+                    ["Total Requested", peso.format(selectedProject.total_requested)],
+                    ["Total Paid", peso.format(selectedProject.total_paid)],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3">
+                      <p className="text-[10px] uppercase tracking-wide text-[var(--color-text-tertiary)]">{label}</p>
+                      <p className="mt-1 text-[15px] font-semibold tabular-nums text-[var(--color-text-primary)]">{value}</p>
+                    </div>
+                  ))}
+                </div>
+                {detailsLoading ? (
+                  <LoadingState variant="section" label="Loading payment history..." />
+                ) : detailsError ? (
+                  <div className="flex min-h-[160px] flex-col items-center justify-center gap-2 px-4 py-10 text-center" role="alert">
+                    <p className="text-[12px] font-medium text-[var(--color-text-primary)]">Payment history could not load.</p>
+                    <p className="max-w-lg text-[11px] text-[var(--color-text-secondary)]">{friendlyMessage(detailsError)}</p>
+                    <Button secondary compact small onClick={() => void loadProjectHistory(selectedProject)}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry</Button>
                   </div>
-                ))}
+                ) : (
+                  <div className="space-y-4">
+                    <section className="overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)]">
+                      <div className="border-b border-[var(--color-border)] px-3 py-2">
+                        <h3 className="text-[12px] font-semibold text-[var(--color-text-primary)]">Payment Form History</h3>
+                        <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">One form contains the selected Box Makers for this project and is the document Finance cashes out.</p>
+                      </div>
+                      {forms.length ? (
+                        <>
+                          <p className="border-b border-[var(--color-border)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)] sm:hidden">Swipe horizontally to view the form actions.</p>
+                          <Table labels={["Control #", "Submitted", "Box Makers", "Boxes", "Total", "Status", "Cashout", "Reference", "PDF"]} minWidth={1040}>
+                          {forms.map((form) => (
+                            <tr key={form.id}>
+                              <td className="whitespace-nowrap px-4 py-3 font-semibold">{form.control_number}</td>
+                              <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{day(form.requested_at)}</td>
+                              <td className="px-4 py-3 text-center tabular-nums">{form.box_maker_count}</td>
+                              <td className="px-4 py-3 text-center tabular-nums">{form.item_count}</td>
+                              <td className="px-4 py-3 text-right font-medium tabular-nums">{peso.format(form.total_requested)}</td>
+                              <td className="px-4 py-3"><Status value={statusLabel(form.status)} /></td>
+                              <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{form.cashout_date ? day(form.cashout_date) : "-"}</td>
+                              <td className="px-4 py-3">{form.cashout_reference_number || "-"}</td>
+                              <td className="px-4 py-3"><TableActions>
+                                {form.pdf_storage_path ? (
+                                  <div className="flex min-w-max gap-1.5">
+                                    <ActionIcon label="Open" confirm={false} disabled={pdfBusyId === form.id} onClick={() => void openFormPdf(form)}><Eye size={15} aria-hidden="true" /></ActionIcon>
+                                    <ActionIcon label="Download" confirm={false} disabled={pdfBusyId === form.id} onClick={() => void openFormPdf(form, { download: true })}><Download size={15} aria-hidden="true" /></ActionIcon>
+                                    <ActionIcon label="Print" confirm={false} disabled={pdfBusyId === form.id} onClick={() => void openFormPdf(form, { print: true })}><Printer size={15} aria-hidden="true" /></ActionIcon>
+                                  </div>
+                                ) : <span className="text-[var(--color-text-secondary)]">Not available</span>}
+                              </TableActions></td>
+                            </tr>
+                          ))}
+                          </Table>
+                        </>
+                      ) : <Empty>No payment forms have been recorded for this project.</Empty>}
+                    </section>
+                    <section className="overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)]">
+                      <div className="border-b border-[var(--color-border)] px-3 py-2">
+                        <h3 className="text-[12px] font-semibold text-[var(--color-text-primary)]">Box Maker Advance Transactions</h3>
+                        <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">Transaction history by Box Maker and box. PDF actions stay in Payment Form History above.</p>
+                      </div>
+                      {transactions.length ? (
+                        <>
+                          <p className="border-b border-[var(--color-border)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)] sm:hidden">Swipe horizontally to view all transaction columns.</p>
+                          <Table labels={["Box Maker", "Box", "Form", "Requested", "Approved", "Status", "Payment Date", "Reference"]} minWidth={1080}>
+                          {transactions.map((transaction) => (
+                            <tr key={transaction.id}>
+                              <td className="px-4 py-3 font-medium">{transaction.box_maker_name}</td>
+                              <td className="px-4 py-3">{transaction.box_name || "Project advance"}</td>
+                              <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{transaction.control_number}</td>
+                              <td className="px-4 py-3 text-right tabular-nums">{peso.format(transaction.requested_amount)}</td>
+                              <td className="px-4 py-3 text-right tabular-nums">{transaction.approved_amount == null ? "-" : peso.format(transaction.approved_amount)}</td>
+                              <td className="px-4 py-3"><Status value={transactionStatus(transaction)} /></td>
+                              <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{transaction.payment_date ? day(transaction.payment_date) : "-"}</td>
+                              <td className="px-4 py-3">{transaction.cashout_reference_number || transaction.finance_reference_number || "-"}</td>
+                            </tr>
+                          ))}
+                          </Table>
+                        </>
+                      ) : <Empty>No Box Maker advance transactions have been recorded for this project.</Empty>}
+                    </section>
+                  </div>
+                )}
               </div>
-              {detailsLoading ? (
-                <LoadingState variant="section" label="Loading payment history..." />
-              ) : detailsError ? (
-                <div className="flex min-h-[160px] flex-col items-center justify-center gap-2 px-4 py-10 text-center" role="alert">
-                  <p className="text-[12px] font-medium text-[var(--color-text-primary)]">Payment history could not load.</p>
-                  <p className="max-w-lg text-[11px] text-[var(--color-text-secondary)]">{friendlyMessage(detailsError)}</p>
-                  <Button secondary compact small onClick={() => void openProject(selectedProject)}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry</Button>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  <section className="overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)]">
-                    <div className="border-b border-[var(--color-border)] px-3 py-2">
-                      <h3 className="text-[12px] font-semibold text-[var(--color-text-primary)]">Payment Form History</h3>
-                      <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">One form contains the selected Box Makers for this project and is the document Finance cashes out.</p>
-                    </div>
-                    {forms.length ? (
-                      <>
-                        <p className="border-b border-[var(--color-border)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)] sm:hidden">Swipe horizontally to view the form actions.</p>
-                        <Table labels={["Control #", "Submitted", "Box Makers", "Boxes", "Total", "Status", "Cashout", "Reference", "PDF"]} minWidth={1220}>
-                        {forms.map((form) => (
-                          <tr key={form.id}>
-                            <td className="whitespace-nowrap px-4 py-3 font-semibold">{form.control_number}</td>
-                            <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{day(form.requested_at)}</td>
-                            <td className="px-4 py-3 text-center tabular-nums">{form.box_maker_count}</td>
-                            <td className="px-4 py-3 text-center tabular-nums">{form.item_count}</td>
-                            <td className="px-4 py-3 text-right font-medium tabular-nums">{peso.format(form.total_requested)}</td>
-                            <td className="px-4 py-3"><Status value={statusLabel(form.status)} /></td>
-                            <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{form.cashout_date ? day(form.cashout_date) : "-"}</td>
-                            <td className="px-4 py-3">{form.cashout_reference_number || "-"}</td>
-                            <td className="px-4 py-3"><TableActions>
-                              {form.pdf_storage_path ? (
-                                <div className="flex min-w-max gap-1.5">
-                                  <ActionIcon label="Open" confirm={false} disabled={pdfBusyId === form.id} onClick={() => void openFormPdf(form)}><Eye size={15} aria-hidden="true" /></ActionIcon>
-                                  <ActionIcon label="Download" confirm={false} disabled={pdfBusyId === form.id} onClick={() => void openFormPdf(form, { download: true })}><Download size={15} aria-hidden="true" /></ActionIcon>
-                                  <ActionIcon label="Print" confirm={false} disabled={pdfBusyId === form.id} onClick={() => void openFormPdf(form, { print: true })}><Printer size={15} aria-hidden="true" /></ActionIcon>
-                                </div>
-                              ) : <span className="text-[var(--color-text-secondary)]">Not available</span>}
-                            </TableActions></td>
-                          </tr>
-                        ))}
-                        </Table>
-                      </>
-                    ) : <Empty>No payment forms have been recorded for this project.</Empty>}
-                  </section>
-                  <section className="overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)]">
-                    <div className="border-b border-[var(--color-border)] px-3 py-2">
-                      <h3 className="text-[12px] font-semibold text-[var(--color-text-primary)]">Box Maker Advance Transactions</h3>
-                      <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">Transaction history by Box Maker and box. PDF actions stay in Payment Form History above.</p>
-                    </div>
-                    {transactions.length ? (
-                      <>
-                        <p className="border-b border-[var(--color-border)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)] sm:hidden">Swipe horizontally to view all transaction columns.</p>
-                        <Table labels={["Box Maker", "Box", "Form", "Requested", "Approved", "Status", "Payment Date", "Reference"]} minWidth={1080}>
-                        {transactions.map((transaction) => (
-                          <tr key={transaction.id}>
-                            <td className="px-4 py-3 font-medium">{transaction.box_maker_name}</td>
-                            <td className="px-4 py-3">{transaction.box_name || "Project advance"}</td>
-                            <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{transaction.control_number}</td>
-                            <td className="px-4 py-3 text-right tabular-nums">{peso.format(transaction.requested_amount)}</td>
-                            <td className="px-4 py-3 text-right tabular-nums">{transaction.approved_amount == null ? "-" : peso.format(transaction.approved_amount)}</td>
-                            <td className="px-4 py-3"><Status value={transactionStatus(transaction)} /></td>
-                            <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{transaction.payment_date ? day(transaction.payment_date) : "-"}</td>
-                            <td className="px-4 py-3">{transaction.cashout_reference_number || transaction.finance_reference_number || "-"}</td>
-                          </tr>
-                        ))}
-                        </Table>
-                      </>
-                    ) : <Empty>No Box Maker advance transactions have been recorded for this project.</Empty>}
-                  </section>
-                </div>
-              )}
+            </>
+          ) : projectsLoading ? (
+            <LoadingState variant="section" label="Loading payment history..." />
+          ) : projectsError ? (
+            <div className="flex min-h-[160px] flex-col items-center justify-center gap-2 px-4 py-10 text-center" role="alert">
+              <p className="text-[12px] font-medium text-[var(--color-text-primary)]">BM Payroll could not load.</p>
+              <Button secondary compact small onClick={() => void loadProjects()}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry</Button>
             </div>
-            <footer className="flex justify-end border-t border-[var(--color-border)] p-4">
-              <Button secondary onClick={closeSelectedProject}><X size={14} className="button-icon" aria-hidden="true" />Close</Button>
-            </footer>
-          </section>
-        </div>
+          ) : (
+            <Empty>This project was not found in BM Payroll.</Empty>
+          )}
+        </RecordPage>
+      ) : (
+        <Panel
+          title="BM Payroll"
+          detail="Review Box Maker advance transactions by project and open the payment forms sent to Finance."
+          action={(
+            <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+              <label className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-[11px] font-medium text-[var(--color-text-secondary)] sm:flex-none sm:w-56">
+                <Search size={13} aria-hidden="true" />
+                <span className="sr-only">Search BM Payroll</span>
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Search project, control, or Box Maker"
+                  className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[11px] text-[var(--color-text-primary)] outline-none"
+                />
+                {search ? (
+                  <button type="button" aria-label="Clear BM Payroll search" className="shrink-0 text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]" onClick={() => setSearch("")}>
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </label>
+              <Button secondary compact small loading={projectsRefreshing} disabled={projectsLoading} onClick={() => void loadProjects()}>
+                <RotateCcw size={13} /> <span>Refresh</span>
+              </Button>
+              {lastUpdatedLabel ? <span className="w-full text-right text-[10px] text-[var(--color-text-tertiary)] sm:w-auto">Updated {lastUpdatedLabel}</span> : null}
+            </div>
+          )}
+        >
+          {projectsLoading ? (
+            <LoadingState variant="section" label="Loading BM Payroll..." />
+          ) : projectsError && !projects.length ? (
+            <div className="flex min-h-[160px] flex-col items-center justify-center gap-2 px-4 py-10 text-center" role="alert">
+              <p className="text-[12px] font-medium text-[var(--color-text-primary)]">BM Payroll could not load.</p>
+              <p className="max-w-lg text-[11px] text-[var(--color-text-secondary)]">{friendlyMessage(projectsError)}</p>
+              <Button secondary compact small onClick={() => void loadProjects()}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry</Button>
+            </div>
+          ) : (
+            <>
+              {projectsError ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 text-[11px]" role="alert">
+                  <span className="text-[var(--color-text-secondary)]">BM Payroll could not refresh. {friendlyMessage(projectsError)}</span>
+                  <Button secondary compact small onClick={() => void loadProjects()}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry</Button>
+                </div>
+              ) : null}
+              {visibleProjects.length ? (
+                <>
+                  <p className="border-b border-[var(--color-border)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)] sm:hidden">Swipe horizontally to view all project columns.</p>
+                  <Table labels={["Project", "Box Makers", "Paid / Requested", "Unpaid Labor", "Status", "Action"]} alignRightLabels={["Paid / Requested", "Unpaid Labor"]} minWidth={800}>
+                  {visibleProjects.map((project) => (
+                    <tr key={project.production_job_id}>
+                      <td className="px-4 py-2.5">
+                        <div className="mx-auto max-w-60">
+                          <p className="truncate font-semibold" title={project.project_name}>{project.project_name}</p>
+                          <p className="truncate text-[10px] text-[var(--color-text-secondary)]" title={[project.quotation_no, project.client_name, project.company_name].filter(Boolean).join(" · ")}>
+                            {project.quotation_no}
+                            <ClientCompanyNames
+                              className="[&>span]:inline [&>span]:before:mx-1 [&>span]:before:content-['·']"
+                              clientName={project.client_name}
+                              companyName={project.company_name}
+                              emptyLabel=""
+                              excludeNames={[project.project_name, project.quotation_no]}
+                            />
+                          </p>
+                        </div>
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <div className="mx-auto max-w-40">
+                          <p className="truncate" title={project.box_maker_names}>{project.box_maker_names || project.box_maker_count}</p>
+                          <p className="text-[10px] text-[var(--color-text-secondary)]">{project.form_count} {project.form_count === 1 ? "form" : "forms"}</p>
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums">
+                        <p className="font-medium">{peso.format(project.total_paid)}</p>
+                        <p className="text-[10px] text-[var(--color-text-secondary)]">of {peso.format(project.total_requested)}</p>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2.5 text-right font-medium tabular-nums">{project.unpaid_labor === null ? "-" : peso.format(project.unpaid_labor)}</td>
+                      <td className="px-4 py-2.5">
+                        <Status value={statusLabel(payrollProjectStatus(project.status, project.total_paid, project.total_requested))} />
+                        {project.last_cashout_date ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">Cashout {day(project.last_cashout_date)}</p> : null}
+                      </td>
+                      <td className="px-4 py-2.5 text-center"><TableActions><ActionIcon label="Open" confirm={false} onClick={() => openRecord(payrollRecordPath(project.production_job_id))}><Eye size={15} aria-hidden="true" /></ActionIcon></TableActions></td>
+                    </tr>
+                  ))}
+                  </Table>
+                </>
+              ) : (
+                <Empty>{projects.length ? "No BM Payroll projects match your search." : "No Box Maker labor has been recorded yet."}</Empty>
+              )}
+            </>
+          )}
+          {projects.length ? (
+            <TablePagination
+              page={activePage}
+              pageCount={pageCount}
+              total={filteredProjects.length}
+              onPageChange={setPage}
+              label="BM Payroll project pagination"
+            />
+          ) : null}
+        </Panel>
       )}
     </div>
   );
@@ -29195,6 +29138,7 @@ export function HuswellWorkspace({
   productionOperationsEnabled = false,
   printingOperatorEnabled = false,
   initialView,
+  initialRecordPath = null,
 }: {
   organizationName: string;
   profileName: string;
@@ -29206,6 +29150,8 @@ export function HuswellWorkspace({
   productionOperationsEnabled?: boolean;
   printingOperatorEnabled?: boolean;
   initialView?: View;
+  /** Address of the record to open inside the first page, such as a Production project. */
+  initialRecordPath?: string | null;
 }) {
   const hasInternalFinanceAccess =
     role === "accountant" || internalFinanceEnabled;
@@ -29409,6 +29355,9 @@ export function HuswellWorkspace({
       : allowedRoleViews.includes(view) && !isTemporarilyHiddenView(view));
   const startingView = canOpenView(safeInitialView) ? safeInitialView : defaultWorkspaceView;
   const [active, setActive] = useState<View>(startingView);
+  const [requestedRecordPath, setRequestedRecordPath] = useState(initialRecordPath);
+  // A record belongs to one page, so it closes when another page opens.
+  const recordPath = requestedRecordPath && workspacePageView(requestedRecordPath) === active ? requestedRecordPath : null;
   const [sidebarWorkspace, setSidebarWorkspace] = useState<SidebarWorkspace>(
     financeViewsForRole.includes(startingView) ? "finance" : "sales_pricing",
   );
@@ -29498,6 +29447,7 @@ export function HuswellWorkspace({
     setActive(mode === "quotation" ? "Price Quotations" : "Leads");
   }, [setActive]);
   const navigate = useCallback((view: View) => {
+    setRequestedRecordPath(null);
     const targetView: View = view === "Finance Daily Fund"
       ? "Finance Requests"
       : mergedIntoFunds.includes(view)
@@ -29548,6 +29498,31 @@ export function HuswellWorkspace({
   const historyIndex = useRef<number | null>(null);
   const undoingHistoryMove = useRef(false);
   const routerHistoryState = useRef<object>({});
+  const replaceAddress = useRef(false);
+  const goingBack = useRef(false);
+  const scrollPositions = useRef(new Map<string, number>());
+  const openRecord = useCallback((path: string) => {
+    scrollPositions.current.set(window.location.pathname, window.scrollY);
+    scrollPositions.current.delete(path);
+    setRequestedRecordPath(path);
+  }, []);
+  // Return to the page a record was opened from, without adding history entries.
+  const closeRecord = useCallback((path: string) => {
+    if (goingBack.current || window.location.pathname === path) return;
+    if (savedPreviousPath(window.history.state) === path) {
+      goingBack.current = true;
+      window.history.back();
+      return;
+    }
+    replaceAddress.current = true;
+    setRequestedRecordPath(isRecordPath(path) ? path : null);
+  }, []);
+  const shownRecordPath = useRef(recordPath);
+  useLayoutEffect(() => {
+    if (shownRecordPath.current === recordPath) return;
+    shownRecordPath.current = recordPath;
+    window.scrollTo(0, scrollPositions.current.get(recordPath ?? workspacePagePath(active) ?? "") ?? 0);
+  }, [active, recordPath]);
   useEffect(() => {
     const title = workspacePageTitle(active);
     const showTitle = () => {
@@ -29562,18 +29537,28 @@ export function HuswellWorkspace({
   useEffect(() => {
     // Next.js prepares the history methods after this component first mounts.
     const timer = window.setTimeout(() => {
-      const path = workspacePagePath(active);
-      if (historyIndex.current === null) {
-        historyIndex.current = savedHistoryIndex(window.history.state);
-        window.history.replaceState({ workspaceIndex: historyIndex.current }, "", path);
+      const path = recordPath ?? workspacePagePath(active);
+      const replace = replaceAddress.current;
+      replaceAddress.current = false;
+      if (historyIndex.current === null || (replace && path)) {
+        historyIndex.current ??= savedHistoryIndex(window.history.state);
+        window.history.replaceState(
+          { workspaceIndex: historyIndex.current, workspaceFrom: savedPreviousPath(window.history.state) },
+          "",
+          path,
+        );
       } else if (path && window.location.pathname !== path) {
         historyIndex.current += 1;
-        window.history.pushState({ workspaceIndex: historyIndex.current }, "", path);
+        window.history.pushState(
+          { workspaceIndex: historyIndex.current, workspaceFrom: window.location.pathname },
+          "",
+          path,
+        );
       }
       routerHistoryState.current = window.history.state ?? {};
     });
     return () => window.clearTimeout(timer);
-  }, [active]);
+  }, [active, recordPath]);
   useEffect(() => {
     const openHistoryEntry = (event: PopStateEvent) => {
       const path = window.location.pathname;
@@ -29582,6 +29567,7 @@ export function HuswellWorkspace({
       // Entries made before a Refresh belong to another route. Next.js would
       // rebuild the workspace for them and lose what the user is typing.
       event.stopImmediatePropagation();
+      goingBack.current = false;
       if (undoingHistoryMove.current) {
         undoingHistoryMove.current = false;
         return;
@@ -29598,13 +29584,15 @@ export function HuswellWorkspace({
       }
       historyIndex.current = index;
       // Give the entry this page's route, then let Next.js read the new address.
-      window.history.replaceState({ ...routerHistoryState.current, workspaceIndex: index }, "", path);
-      window.history.replaceState({ workspaceIndex: index }, "", path);
+      const entry = { workspaceIndex: index, workspaceFrom: savedPreviousPath(event.state) };
+      window.history.replaceState({ ...routerHistoryState.current, ...entry }, "", path);
+      window.history.replaceState(entry, "", path);
       if (isCombinedSalesPricingAccount) {
         if (accountingFinanceSidebarViews.includes(view)) setSidebarWorkspace("finance");
         else if (salesPricingOnlyViews.includes(view)) setSidebarWorkspace("sales_pricing");
       }
       navigate(view);
+      if (isRecordPath(path)) setRequestedRecordPath(path);
     };
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {
       if (findUnsavedForm()) event.preventDefault();
@@ -29617,18 +29605,26 @@ export function HuswellWorkspace({
       window.removeEventListener("beforeunload", warnBeforeUnload);
     };
   }, [isCombinedSalesPricingAccount, navigate]);
+  // A form can be a page now, so the menu stays in reach while someone types.
+  const leavePage = useCallback((leave: () => void) => {
+    const form = findUnsavedForm();
+    if (form) form.askToDiscard(leave);
+    else leave();
+  }, []);
   const openPageLink = (event: ReactMouseEvent<HTMLAnchorElement>, view: View) => {
     // Ctrl, Shift or Command click opens the page in a new tab or window.
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    navigate(view);
+    leavePage(() => navigate(view));
     setMobile(false);
   };
   const switchSidebarWorkspace = useCallback((workspace: SidebarWorkspace) => {
-    setSidebarWorkspace(workspace);
-    navigate(workspace === "finance" ? "Finance Overview" : "Dashboard");
+    leavePage(() => {
+      setSidebarWorkspace(workspace);
+      navigate(workspace === "finance" ? "Finance Overview" : "Dashboard");
+    });
     setMobile(false);
-  }, [navigate]);
+  }, [leavePage, navigate]);
   const fetchTable = useCallback(
     async (table: TableName) => {
       if (table === "commission_summaries") {
@@ -30573,6 +30569,9 @@ export function HuswellWorkspace({
           notice={setMessage}
           canEdit={canEditProduction}
           canViewPaymentDetails={canViewProductionPaymentDetails}
+          recordPath={recordPath}
+          openRecord={openRecord}
+          closeRecord={closeRecord}
         />
       ) : (
         <Panel
@@ -30601,6 +30600,9 @@ export function HuswellWorkspace({
         <BoxMakerPayroll
           organizationId={organizationId}
           notice={setMessage}
+          recordPath={recordPath}
+          openRecord={openRecord}
+          closeRecord={closeRecord}
         />
       ) : (
         <Panel
@@ -31091,7 +31093,7 @@ export function HuswellWorkspace({
             {canEditOwnProfile && isManagementRole ? (
               <button
                 type="button"
-                onClick={() => navigate("Settings")}
+                onClick={() => leavePage(() => navigate("Settings"))}
                 aria-label="Open settings"
                 className="grid size-8 place-items-center rounded-[var(--radius-control)] border border-[var(--color-accent-border)] bg-[var(--color-accent-subtle)] text-[11px] font-medium text-[var(--color-accent-text)] transition-colors hover:border-[var(--color-border-strong)]"
               >

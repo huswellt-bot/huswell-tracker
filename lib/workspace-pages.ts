@@ -43,8 +43,40 @@ export const workspacePagePath = (view: string) => {
   return page && `/${page.slug}`;
 };
 
-export const workspacePageView = (path: string): WorkspacePageView | undefined =>
-  WORKSPACE_PAGES.find((item) => `/${item.slug}` === path)?.view ?? MOVED_ADDRESSES.get(path);
+const RECORD_ID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+const PRODUCTION_RECORD = new RegExp(
+  `^/production/(${RECORD_ID})(?:/(record-delivery|request-payment)|/box-makers/(${RECORD_ID})(?:/(add-boxes))?)?$`,
+);
+const PAYROLL_RECORD = new RegExp(`^/bm-payroll/(${RECORD_ID})$`);
+
+export type ProductionRecordForm = "record-delivery" | "request-payment" | "add-boxes";
+
+export const productionRecordPath = (jobId: string, assignmentId?: string, form?: ProductionRecordForm) =>
+  ["/production", jobId, assignmentId && `box-makers/${assignmentId}`, form].filter(Boolean).join("/");
+
+export const payrollRecordPath = (jobId: string) => `/bm-payroll/${jobId}`;
+
+/** Reads the project, Box Maker and form from a Production address. */
+export const productionRecord = (path: string | null) => {
+  const match = path?.match(PRODUCTION_RECORD);
+  if (!match) return null;
+  return {
+    jobId: match[1],
+    assignmentId: match[3] ?? null,
+    form: (match[2] ?? match[4] ?? null) as ProductionRecordForm | null,
+  };
+};
+
+export const payrollRecordJobId = (path: string | null) => path?.match(PAYROLL_RECORD)?.[1] ?? null;
+
+/** True for an address that opens one record inside a page. */
+export const isRecordPath = (path: string) => PRODUCTION_RECORD.test(path) || PAYROLL_RECORD.test(path);
+
+export const workspacePageView = (path: string): WorkspacePageView | undefined => {
+  if (PRODUCTION_RECORD.test(path)) return "Production";
+  if (PAYROLL_RECORD.test(path)) return "BM Payroll";
+  return WORKSPACE_PAGES.find((item) => `/${item.slug}` === path)?.view ?? MOVED_ADDRESSES.get(path);
+};
 
 export const workspacePageTitle = (view: string) =>
   `${WORKSPACE_PAGES.find((item) => item.view === view)?.title ?? "Workspace"} · Huswell`;
@@ -57,4 +89,10 @@ export const safeReturnPath = (path: string | null) =>
 export const savedHistoryIndex = (state: unknown) => {
   const index = (state as { workspaceIndex?: unknown } | null | undefined)?.workspaceIndex;
   return typeof index === "number" && index > 0 ? index : 0;
+};
+
+/** The address the user came from, saved with each entry. */
+export const savedPreviousPath = (state: unknown) => {
+  const path = (state as { workspaceFrom?: unknown } | null | undefined)?.workspaceFrom;
+  return typeof path === "string" ? path : undefined;
 };
