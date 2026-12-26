@@ -12,6 +12,11 @@ import {
   payrollRecordPath,
   productionRecord,
   productionRecordPath,
+  financePurchasePath,
+  purchaseFormPath,
+  purchaseProjectPath,
+  purchaseRecord,
+  purchaseRequestPath,
   quotationCostingPath,
   quotationFormPath,
   quotationRecord,
@@ -116,6 +121,8 @@ test("a malformed record address opens nothing", () => {
     "/finance-requests/pay-box-maker", "/finance-approval/request-working-funds", "/funds/pay-box-maker/",
     "/price-quotations/edit", `/price-quotations/${job}`, `/price-quotations/${job}/new`, "/price-quotations/new/edit",
     "/quotation-review/1", `/quotation-review/${job}/edit`, `/quotation-costing/${job}/costing`,
+    "/purchase-requests/1", `/purchase-requests/${job}/new`, "/purchase-requests/new/edit", `/purchase-requests/project/${job}/edit`,
+    `/commission-payables/purchase/${job}`, `/funds/${job}/purchase/${job}`, "/finance-requests/purchase/1", `/finance-requests/purchase/${job}/edit`,
     "/approvals/quotation", `/approvals/${job}`, `/approvals/quotation/${job}/x`,
   ]) {
     assert.equal(workspacePageView(path), undefined, path);
@@ -255,4 +262,24 @@ test("Back and Refresh check for unsaved entries", () => {
   assert.match(workspace, /event\.stopImmediatePropagation\(\)/);
   assert.match(workspace, /addEventListener\("beforeunload"/);
   assert.match(workspace, /findUnsavedForm\(\)/);
+});
+
+test("a purchase request, form or project has its own address and returns to its page", () => {
+  const request = maker;
+  for (const [path, view, record] of [
+    [purchaseFormPath(), "Purchase Requests", { kind: "new", requestId: null, projectFundId: null, parentPath: "/purchase-requests" }],
+    [purchaseFormPath(job), "Purchase Requests", { kind: "new", requestId: null, projectFundId: job, parentPath: purchaseProjectPath(job) }],
+    [purchaseProjectPath(job), "Purchase Requests", { kind: "project", requestId: null, projectFundId: job, parentPath: "/purchase-requests" }],
+    [purchaseRequestPath(request), "Purchase Requests", { kind: "request", requestId: request, projectFundId: null, parentPath: "/purchase-requests" }],
+    [purchaseRequestPath(request, true), "Purchase Requests", { kind: "edit", requestId: request, projectFundId: null, parentPath: purchaseRequestPath(request) }],
+    ...[["/funds", "Finance Overview"], ["/finance-approval", "Finance Approvals"], ["/finance-requests", "Finance Requests"],
+      ["/transactions-history", "Finance Transactions History"], ["/project-monitoring", "Finance Monitoring"], [financeProjectPath(job), "Finance Monitoring"]]
+      .map(([parentPath, page]) => [financePurchasePath(parentPath, request), page, { kind: "request", requestId: request, projectFundId: null, parentPath }]),
+  ]) {
+    assert.deepEqual(purchaseRecord(path), record, path);
+    assert.equal(workspacePageView(path), view, path);
+    assert.equal(isRecordPath(path), true, path);
+    assert.equal(financeRecord(path), null, path);
+    assert.equal(safeReturnPath(path), path);
+  }
 });

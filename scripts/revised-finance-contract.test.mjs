@@ -32,6 +32,7 @@ const retiredReceiptPolicyMigration = readFileSync(migrationPath("_remove_retire
 const roleMigration = readFileSync(join(root, "supabase", "migrations", "20261111054901_unify_accounting_finance_role.sql"), "utf8");
 const combinedRoleMigration = readFileSync(migrationPath("_revised_finance_combined_role.sql"), "utf8");
 const workspace = readFileSync(join(root, "components", "finance-revised-workspace.tsx"), "utf8");
+const financeUi = readFileSync(new URL("../components/finance-ui.tsx", import.meta.url), "utf8");
 const host = readFileSync(join(root, "components", "huswell-workspace.tsx"), "utf8");
 const globalStyles = readFileSync(join(root, "app", "globals.css"), "utf8");
 const userAdmin = readFileSync(join(root, "components", "super-admin-console.tsx"), "utf8");
@@ -284,7 +285,7 @@ test("short money forms stay popups and paying a Box Maker opens its page", () =
   assert.match(workspace, /label: "We paid a Box Maker"[^\n]*openForm\("pay-box-maker"\)/);
   assert.match(workspace, /dialog === "cash_in"/);
   assert.match(workspace, /dialog === "cash_out"/);
-  assert.match(workspace, /detail \? <p className=/);
+  assert.match(financeUi, /detail \? <p className=/);
   assert.doesNotMatch(workspace, /How the revised flow works/);
   assert.doesNotMatch(workspace, /What happens after approval/);
   assert.doesNotMatch(workspace, /Commission rule/);
@@ -400,7 +401,7 @@ test("Finance pages open where the menu says and never hide older pending items"
 
 test("Finance rejections need a reason and forms survive an outside click", () => {
   assert.equal(workspace.match(/Add a reason so Finance knows why the request was rejected/g).length, 2);
-  assert.match(workspace, /if \(dismissible && event\.target === event\.currentTarget\) requestClose\(\)/);
+  assert.match(financeUi, /if \(dismissible && event\.target === event\.currentTarget\) requestClose\(\)/);
   assert.match(workspace, /"message" in value \? String\(value\.message\)/);
 });
 

@@ -12,6 +12,7 @@ import {
   payrollRecordPath,
   productionRecord,
   productionRecordPath,
+  purchaseProjectPath,
   quotationCostingPath,
   quotationFormPath,
   quotationRecord,
@@ -101,6 +102,7 @@ import {
   ScrollText,
   Send,
   Settings,
+  ShoppingCart,
   SlidersHorizontal,
   Trash2,
   Upload,
@@ -152,6 +154,8 @@ import { LetterRequestWorkspace } from "@/components/letter-request-workspace";
 import { PrintingWorkspace } from "@/components/printing-workspace";
 import { PrintingCosting, PrintingCostingDialog, PrintingMarkupSettings, PrintingSummary, usePrintingRequests } from "@/components/printing-costing";
 import type { RequestRow as PrintingRequestRow } from "@/components/printing-workspace";
+import { PurchaseRequestWorkspace } from "@/components/purchase-requests";
+import type { PurchaseProject } from "@/lib/purchase-requests";
 import { LaborPaymentSummary } from "@/components/labor-payment-summary";
 import {
   PRODUCTION_PAYMENT_FORM_BUCKET,
@@ -205,6 +209,7 @@ type View =
   | "Supplier's List"
   | "Quotations"
   | "Production"
+  | "Purchase Requests"
   | "Labor Payment Summary"
   | "BM Payroll"
   | "Catalog"
@@ -2313,7 +2318,7 @@ const workspaceViewTables = (
   // The Production page reads through its access-controlled RPCs. Do not
   // preload the legacy production tables for users who only have the new
   // Production page view.
-  if (view === "Production" || view === "Labor Payment Summary" || view === "BM Payroll") return [];
+  if (view === "Production" || view === "Purchase Requests" || view === "Labor Payment Summary" || view === "BM Payroll") return [];
   if (view === "Catalog") return ["inventory_items"];
   if (view === "Inventory")
     return [
@@ -2433,7 +2438,7 @@ const workspaceViewCriticalTables = (
     ];
   } else if (view === "Supplier's List" || view === "Printing Suppliers")
     criticalTables = ["suppliers", "supplier_supplies"];
-  else if (view === "Production" || view === "Labor Payment Summary" || view === "BM Payroll") criticalTables = [];
+  else if (view === "Production" || view === "Purchase Requests" || view === "Labor Payment Summary" || view === "BM Payroll") criticalTables = [];
   else if (view === "Catalog" || view === "Inventory") criticalTables = ["inventory_items"];
   else if (view === "Sales") criticalTables = ["invoices", "customers", "payments"];
   else if (view === "Expenses") criticalTables = ["expenses", "suppliers"];
@@ -21799,11 +21804,13 @@ function ProductionOperator({
   recordPath,
   openRecord,
   closeRecord,
+  onViewPurchases,
 }: {
   orgId: string;
   notice: (message: string) => void;
   canEdit?: boolean;
   canViewPaymentDetails?: boolean;
+  onViewPurchases: (projectFundId: string) => void;
 } & RecordNavigation) {
   const record = productionRecord(recordPath);
   const recordJobId = record?.jobId ?? null;
@@ -21817,6 +21824,7 @@ function ProductionOperator({
       ? projectPath
       : PRODUCTION_LIST_PATH;
   const [projects, setProjects] = useState<ProductionOperatorProject[]>([]);
+  const [openingPurchases, setOpeningPurchases] = useState(false);
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [productionProjectTab, setProductionProjectTab] = useState<"waiting" | "active" | "completed">("active");
@@ -22938,6 +22946,18 @@ function ProductionOperator({
     await load();
   };
 
+  const viewPurchases = async () => {
+    setOpeningPurchases(true);
+    const { data, error } = await createClient().rpc("list_purchase_projects", { p_organization_id: orgId });
+    setOpeningPurchases(false);
+    if (error) {
+      notice(friendlyMessage(error.message));
+      return;
+    }
+    const purchases = (data as PurchaseProject[]).find((project) => project.production_job_id === recordJobId);
+    if (purchases?.project_fund_id) onViewPurchases(purchases.project_fund_id);
+    else notice(purchases?.block_reason ?? "This project is not ready for buying yet.");
+  };
   const updateProject = (jobId: string, changes: Partial<ProductionOperatorProject>) =>
     setProjects((current) => current.map((item) => item.production_job_id === jobId ? { ...item, ...changes } : item));
 
@@ -23720,6 +23740,10 @@ function ProductionOperator({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <Button secondary compact small loading={openingPurchases} onClick={() => void viewPurchases()}>
+                    <ShoppingCart size={13} />
+                    View purchases
+                  </Button>
                   {detailsCanEdit && !detailsProject.production_completed_at && (
                     <Button
                       tone="green"
@@ -29515,6 +29539,9 @@ export function HuswellWorkspace({
   if (canViewProduction && !allowedRoleViews.includes("Production")) {
     allowedRoleViews.push("Production");
   }
+  if (canViewProduction && !allowedRoleViews.includes("Purchase Requests")) {
+    allowedRoleViews.push("Purchase Requests");
+  }
   if (canViewProduction && !allowedRoleViews.includes("Labor Payment Summary")) {
     allowedRoleViews.push("Labor Payment Summary");
   }
@@ -29531,7 +29558,7 @@ export function HuswellWorkspace({
     ? "Approvals"
     : normalizedInitialView === "Payment Monitoring" && !financePaymentViewAllowed
     ? defaultWorkspaceView
-    : ["Production", "Labor Payment Summary", "BM Payroll"].includes(normalizedInitialView) && !canViewProduction
+    : ["Production", "Purchase Requests", "Labor Payment Summary", "BM Payroll"].includes(normalizedInitialView) && !canViewProduction
       ? defaultWorkspaceView
     : hpLatexMenuViews.includes(normalizedInitialView) && !hpLatexViews.includes(normalizedInitialView)
       ? defaultWorkspaceView
@@ -29588,15 +29615,21 @@ export function HuswellWorkspace({
   const initialViewLoaded = useRef(false);
   const pendingRealtimeTables = useRef(new Set<TableName>());
   const [sidebarQueueCounts, setSidebarQueueCounts] = useState<SidebarQueueCounts | null>(null);
+  const [purchaseCounts, setPurchaseCounts] = useState({ production: 0, finance: 0 });
   const refreshSidebarQueueCounts = useCallback(async () => {
     if (!currentUserLoaded || !currentUserId) {
       setSidebarQueueCounts(null);
       return;
     }
-    const [{ data, error }, printing] = await Promise.all([
+    const [{ data, error }, printing, purchases] = await Promise.all([
       client.rpc("finance_sidebar_queue_counts", { p_organization_id: organizationId }),
       client.rpc("printing_queue_counts", { p_organization_id: organizationId }),
+      client.rpc("purchase_request_counts", { p_organization_id: organizationId }),
     ]);
+    if (!purchases.error) {
+      const counts = (purchases.data ?? {}) as Record<string, unknown>;
+      setPurchaseCounts({ production: Number(counts.production) || 0, finance: Number(counts.finance) || 0 });
+    }
     if (!printing.error) {
       const counts = (printing.data ?? {}) as Record<string, unknown>;
       setPrintingQueueCounts({
@@ -29666,7 +29699,7 @@ export function HuswellWorkspace({
       setActive(defaultWorkspaceView);
       return;
     }
-    if (["Production", "Labor Payment Summary", "BM Payroll"].includes(targetView) && !canViewProduction) {
+    if (["Production", "Purchase Requests", "Labor Payment Summary", "BM Payroll"].includes(targetView) && !canViewProduction) {
       setActive(defaultWorkspaceView);
       return;
     }
@@ -30210,6 +30243,7 @@ export function HuswellWorkspace({
   const productionItems: { view: View; icon: typeof LayoutDashboard; badge?: number }[] = canViewProduction
     ? [
         { view: "Production", icon: Boxes },
+        { view: "Purchase Requests", icon: ShoppingCart, badge: purchaseCounts.production || undefined },
         { view: "BM Payroll", icon: ClipboardList },
         { view: "Labor Payment Summary", icon: ClipboardList },
       ]
@@ -30231,7 +30265,7 @@ export function HuswellWorkspace({
   }[] = [
     { view: "Finance Overview", icon: Wallet, badge: sidebarBadge("box_maker_payments") },
     { view: "Finance Monitoring", icon: CalendarDays },
-    { view: "Finance Requests", icon: FileText },
+    { view: "Finance Requests", icon: FileText, badge: purchaseCounts.finance || undefined },
     { view: "Finance Commissions", icon: PhilippinePeso },
     { view: "Finance Transactions History", icon: ClipboardList },
   ];
@@ -30252,6 +30286,7 @@ export function HuswellWorkspace({
       label: "Operations",
       items: [
         { view: "Production", icon: Boxes },
+        { view: "Purchase Requests", icon: ShoppingCart, badge: purchaseCounts.production || undefined },
         { view: "BM Payroll", icon: ClipboardList },
         { view: "Labor Payment Summary", icon: ClipboardList },
         { view: "Printing", icon: Printer },
@@ -30456,6 +30491,10 @@ export function HuswellWorkspace({
       detail: canEditProduction
         ? "Add approved projects, assign Box Makers, track box progress, and record deliveries."
         : "Review production projects, box progress, deliveries, payment forms, and quotation PDFs.",
+    },
+    "Purchase Requests": {
+      title: "Purchase Requests",
+      detail: "Request materials from a project's costing, and follow what was bought and what is left.",
     },
     "Labor Payment Summary": {
       title: "Labor Payment Summary",
@@ -30789,6 +30828,10 @@ export function HuswellWorkspace({
           recordPath={recordPath}
           openRecord={openRecord}
           closeRecord={closeRecord}
+          onViewPurchases={(projectFundId) => {
+            setActive("Purchase Requests");
+            setRequestedRecordPath(purchaseProjectPath(projectFundId));
+          }}
         />
       ) : (
         <Panel
@@ -30798,6 +30841,16 @@ export function HuswellWorkspace({
           <Empty>You do not have access to the Production page.</Empty>
         </Panel>
       )
+    ) : active === "Purchase Requests" ? (
+      <PurchaseRequestWorkspace
+        organizationId={organizationId}
+        canRequest={canEditProduction}
+        notify={setMessage}
+        onChanged={() => void refreshSidebarQueueCounts()}
+        recordPath={recordPath}
+        openRecord={openRecord}
+        closeRecord={closeRecord}
+      />
     ) : active === "Labor Payment Summary" ? (
       canViewProduction ? (
         <LaborPaymentSummary
@@ -30874,7 +30927,7 @@ export function HuswellWorkspace({
     ) : active === "Finance Monitoring" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="projects" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} />
     ) : active === "Finance Approvals" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="approvals" />
+      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="approvals" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} />
     ) : active === "Finance Accounts" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="funds" />
     ) : active === "Finance Budget" ? (
@@ -30884,7 +30937,7 @@ export function HuswellWorkspace({
     ) : active === "Finance Commissions" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="commissions" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} />
     ) : active === "Finance Transactions History" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="history" />
+      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="history" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} />
     ) : active === "Finance Supplier Costing" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="projects" />
     ) : active === "Finance Payables" ? (

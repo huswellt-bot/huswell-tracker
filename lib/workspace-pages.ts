@@ -8,6 +8,7 @@ export const WORKSPACE_PAGES = [
   { view: "Price Quotation Review", slug: "quotation-review", title: "Quotation Review Queue" },
   { view: "Quotation Costing Overview", slug: "quotation-costing", title: "Quotation Costing" },
   { view: "Production", slug: "production", title: "Production" },
+  { view: "Purchase Requests", slug: "purchase-requests", title: "Purchase Requests" },
   { view: "BM Payroll", slug: "bm-payroll", title: "BM Payroll" },
   { view: "Labor Payment Summary", slug: "labor-payment-summary", title: "Labor Payment Summary" },
   { view: "Printing Summary", slug: "print-summary", title: "Print Summary" },
@@ -49,7 +50,7 @@ const PRODUCTION_RECORD = new RegExp(
 );
 const PAYROLL_RECORD = new RegExp(`^/bm-payroll/(${RECORD_ID})$`);
 const FINANCE_RECORD = new RegExp(
-  `^/(?:(project-monitoring)/(${RECORD_ID})|(funds)/(pay-box-maker)|(funds|finance-requests|commission-payables)/(request-working-funds))$`,
+  `^/(?:(project-monitoring)/(${RECORD_ID})|(funds)/(pay-box-maker)|(funds|finance-requests|commission-payables|project-monitoring|transactions-history)/(request-working-funds))$`,
 );
 
 export type ProductionRecordForm = "record-delivery" | "request-payment" | "add-boxes";
@@ -123,14 +124,50 @@ export const quotationRecord = (path: string | null) => {
   return null;
 };
 
+export type PurchaseRecord = {
+  kind: "request" | "new" | "edit" | "project";
+  requestId: string | null;
+  projectFundId: string | null;
+  parentPath: string;
+};
+
+const PURCHASE_PAGE = "/purchase-requests";
+const PURCHASE_FORM = new RegExp(`^/purchase-requests(?:/project/(${RECORD_ID}))?/new$`);
+const PURCHASE_PROJECT = new RegExp(`^/purchase-requests/project/(${RECORD_ID})$`);
+const PURCHASE_REQUEST = new RegExp(`^/purchase-requests/(${RECORD_ID})(/edit)?$`);
+// Finance and the GM open a request inside the page they started from.
+const FINANCE_PURCHASE = new RegExp(
+  `^(/(?:funds|finance-approval|finance-requests|transactions-history|project-monitoring(?:/${RECORD_ID})?))/purchase/(${RECORD_ID})$`,
+);
+
+export const purchaseProjectPath = (projectFundId: string) => `${PURCHASE_PAGE}/project/${projectFundId}`;
+export const purchaseFormPath = (projectFundId?: string) => `${projectFundId ? purchaseProjectPath(projectFundId) : PURCHASE_PAGE}/new`;
+export const purchaseRequestPath = (requestId: string, edit = false) => `${PURCHASE_PAGE}/${requestId}${edit ? "/edit" : ""}`;
+export const financePurchasePath = (parentPath: string, requestId: string) => `${parentPath}/purchase/${requestId}`;
+
+/** Reads the request, form or project, and the page it returns to, from a purchase address. */
+export const purchaseRecord = (path: string | null): PurchaseRecord | null => {
+  const form = path?.match(PURCHASE_FORM);
+  if (form) return { kind: "new", requestId: null, projectFundId: form[1] ?? null, parentPath: form[1] ? purchaseProjectPath(form[1]) : PURCHASE_PAGE };
+  const project = path?.match(PURCHASE_PROJECT);
+  if (project) return { kind: "project", requestId: null, projectFundId: project[1], parentPath: PURCHASE_PAGE };
+  const request = path?.match(PURCHASE_REQUEST);
+  if (request) return { kind: request[2] ? "edit" : "request", requestId: request[1], projectFundId: null, parentPath: request[2] ? purchaseRequestPath(request[1]) : PURCHASE_PAGE };
+  const finance = path?.match(FINANCE_PURCHASE);
+  if (finance) return { kind: "request", requestId: finance[2], projectFundId: null, parentPath: finance[1] };
+  return null;
+};
+
 /** True for an address that opens one record inside a page. */
 export const isRecordPath = (path: string) =>
-  PRODUCTION_RECORD.test(path) || PAYROLL_RECORD.test(path) || FINANCE_RECORD.test(path) || quotationRecord(path) !== null;
+  PRODUCTION_RECORD.test(path) || PAYROLL_RECORD.test(path) || FINANCE_RECORD.test(path) || quotationRecord(path) !== null || purchaseRecord(path) !== null;
 
 export const workspacePageView = (path: string): WorkspacePageView | undefined => {
   if (PRODUCTION_RECORD.test(path)) return "Production";
   if (PAYROLL_RECORD.test(path)) return "BM Payroll";
-  const page = (financeRecord(path) ?? quotationRecord(path))?.parentPath ?? path;
+  const parent = (financeRecord(path) ?? quotationRecord(path) ?? purchaseRecord(path))?.parentPath ?? path;
+  // A record can sit inside another record, such as a request inside its project.
+  const page = parent === path ? path : `/${parent.split("/")[1]}`;
   return WORKSPACE_PAGES.find((item) => `/${item.slug}` === page)?.view ?? MOVED_ADDRESSES.get(page);
 };
 

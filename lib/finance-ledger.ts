@@ -11,12 +11,14 @@ const directions: Record<LedgerView, Record<string, "in" | "out">> = {
     capital_contribution: "in",
     project_cash_in: "in",
     project_cash_out: "out",
+    project_cash_out_return: "out",
     operating_cash_out: "out",
     commission_payout: "out",
   },
   cash: {
     project_cash_in: "in",
     project_cash_out: "out",
+    project_cash_out_return: "out",
     operating_cash_out: "out",
     commission_payout: "out",
   },
@@ -42,6 +44,7 @@ const directions: Record<LedgerView, Record<string, "in" | "out">> = {
     project_cash_in: "in",
     working_fund_support: "in",
     project_cash_out: "out",
+    project_cash_out_return: "out",
     commission_payout: "out",
     working_fund_repayment: "out",
   },
@@ -64,7 +67,9 @@ export const belongsToView = (row: Row, view: LedgerView) =>
   Boolean(directions[view][entryKind(row)]);
 
 export function entryMovement(row: Row, view: LedgerView): EntryMovement {
-  const amount = row.transaction_kind === "adjustment" ? -numeric(row.amount) : numeric(row.amount);
+  // Money a supplier gave back lowers Cash Out, and a reversal undoes its entry.
+  const opposite = (row.transaction_kind === "adjustment") !== (entryKind(row) === "project_cash_out_return");
+  const amount = opposite ? -numeric(row.amount) : numeric(row.amount);
   const direction = directions[view][entryKind(row)];
   return {
     in: direction === "in" ? amount : 0,

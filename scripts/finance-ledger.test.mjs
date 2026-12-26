@@ -145,3 +145,13 @@ test("an older month ends where the later entries begin", () => {
   assert.equal(result.end, 500);
   assert.equal(result.after.get("a"), 500);
 });
+
+test("returned purchase money lowers what was spent and is never client money", () => {
+  const rows = [row("project_cash_in", 500), row("project_cash_out", 300), row("project_cash_out_return", 50), row("project_cash_out_return", 20, "pending")];
+  for (const view of ["company", "cash", "project"]) {
+    const totals = ledgerTotals(rows, view);
+    assert.equal(totals.in, 500, view);
+    assert.equal(totals.out, 250, view);
+    assert.equal(totals.net, 250, view);
+  }
+});

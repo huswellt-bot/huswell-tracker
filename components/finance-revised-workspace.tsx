@@ -28,14 +28,30 @@ import {
   Ban,
 } from "lucide-react";
 import { pdf } from "@react-pdf/renderer";
-import { createContext, FormEvent, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FinanceProjectPdf } from "@/components/finance-project-pdf";
 import {
   openStoredProductionPaymentFormPdf,
   productionPaymentFormFileName,
 } from "@/components/production-payment-form-pdf";
 import { FinanceFacts, FinanceStatus, FinanceTable, FinanceTotals } from "@/components/finance-table";
-import { Button } from "@/components/ui/button";
+import {
+  amount,
+  BalancePreview,
+  dateLabel,
+  EmptyState,
+  EntryDescription,
+  Field,
+  Metric,
+  Modal,
+  ModalCancel,
+  ModalCloseContext,
+  NoteBlock,
+  Panel,
+  RowButton,
+  TextArea,
+} from "@/components/finance-ui";
+import { BudgetStatus, FinancePurchaseRequests, PurchaseMaterials, PurchaseRequestPage, PurchaseRequestTable, PurchaseSummary, usePurchaseData } from "@/components/purchase-requests";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { FileUploadControl } from "@/components/ui/file-upload-control";
 import { LoadingState } from "@/components/ui/loading-state";
@@ -56,9 +72,11 @@ import {
   projectMoney,
   type LedgerView,
 } from "@/lib/finance-ledger";
+import { isReceiptFile, openFinanceReceipt, receiptProblem, uploadFinanceReceipt } from "@/lib/finance-receipt";
 import { formatProjectOptionLabel } from "@/lib/project-option-label";
+import { budgetFilters, matchesBudget, type BudgetFilter, type PurchaseProject, type PurchaseProjectDetails } from "@/lib/purchase-requests";
 import { createClient } from "@/lib/supabase/client";
-import { financeFormPath, financeProjectPath, financeRecord, type FinanceRecordForm } from "@/lib/workspace-pages";
+import { financeFormPath, financeProjectPath, financePurchasePath, financeRecord, purchaseRecord, workspacePagePath, workspacePageTitle, type FinanceRecordForm, type WorkspacePageView } from "@/lib/workspace-pages";
 
 type Row = Record<string, unknown>;
 type RevisedTab = "funds" | "daily_fund" | "requests" | "approvals" | "projects" | "commissions" | "history";
@@ -124,7 +142,17 @@ type HistoryFilters = {
 };
 
 type FundKey = "capital" | "working" | "daily" | "project";
-type RequestTab = "waiting" | "returned" | "done";
+type RequestTab = "waiting" | "returned" | "purchases" | "done";
+/** The page of each tab, whose address a purchase request or a form opens under. */
+const tabPages: Record<RevisedTab, WorkspacePageView> = {
+  funds: "Finance Overview",
+  daily_fund: "Finance Overview",
+  requests: "Finance Requests",
+  approvals: "Finance Approvals",
+  projects: "Finance Monitoring",
+  commissions: "Finance Commissions",
+  history: "Finance Transactions History",
+};
 /** One thing Accounting still has to finish. */
 type TodoItem = { key: string; transaction?: Row };
 
@@ -153,13 +181,6 @@ const financeMonthWindow = (month: string) => {
   };
 };
 
-const amount = (value: unknown) =>
-  new Intl.NumberFormat("en-PH", {
-    style: "currency",
-    currency: "PHP",
-    maximumFractionDigits: 2,
-  }).format(Number(value) || 0);
-
 const numberValue = (row: Row | null | undefined, key: string) => {
   const value = Number(row?.[key]);
   return Number.isFinite(value) ? value : 0;
@@ -168,15 +189,6 @@ const numberValue = (row: Row | null | undefined, key: string) => {
 const textValue = (row: Row | null | undefined, key: string, fallback = "") => {
   const value = row?.[key];
   return value === null || value === undefined ? fallback : String(value);
-};
-
-const dateLabel = (value: unknown) => {
-  const raw = String(value ?? "").trim();
-  if (!raw) return "—";
-  const parsed = new Date(/^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw + "T00:00:00" : raw);
-  return Number.isNaN(parsed.getTime())
-    ? raw.slice(0, 10)
-    : new Intl.DateTimeFormat("en-PH", { dateStyle: "medium" }).format(parsed);
 };
 
 const timeLabel = (value: unknown) => {
@@ -196,7 +208,8 @@ const titleCase = (value: unknown) =>
 const transactionLabel = (row: Row): string => {
   const kind = textValue(row, "transaction_kind");
   if (kind === "project_cash_in") return "Client payment";
-  if (kind === "project_cash_out") return "Project expense";
+  if (kind === "project_cash_out") return textValue(row, "source_purchase_request_id") ? "Purchase" : "Project expense";
+  if (kind === "project_cash_out_return") return "Purchase money returned";
   if (kind === "commission_payout") return "Commission payout";
   if (kind === "operating_cash_out" && (textValue(row, "source_production_cash_advance_id") || /box maker/i.test(textValue(row, "category")))) return "Box Maker Payment";
   if (kind === "operating_cash_out") return "Daily expense";
@@ -264,6 +277,7 @@ const historyTransactionMovement = (row: Row, projectName: string): { sourceAcco
   if (kind === "working_to_capital") return { sourceAccount: "Working Funds", destinationAccount: "Capital Funds" };
   if (kind === "project_cash_in") return { sourceAccount: textValue(row, "client_name") || "Client", destinationAccount: project };
   if (kind === "project_cash_out") return { sourceAccount: project, destinationAccount: expense };
+  if (kind === "project_cash_out_return") return { sourceAccount: "Production", destinationAccount: project };
   if (kind === "commission_payout") return { sourceAccount: project, destinationAccount: "Commission payout" };
   if (kind === "operating_cash_out") return { sourceAccount: "Daily Fund", destinationAccount: /box maker/i.test(textValue(row, "category")) ? "Box Maker payments" : expense };
   if (kind === "daily_fund_allocation") return { sourceAccount: "Working Funds", destinationAccount: "Daily Fund" };
@@ -446,191 +460,8 @@ const groupCostingLines = (lines: Row[]): CostingGroup[] => {
   return [...groups.values()];
 };
 
-function Panel({
-  title,
-  action,
-  children,
-}: {
-  title: string;
-  detail?: string;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section className="overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--color-border)] px-4 py-3 sm:px-5">
-        <div>
-          <h2 className="text-[13px] font-semibold text-[var(--color-text-primary)]">{title}</h2>
-        </div>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function Metric({
-  label,
-  value,
-  detail,
-  tone = "neutral",
-}: {
-  label: string;
-  value: string;
-  detail?: string;
-  tone?: "neutral" | "positive" | "negative" | "warning";
-}) {
-  const toneClass =
-    tone === "positive"
-      ? "text-[var(--color-success-text)]"
-      : tone === "negative"
-        ? "text-[var(--color-danger-text)]"
-        : tone === "warning"
-          ? "text-[var(--color-warning-text)]"
-          : "text-[var(--color-text-primary)]";
-  return (
-    <div className="min-w-0 pb-1">
-      <p className="text-[10px] font-semibold uppercase tracking-[.07em] text-[var(--color-text-secondary)]">{label}</p>
-      <p className={"mt-1 text-xl font-bold tracking-tight " + toneClass}>{value}</p>
-      {detail && <p className="mt-1 text-[11px] leading-4 text-[var(--color-text-secondary)]">{detail}</p>}
-    </div>
-  );
-}
-
-function BalancePreview({
-  currentLabel,
-  current,
-  afterLabel,
-  after,
-}: {
-  currentLabel: string;
-  current: number;
-  afterLabel: string;
-  after: number;
-}) {
-  return (
-    <div className="grid grid-cols-2 gap-4 border-y border-[var(--color-border)] py-3 sm:col-span-2">
-      <Metric label={currentLabel} value={amount(current)} tone={current < 0 ? "negative" : "neutral"} />
-      <Metric label={afterLabel} value={amount(after)} tone={after < 0 ? "negative" : "positive"} />
-      {after < 0 && after < current ? <p role="alert" className="col-span-2 text-[12px] font-medium text-[var(--color-danger-text)]">{amount(-after)} more than the available balance. This cannot be approved or posted until the balance is enough.</p> : null}
-    </div>
-  );
-}
-
 function MetricCard({ children }: { children: ReactNode }) {
   return <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4">{children}</div>;
-}
-
-function Field({
-  label,
-  value,
-  onChange,
-  type = "text",
-  placeholder,
-  required = false,
-  min,
-  max,
-  step,
-  maxLength,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  type?: string;
-  placeholder?: string;
-  required?: boolean;
-  min?: string;
-  max?: string;
-  step?: string;
-  maxLength?: number;
-}) {
-  return (
-    <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
-      <span>{label}{required ? <RequiredMark /> : null}</span>
-      <input
-        className="input mt-1 w-full"
-        type={type}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
-        required={required}
-        min={min}
-        max={max}
-        step={step}
-        maxLength={maxLength}
-      />
-    </label>
-  );
-}
-
-function TextArea({
-  label,
-  value,
-  onChange,
-  placeholder,
-  required = false,
-  maxLength,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  placeholder?: string;
-  required?: boolean;
-  maxLength?: number;
-}) {
-  return (
-    <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
-      <span>{label}{required ? <RequiredMark /> : null}</span>
-      <textarea
-        className="input mt-1 min-h-20 w-full resize-y"
-        required={required}
-        maxLength={maxLength}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
-      />
-    </label>
-  );
-}
-
-const ModalCloseContext = createContext<() => void>(() => {});
-
-function ModalCancel() {
-  return <button type="button" className="button-secondary" onClick={useContext(ModalCloseContext)}><X size={14} className="button-icon" aria-hidden="true" /> Cancel</button>;
-}
-
-function Modal({
-  title,
-  detail,
-  close,
-  children,
-  dismissible = false,
-}: {
-  title: string;
-  detail?: string;
-  close: () => void;
-  children: ReactNode;
-  /** View-only windows close on an outside click; forms do not, so entries are not lost. */
-  dismissible?: boolean;
-}) {
-  const { formRef, rememberStart, requestClose, discardDialog } = useDiscardGuard<HTMLDivElement>(close);
-  return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-[#151922]/45 p-4" onMouseDown={(event) => {
-      if (dismissible && event.target === event.currentTarget) requestClose();
-    }}>
-      <div ref={formRef} onPointerDownCapture={rememberStart} onKeyDownCapture={rememberStart} onClickCapture={rememberStart} role="dialog" aria-modal="true" aria-label={title} className="max-h-[calc(100dvh-2rem)] w-full max-w-2xl overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-5">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h2 className="text-[17px] font-semibold text-[var(--color-text-primary)]">{title}</h2>
-            {detail ? <p className="mt-1 text-[12px] leading-5 text-[var(--color-text-secondary)]">{detail}</p> : null}
-          </div>
-          <button type="button" onClick={requestClose} className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]" aria-label="Close dialog"><X size={18} /></button>
-        </div>
-        <ModalCloseContext.Provider value={requestClose}><div className="mt-5">{children}</div></ModalCloseContext.Provider>
-      </div>
-      {discardDialog}
-    </div>
-  );
 }
 
 function FinanceCategoryPicker({
@@ -836,13 +667,6 @@ function FinanceCategoryPicker({
   );
 }
 
-const receiptProblem = "Upload a JPEG, PNG, or WebP receipt image no larger than 10 MB.";
-
-const isReceiptFile = (file: File) =>
-  ["image/jpeg", "image/png", "image/webp"].includes(file.type)
-  && file.size > 0
-  && file.size <= 10 * 1024 * 1024;
-
 /** The receipt of money going out, which may come after the payment. */
 function LaterReceiptField({ label, ariaLabel, file, keepsReceipt = false, onChange, onProblem }: {
   label: string;
@@ -864,10 +688,6 @@ function LaterReceiptField({ label, ariaLabel, file, keepsReceipt = false, onCha
       {file ? null : <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">{keepsReceipt ? "Leave this empty to keep the current receipt." : "You can add this later. Write a note saying why there is no receipt yet."}</p>}
     </div>
   );
-}
-
-function EmptyState({ children }: { children: ReactNode }) {
-  return <div className="px-5 py-10 text-center text-[12px] text-[var(--color-text-secondary)]">{children}</div>;
 }
 
 function LoadFailed({ retry }: { retry: () => void }) {
@@ -975,10 +795,21 @@ export function FinanceRevisedWorkspace({
   const activityRef = useRef<HTMLDivElement>(null);
   const [repayableRequests, setRepayableRequests] = useState<Row[] | null>(null);
   const record = financeRecord(recordPath);
-  const recordProjectId = record?.projectFundId ?? "";
+  const purchase = purchaseRecord(recordPath);
+  // A purchase request opened from a project keeps that project's page as it was.
+  const purchaseParent = purchase ? financeRecord(purchase.parentPath) : null;
+  const recordProjectId = (record ?? purchaseParent)?.projectFundId ?? "";
+  const [purchaseProjects, setPurchaseProjects] = useState<PurchaseProject[]>([]);
+  const [purchasesToCashOut, setPurchasesToCashOut] = useState(0);
+  const [budgetFilter, setBudgetFilter] = useState<BudgetFilter>("all");
+  const projectPurchases = usePurchaseData<PurchaseProjectDetails>(
+    "get_purchase_project",
+    recordProjectId ? { p_organization_id: organizationId, p_project_fund_id: recordProjectId } : null,
+  );
+  const reloadProjectPurchases = projectPurchases.reload;
   // Balances on the page follow each refresh.
   const selectedProject = projects.find((project) => textValue(project, "project_fund_id") === recordProjectId && recordProjectId !== "") ?? null;
-  const [projectTab, setProjectTab] = useState<"transactions" | "costing">("transactions");
+  const [projectTab, setProjectTab] = useState<"transactions" | "purchases" | "costing">("transactions");
   const [projectEntries, setProjectEntries] = useState<Row[] | null>(null);
   const [entriesError, setEntriesError] = useState<string | null>(null);
   const [loadedCostingLines, setCostingLines] = useState<Row[] | null>(null);
@@ -1087,7 +918,7 @@ export function FinanceRevisedWorkspace({
   const openForm = (form: FinanceRecordForm) => {
     setDialog(null);
     openRecord(financeFormPath(
-      form === "pay-box-maker" ? "Finance Overview" : tab === "requests" ? "Finance Requests" : tab === "commissions" ? "Finance Commissions" : "Finance Overview",
+      form === "pay-box-maker" ? "Finance Overview" : tabPages[tab],
       form,
     ));
   };
@@ -1231,7 +1062,7 @@ export function FinanceRevisedWorkspace({
         .order("transaction_date", { ascending: false })
         .order("id", { ascending: false })
         .range(from, to));
-      const [snapshotResult, currentFundBalancesResult, dailySnapshotResult, projectResult, transactionResult, requestResult, dailyRequestResult, commissionResult, categoryResult, boxMakerCashoutResult, paymentFormsResult, withoutReceiptResult, laterResult] = await Promise.all([
+      const [snapshotResult, currentFundBalancesResult, dailySnapshotResult, projectResult, transactionResult, requestResult, dailyRequestResult, commissionResult, categoryResult, boxMakerCashoutResult, paymentFormsResult, withoutReceiptResult, laterResult, purchaseProjectsResult, purchaseCountsResult] = await Promise.all([
         client.rpc("get_finance_revised_snapshot", {
           p_organization_id: organizationId,
           p_period_start: periodStart,
@@ -1253,6 +1084,8 @@ export function FinanceRevisedWorkspace({
           : Promise.resolve({ data: [], error: null }),
         canOperate ? loadWithoutReceipt() : Promise.resolve({ data: [] as Row[], error: null }),
         dataWindow ? loadLaterTransactions(dataWindow.nextStart) : Promise.resolve({ data: [] as Row[], error: null }),
+        client.rpc("list_purchase_projects", { p_organization_id: organizationId }),
+        client.rpc("purchase_request_counts", { p_organization_id: organizationId }),
       ]);
 
     const loadedProjects = (projectResult.data as Row[] | null) ?? [];
@@ -1271,7 +1104,7 @@ export function FinanceRevisedWorkspace({
     ]);
     if (requestVersion !== loadRequestVersion.current) return;
 
-    const errors = [snapshotResult.error, currentFundBalancesResult.error, dailySnapshotResult.error, projectResult.error, transactionResult.error, requestResult.error, dailyRequestResult.error, commissionResult.error, categoryResult.error, boxMakerCashoutResult.error, paymentFormsResult.error, withoutReceiptResult.error, enrichedTransactions.error, laterResult.error, enrichedLater.error]
+    const errors = [snapshotResult.error, currentFundBalancesResult.error, dailySnapshotResult.error, projectResult.error, transactionResult.error, requestResult.error, dailyRequestResult.error, commissionResult.error, categoryResult.error, boxMakerCashoutResult.error, paymentFormsResult.error, withoutReceiptResult.error, enrichedTransactions.error, laterResult.error, enrichedLater.error, purchaseProjectsResult.error, purchaseCountsResult.error]
       .filter(Boolean)
       .map((item) => item?.message ?? "Finance data could not be loaded");
     if (errors.length) {
@@ -1285,6 +1118,8 @@ export function FinanceRevisedWorkspace({
     setCurrentFundBalances((currentFundBalancesResult.data as Row | null) ?? null);
     setDailySnapshot((dailySnapshotResult.data as Row | null) ?? null);
     setProjects(loadedProjectRows);
+    setPurchaseProjects((purchaseProjectsResult.data as PurchaseProject[] | null) ?? []);
+    setPurchasesToCashOut(numberValue(purchaseCountsResult.data as Row | null, "finance"));
     const projectById = new Map(
       loadedProjectRows.map((project) => [textValue(project, "project_fund_id"), project]),
     );
@@ -1585,10 +1420,15 @@ export function FinanceRevisedWorkspace({
 
   const historyActorOptions = useMemo(() => [...new Set(historyRows.flatMap((row) => [row.submittedBy, row.approvedBy]).filter(Boolean))].sort(), [historyRows]);
 
+  const refresh = () => {
+    reloadProjectPurchases();
+    return load();
+  };
+
   const finish = (message: string) => {
     setNotice(message);
     setError(null);
-    return load();
+    return refresh();
   };
 
   const showError = (value: unknown) => {
@@ -1599,34 +1439,7 @@ export function FinanceRevisedWorkspace({
     setNotice(null);
   };
 
-  const receiptExtension = (file: File) => {
-    const namedExtension = file.name.toLowerCase().split(".").pop() ?? "";
-    if (file.type === "image/jpeg" && ["jpg", "jpeg"].includes(namedExtension)) return namedExtension;
-    if (file.type === "image/png" && namedExtension === "png") return namedExtension;
-    if (file.type === "image/webp" && namedExtension === "webp") return namedExtension;
-    return file.type === "image/jpeg" ? "jpg" : file.type.split("/")[1];
-  };
-
-  const uploadRevisedReceipt = async (file: File) => {
-    if (!isReceiptFile(file)) {
-      throw new Error(receiptProblem);
-    }
-    const extension = receiptExtension(file);
-    const baseName = file.name.replace(/\.[^/.]+$/, "").replace(/[\\/]/g, "").trim() || "receipt";
-    const storedFileName = `${baseName}.${extension}`;
-    const path = `${organizationId}/revised-transactions/${crypto.randomUUID()}.${extension}`;
-    const { error: uploadError } = await client.storage.from("finance-receipts").upload(path, file, {
-      contentType: file.type,
-      upsert: false,
-    });
-    if (uploadError) throw new Error(uploadError.message);
-    return {
-      path,
-      fileName: storedFileName,
-      contentType: file.type,
-      fileSize: file.size,
-    };
-  };
+  const uploadRevisedReceipt = (file: File) => uploadFinanceReceipt(client, organizationId, file);
 
   /** Money going out may be sent without a file; its receipt is added later. */
   const callReceiptRpc = async (file: File | null, functionName: string, params: Record<string, unknown>) => {
@@ -1652,25 +1465,7 @@ export function FinanceRevisedWorkspace({
     }
   };
 
-  const openReceipt = async (path: string) => {
-    if (!path) {
-      showError("This record has no receipt file.");
-      return;
-    }
-    const receiptWindow = window.open("about:blank", "_blank");
-    if (!receiptWindow) {
-      showError("Allow pop-ups for this site to view receipts.");
-      return;
-    }
-    const { data, error: receiptError } = await client.storage.from("finance-receipts").createSignedUrl(path, 300);
-    if (receiptError || !data?.signedUrl) {
-      receiptWindow.close();
-      showError(receiptError?.message ?? "The receipt could not be opened.");
-      return;
-    }
-    receiptWindow.opener = null;
-    receiptWindow.location.href = data.signedUrl;
-  };
+  const openReceipt = (path: string) => openFinanceReceipt(client, path).catch(showError);
 
   const submitReceipt = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1914,13 +1709,18 @@ export function FinanceRevisedWorkspace({
 
   // A correction without a new image keeps the receipt already on file.
   const cashOutKeepsReceipt = Boolean(textValue(revisionSource, "receipt_storage_path"));
-  const cashOutNoteRequired = !cashOut.receiptFile && !cashOutKeepsReceipt;
+  const cashOutBudget = cashOut.source === "project" && textValue(revisionSource, "transaction_kind") !== "commission_payout"
+    ? purchaseProjects.find((project) => project.project_fund_id === cashOut.projectId && cashOut.projectId !== "" && project.spending_limit > 0)
+    : undefined;
+  const cashOutOverLimit = cashOutBudget ? Math.max((Number(cashOut.amount) || 0) - cashOutBudget.remaining, 0) : 0;
+  const cashOutNeedsReceiptNote = !cashOut.receiptFile && !cashOutKeepsReceipt;
+  const cashOutNoteRequired = cashOutNeedsReceiptNote || cashOutOverLimit > 0;
 
   const handleCashOut = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const commissionRevision = revisionSource && textValue(revisionSource, "transaction_kind") === "commission_payout";
     const isProjectCashOut = cashOut.source === "project";
-    const missing = [isProjectCashOut && !cashOut.projectId && "project", !cashOut.categoryId && !commissionRevision && "category", !(Number(cashOut.amount) > 0) && "amount", cashOutNoteRequired && !cashOut.note.trim() && "receipt image or a note saying why there is none yet"].filter(Boolean);
+    const missing = [isProjectCashOut && !cashOut.projectId && "project", !cashOut.categoryId && !commissionRevision && "category", !(Number(cashOut.amount) > 0) && "amount", !cashOut.note.trim() && (cashOutOverLimit > 0 ? "note with the reason for going over the spending limit" : cashOutNeedsReceiptNote && "receipt image or a note saying why there is none yet")].filter(Boolean);
     if (missing.length) {
       showError(`Add the ${missing.join(", ")} before submitting Cash Out.`);
       return;
@@ -2151,6 +1951,17 @@ export function FinanceRevisedWorkspace({
     } finally {
       setSaving(false);
     }
+  };
+
+  const requestWorkingFundsForPurchase = (projectFundId: string, shortage: number) => {
+    const projectName = textValue(projects.find((project) => textValue(project, "project_fund_id") === projectFundId), "project_name", "Selected project");
+    setRequestForm({
+      projectId: projectFundId,
+      purpose: `Purchase request - ${projectName}`,
+      note: "Project balance is not enough for the purchase request.",
+      lines: [{ description: `Purchase request - ${projectName}`, category: "Materials", amount: String(shortage) }],
+    });
+    openForm("request-working-funds");
   };
 
   const requestWorkingFundsForCommission = (commission: Row) => {
@@ -2526,7 +2337,17 @@ export function FinanceRevisedWorkspace({
     setApprovalAmount(textValue(request, "requested_amount"));
     setDecisionNote("");
   };
+  const openPurchase = (requestId: string) => openRecord(financePurchasePath(
+    recordPath && record?.projectFundId ? recordPath : workspacePagePath(tabPages[tab]) ?? "",
+    requestId,
+  ));
   const openTransactionReview = (transaction: Row) => {
+    // The GM decides on a purchase with its items and costing on screen.
+    // Returned purchase money is a plain amount, so it keeps the popup.
+    if (textValue(transaction, "source_purchase_request_id") && textValue(transaction, "transaction_kind") === "project_cash_out") {
+      openPurchase(textValue(transaction, "source_purchase_request_id"));
+      return;
+    }
     setReviewTransaction(transaction);
     setDecisionNote("");
   };
@@ -2800,6 +2621,7 @@ export function FinanceRevisedWorkspace({
     const tabs: Array<{ key: RequestTab; label: string; count: number }> = [
       { key: "waiting", label: "Waiting", count: pendingItems.length },
       { key: "returned", label: "Returned", count: returnedTransactions.length },
+      { key: "purchases", label: "Purchases", count: purchasesToCashOut },
       { key: "done", label: "Done", count: 0 },
     ];
     return (
@@ -2811,7 +2633,7 @@ export function FinanceRevisedWorkspace({
             </button>
           ))}
         </nav>
-        <Panel
+        {requestTab === "purchases" ? <FinancePurchaseRequests organizationId={organizationId} onOpen={openPurchase} /> : <Panel
           title={requestTab === "waiting" ? "Waiting for GM approval" : requestTab === "returned" ? "Returned for correction" : "Decided fund requests"}
           action={(
             <div className="flex flex-wrap items-end justify-end gap-3">
@@ -2843,7 +2665,7 @@ export function FinanceRevisedWorkspace({
               />
             ) : <EmptyState>Nothing was returned.</EmptyState>
           ) : renderFundRequestTable(decided, "No decided fund requests for this period.")}
-        </Panel>
+        </Panel>}
       </div>
     );
   };
@@ -2892,14 +2714,16 @@ export function FinanceRevisedWorkspace({
       || projectMoney(project).toCollect > 0
       || numberValue(project, "outstanding_working_fund") > 0;
     const shownProjects = projectScope === "active" ? projects.filter(unsettled) : projects;
+    const budgetByFund = new Map(purchaseProjects.map((project) => [project.project_fund_id, project]));
+    const budgetProjects = shownProjects.filter((project) => matchesBudget(budgetByFund.get(textValue(project, "project_fund_id")), budgetFilter));
     const filteredProjects = search
-      ? shownProjects.filter((project) => [
+      ? budgetProjects.filter((project) => [
           textValue(project, "project_name"),
           textValue(project, "client_name"),
           textValue(project, "company_name"),
           textValue(project, "quotation_number"),
         ].some((value) => value.toLowerCase().includes(search)))
-      : shownProjects;
+      : budgetProjects;
     const latestApprovedActivity = new Map<string, number>();
     transactions.forEach((transaction) => {
       const projectFundId = textValue(transaction, "project_fund_id");
@@ -2912,7 +2736,7 @@ export function FinanceRevisedWorkspace({
       || textValue(right, "project_status").localeCompare(textValue(left, "project_status"))
       || textValue(left, "project_name").localeCompare(textValue(right, "project_name")),
     );
-  }, [projectScope, projectSearch, projects, transactions]);
+  }, [budgetFilter, projectScope, projectSearch, projects, purchaseProjects, transactions]);
 
   const renderProjects = () => (
     <Panel
@@ -2924,6 +2748,12 @@ export function FinanceRevisedWorkspace({
             <select className="input mt-1" value={projectScope} onChange={(event) => setProjectScope(event.target.value as "active" | "all")}>
               <option value="active">Active or unsettled</option>
               <option value="all">All projects</option>
+            </select>
+          </label>
+          <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
+            <span>Budget</span>
+            <select className="input mt-1" value={budgetFilter} onChange={(event) => setBudgetFilter(event.target.value as BudgetFilter)}>
+              {budgetFilters.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
           <label className="block w-full text-[11px] font-medium text-[var(--color-text-primary)] sm:w-72"><span>Search projects</span><input className="input mt-1 w-full" value={projectSearch} onChange={(event) => setProjectSearch(event.target.value)} placeholder="Project, client, or quotation" /></label>
@@ -2942,6 +2772,10 @@ export function FinanceRevisedWorkspace({
               card: "title",
               cell: (project) => <EntryDescription title={textValue(project, "project_name", "Project")} lines={[textValue(project, "quotation_number"), compactDescription(project.client_name, project.company_name)]} />,
             },
+            { label: "Budget", card: "status", cell: (project) => {
+              const budget = purchaseProjects.find((item) => item.project_fund_id === textValue(project, "project_fund_id"));
+              return budget ? <BudgetStatus project={budget} /> : null;
+            } },
             { label: "Quotation total", align: "right", cell: (project) => amount(project.total_quotation) },
             { label: "Cash In", align: "right", cell: (project) => amount(project.client_cash_in) },
             { label: "Still to collect", align: "right", cell: (project) => amount(projectMoney(project).toCollect) },
@@ -2951,7 +2785,7 @@ export function FinanceRevisedWorkspace({
           ]}
           actions={(project) => <RowButton label="Open" onClick={() => openRecord(financeProjectPath(textValue(project, "project_fund_id")))} />}
         />
-      ) : <EmptyState>{projectSearch.trim() ? "No projects match your search." : "No projects to show."}</EmptyState>}
+      ) : <EmptyState>{projectSearch.trim() || budgetFilter !== "all" ? "No projects match your filters." : "No projects to show."}</EmptyState>}
     </Panel>
   );
 
@@ -3175,6 +3009,17 @@ export function FinanceRevisedWorkspace({
         ? "Reverse transfer"
       : "Reverse transaction";
 
+  const notifyPurchase = (message: string, tone?: "error" | "success") => {
+    if (tone === "error") showError(message);
+    else setNotice(message);
+  };
+  const purchasesFailed = (
+    <div role="alert" className="flex flex-wrap items-center gap-3 text-[12px]">
+      <span className="text-[var(--color-danger-text)]">The purchases of this project could not be loaded.</span>
+      <button type="button" className="button-secondary" onClick={reloadProjectPurchases}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Try again</button>
+    </div>
+  );
+
   const renderProjectRecord = () => selectedProject ? (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -3200,17 +3045,48 @@ export function FinanceRevisedWorkspace({
           Still due <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.outstanding_working_fund)}</strong>
         </p>
       ) : null}
+      {projectPurchases.data ? <PurchaseSummary project={projectPurchases.data.project} /> : projectPurchases.error ? purchasesFailed : null}
       <div>
         <nav role="tablist" aria-label="Project details" className="app-tabs overflow-x-auto border-b border-[var(--color-border)]">
-          {([["transactions", "Transactions"], ["costing", "Costing"]] as const).map(([key, label]) => (
+          {([["transactions", "Transactions"], ["purchases", "Purchases"], ["costing", "Costing"]] as const).map(([key, label]) => (
             <button key={key} type="button" role="tab" aria-selected={projectTab === key} onClick={() => setProjectTab(key)} className="app-tab whitespace-nowrap">{label}</button>
           ))}
         </nav>
         <div className="overflow-hidden rounded-b-lg border border-t-0 border-[var(--color-border)]">
           {projectTab === "transactions" ? (
             entriesError ? <div className="space-y-3 p-4 text-[12px]"><p className="text-[var(--color-danger-text)]">The transactions could not be loaded.</p><p className="text-[var(--color-text-secondary)]">{friendlyMessage(entriesError)}</p><button type="button" className="button-secondary" onClick={() => void load()} disabled={loading}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Try again</button></div>
-              : projectEntries ? <ActivityTable transactions={projectEntries} view="project" {...activityTableProps} />
-                : <LoadingState variant="section" label="Loading transactions..." />
+              : projectEntries ? (
+                <>
+                  <ActivityTable transactions={projectEntries} view="project" {...activityTableProps} />
+                  {projectPurchases.data?.labor_payments.length ? (
+                    <section className="border-t border-[var(--color-border)]" aria-label="Box Maker labor">
+                      <div className="px-4 py-3 sm:px-5">
+                        <h3 className="text-[13px] font-semibold text-[var(--color-text-primary)]">Box Maker labor</h3>
+                        <p className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">Paid from Daily Fund. It counts toward the spending limit, not the project balance.</p>
+                      </div>
+                      <FinanceTable
+                        label="Box Maker labor"
+                        rows={projectPurchases.data.labor_payments}
+                        rowKey={(payment) => payment.id}
+                        columns={[
+                          { label: "Date", cell: (payment) => dateLabel(payment.date) },
+                          { label: "Box Maker", card: "title", cell: (payment) => payment.box_maker_name ?? "Box Maker" },
+                          { label: "Reference", cell: (payment) => payment.reference },
+                          { label: "Amount", align: "right", cell: (payment) => <strong>{amount(payment.amount)}</strong> },
+                        ]}
+                      />
+                    </section>
+                  ) : null}
+                </>
+              ) : <LoadingState variant="section" label="Loading transactions..." />
+          ) : projectTab === "purchases" ? (
+            projectPurchases.data ? (
+              <>
+                <PurchaseMaterials details={projectPurchases.data} reload={() => void refresh()} notify={notifyPurchase} onOpenRequest={openPurchase} />
+                <h3 className="border-t border-[var(--color-border)] px-4 pt-4 text-[13px] font-semibold text-[var(--color-text-primary)] sm:px-5">Purchase requests</h3>
+                <PurchaseRequestTable rows={projectPurchases.data.requests} showProject={false} onOpen={openPurchase} />
+              </>
+            ) : projectPurchases.error ? <EmptyState>{purchasesFailed}</EmptyState> : <LoadingState variant="section" label="Loading purchases..." />
           ) : detailLoading ? <LoadingState variant="section" label="Loading submitted costing..." />
             : costingError ? <div className="space-y-3 p-4 text-[12px]"><p className="text-[var(--color-danger-text)]">The costing breakdown could not be loaded, so PDF export is disabled.</p><p className="text-[var(--color-text-secondary)]">{friendlyMessage(costingError)}</p><button type="button" className="button-secondary" onClick={() => setCostingAttempt((attempt) => attempt + 1)}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry costing</button></div>
               : costingLines.length ? <CostingTable groups={selectedCostingGroups} total={selectedCostingTotal} />
@@ -3324,7 +3200,18 @@ export function FinanceRevisedWorkspace({
         onConfirm={() => { const action = confirmAction; setConfirmAction(null); action?.run(); }}
       />
 
-      {record ? (
+      {purchase?.requestId ? (
+        <PurchaseRequestPage
+          key={purchase.requestId}
+          organizationId={organizationId}
+          requestId={purchase.requestId}
+          backLabel={purchaseParent?.projectFundId ? textValue(selectedProject, "project_name", "Project") : workspacePageTitle(tabPages[tab]).split(" · ")[0]}
+          onBack={() => closeRecord(purchase.parentPath)}
+          onRequestWorkingFunds={canOperate && tab !== "approvals" ? requestWorkingFundsForPurchase : undefined}
+          onChanged={() => void refresh()}
+          notify={notifyPurchase}
+        />
+      ) : record ? (
         <RecordPage backLabel={record.parentTitle} onBack={record.form ? requestClose : () => closeRecord(record.parentPath)}>
           <ModalCloseContext.Provider value={requestClose}>
             <div className="p-4 sm:p-5">
@@ -3436,6 +3323,7 @@ export function FinanceRevisedWorkspace({
           <Field label="Amount" value={cashOut.amount} onChange={(value) => setCashOut((current) => ({ ...current, amount: value }))} type="number" min="0.01" step="0.01" required />
           <Field label="Cash Out date" value={cashOut.date} onChange={(value) => setCashOut((current) => ({ ...current, date: value }))} type="date" required />
           {cashOut.source === "project" && cashOut.projectId ? <BalancePreview currentLabel="Current project balance" current={cashOutCurrentBalance} afterLabel="Balance after Cash Out" after={cashOutAfterBalance} /> : null}
+          {cashOutOverLimit > 0 ? <p role="status" className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-3 py-2 text-[12px] font-medium text-[var(--color-warning-text)] sm:col-span-2">This goes {amount(cashOutOverLimit)} over the project spending limit. You can continue. Write the reason for the GM in the note.</p> : null}
           {cashOut.source === "non_project" ? <BalancePreview currentLabel="Current Daily Fund balance" current={cashOutCurrentBalance} afterLabel="Balance after Cash Out" after={cashOutAfterBalance} /> : null}
           <LaterReceiptField label="Receipt image" ariaLabel="Choose Cash Out receipt image" file={cashOut.receiptFile} keepsReceipt={cashOutKeepsReceipt} onChange={(file) => setCashOut((current) => ({ ...current, receiptFile: file }))} onProblem={showError} />
           <Field label="Reference" value={cashOut.reference} onChange={(value) => setCashOut((current) => ({ ...current, reference: value }))} placeholder="Voucher or receipt reference" />
@@ -3675,6 +3563,7 @@ export function FinanceRevisedWorkspace({
           <NoteBlock label="Note" value={selectedTransaction.note} />
           <NoteBlock label="GM note" value={selectedTransaction.decision_note} />
           <div className="flex flex-wrap justify-end gap-2">
+            {textValue(selectedTransaction, "source_purchase_request_id") ? <button type="button" className="button-secondary text-[11px]" onClick={() => openPurchase(textValue(selectedTransaction, "source_purchase_request_id"))}><Eye size={14} className="button-icon" aria-hidden="true" />View purchase request</button> : null}
             {textValue(selectedTransaction, "working_fund_request_id") ? <button type="button" className="button-secondary text-[11px]" onClick={() => void openLinkedRequest("working", textValue(selectedTransaction, "working_fund_request_id"))}><Eye size={14} className="button-icon" aria-hidden="true" />View Working Fund request</button> : null}
             {textValue(selectedTransaction, "daily_fund_request_id") ? <button type="button" className="button-secondary text-[11px]" onClick={() => void openLinkedRequest("daily", textValue(selectedTransaction, "daily_fund_request_id"))}><Eye size={14} className="button-icon" aria-hidden="true" />View Daily Fund request</button> : null}
             {textValue(selectedTransaction, "receipt_storage_path") ? <button type="button" className="button-secondary inline-flex items-center gap-1.5 text-[11px]" onClick={() => void openReceipt(textValue(selectedTransaction, "receipt_storage_path"))}><ReceiptText size={13} /> View receipt</button> : null}
@@ -3706,16 +3595,6 @@ export function FinanceRevisedWorkspace({
 
     </div>
   );
-}
-
-function NoteBlock({ label, value }: { label: string; value: unknown }) {
-  const note = String(value ?? "").trim();
-  return note ? (
-    <div className="text-[12px]">
-      <p className="text-[11px] text-[var(--color-text-secondary)]">{label}</p>
-      <p className="mt-0.5 whitespace-pre-wrap break-words leading-5 text-[var(--color-text-primary)]">{note}</p>
-    </div>
-  ) : null;
 }
 
 function RequestBreakdown({ lines, error }: { lines: Row[] | null; error: string | null }) {
@@ -3761,6 +3640,7 @@ function CostingTable({ groups, total }: { groups: CostingGroup[]; total: number
 const historyTypeOptions = [
   { value: "project_cash_in", label: "Client payment" },
   { value: "project_cash_out", label: "Project expense" },
+  { value: "project_cash_out_return", label: "Purchase money returned" },
   { value: "operating_cash_out", label: "Daily expense" },
   { value: "commission_payout", label: "Commission payout" },
   { value: "capital_contribution", label: "Money added to Capital" },
@@ -3810,19 +3690,6 @@ function ChoiceList({ choices }: { choices: Array<{ label: string; detail: strin
           <span className="mt-0.5 block text-[11px] leading-4 text-[var(--color-text-secondary)]">{choice.detail}</span>
         </button>
       ))}
-    </div>
-  );
-}
-
-function RowButton({ label, onClick, disabled, primary = false }: { label: string; onClick: () => void; disabled?: boolean; primary?: boolean }) {
-  return <Button type="button" size="xs" variant={primary ? "default" : "outline"} disabled={disabled} onClick={onClick}>{label}</Button>;
-}
-
-function EntryDescription({ title, lines }: { title: string; lines: string[] }) {
-  return (
-    <div className="mx-auto max-w-[320px] in-[li]:mx-0">
-      <p className="break-words font-semibold text-[var(--color-text-primary)]">{title}</p>
-      {[...new Set(lines)].filter((line) => line && line !== title).map((line) => <p key={line} className="mt-0.5 break-words text-[11px] text-[var(--color-text-secondary)]">{line}</p>)}
     </div>
   );
 }
