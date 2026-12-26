@@ -133,6 +133,8 @@ const commissionRoleLabel = (value: unknown) => {
   if (role === "originating_se") return "Sales Origin";
   if (role === "costing_se") return "Co-Worker";
   if (role === "self_handled_se") return "Self-handled";
+  if (role === "team_main_se") return "Pricing team (main)";
+  if (role === "team_se") return "Pricing team";
   return role.replaceAll("_", " ") || "—";
 };
 

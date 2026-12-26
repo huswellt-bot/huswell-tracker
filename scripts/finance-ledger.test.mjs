@@ -79,6 +79,8 @@ test("fund notes and rejection reasons are enforced by the database", () => {
 test("commission shares use the words shown in the CRM", () => {
   assert.equal(commissionRoleLabel("originating_se"), "Sales Origin");
   assert.equal(commissionRoleLabel("costing_se"), "Co-Worker");
+  assert.equal(commissionRoleLabel("team_main_se"), "Pricing team (main)");
+  assert.equal(commissionRoleLabel("team_se"), "Pricing team");
   assert.equal(commissionRoleLabel("self_handled_se"), "Sales Origin (self-handled)");
 });
 

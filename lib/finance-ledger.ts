@@ -104,6 +104,8 @@ export const commissionRoleLabel = (role: unknown) =>
   role === "costing_se" ? "Co-Worker"
     : role === "self_handled_se" ? "Sales Origin (self-handled)"
       : role === "originating_se" ? "Sales Origin"
+      : role === "team_main_se" ? "Pricing team (main)"
+      : role === "team_se" ? "Pricing team"
         : financeStatusLabel(role);
 
 const outgoingKinds = ["project_cash_out", "operating_cash_out", "commission_payout"];

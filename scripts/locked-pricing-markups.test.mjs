@@ -12,6 +12,7 @@ const singleVatSourceMigration = await readFile(new URL("../supabase/migrations/
 const gmVatOverrideMigration = await readFile(new URL("../supabase/migrations/20261028081416_allow_gm_quotation_vat_override.sql", import.meta.url), "utf8");
 const legacyVatMigration = await readFile(new URL("../supabase/migrations/20261028071817_normalize_legacy_vat_markup.sql", import.meta.url), "utf8");
 const gmMarkupRefreshMigration = await readFile(new URL("../supabase/migrations/20261028073156_refresh_gm_quotation_markups_from_settings.sql", import.meta.url), "utf8");
+const commissionTeamMigration = await readFile(new URL("../supabase/migrations/20261226150000_commission_team.sql", import.meta.url), "utf8");
 const internalVatMigration = await readFile(new URL("../supabase/migrations/20261028080844_remove_internal_vat_from_product_costing.sql", import.meta.url), "utf8");
 const deletionMigration = await readFile(new URL("../supabase/migrations/20261026164338_allow_pricing_markup_removal.sql", import.meta.url), "utf8");
 const roleMigration = await readFile(new URL("../supabase/migrations/20261028040711_pricing_markup_role_assignments.sql", import.meta.url), "utf8");
@@ -162,17 +163,18 @@ test("Quotation VAT is the only VAT calculation and is shown before the review s
   assert.doesNotMatch(internalVatMigration, /v_internal_vat_rate/);
 });
 
-test("GM Approval Center uses current Settings while loading pending markup rows", () => {
-  assert.match(workspace, /applyCurrentPricingDefaultsToCosting/);
-  assert.match(workspace, /useCurrentGmMarkups\s*=\s*finalApproval\s*&&\s*text\(quotation\.status, ""\) === "pending_gm_approval"/);
-  assert.match(workspace, /useCurrentGmMarkups\s*\?\s*savedCostings\.map/);
-  assert.match(workspace, /useCurrentGmMarkups\s*\?\s*loadedCostings\.map/);
-  assert.match(workspace, /defaults\s*\.filter\(\(definition\) => definition\.purpose !== "vat"\)/);
+test("GM Approval Center keeps the markups saved on the quotation", () => {
+  // Settings fills new costings only; it must not replace a waiting quotation's markups.
+  assert.doesNotMatch(workspace, /applyCurrentPricingDefaultsToCosting|useCurrentGmMarkups/);
+  assert.match(commissionTeamMigration, /create or replace function public\.refresh_gm_price_quotation_markups/);
+  assert.doesNotMatch(
+    commissionTeamMigration.slice(commissionTeamMigration.indexOf("function public.refresh_gm_price_quotation_markups")),
+    /pricing_markup_defaults/,
+  );
   assert.match(workspace, /refresh_gm_price_quotation_markups/);
   assert.match(workspace, /Loading quotation costing data/);
   assert.match(workspace, /productCostingsError/);
   assert.match(workspace, /Retry loading/);
-  assert.doesNotMatch(workspace, /if\s*\(useCurrentGmMarkups\)\s*\{\s*const\s+\{ error: refreshError \}/);
   assert.match(gmMarkupRefreshMigration, /create or replace function public\.refresh_gm_price_quotation_markups/);
   assert.match(gmMarkupRefreshMigration, /Only the General Manager can refresh quotation markups/);
   assert.match(gmMarkupRefreshMigration, /pricing_markup_purpose\(entry.key, entry.value\) <> 'vat'/);

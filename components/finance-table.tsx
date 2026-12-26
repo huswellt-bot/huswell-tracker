@@ -32,8 +32,8 @@ export function FinanceStatus({ status, label }: { status: unknown; label?: stri
 export function FinanceFacts({ items }: { items: Array<[label: string, value: ReactNode]> }) {
   return (
     <dl className="grid gap-x-6 gap-y-3 text-[12px] sm:grid-cols-2">
-      {items.map(([label, value]) => (
-        <div key={label} className="min-w-0">
+      {items.map(([label, value], index) => (
+        <div key={label + index} className="min-w-0">
           <dt className="text-[11px] text-[var(--color-text-secondary)]">{label}</dt>
           <dd className="mt-0.5 break-words font-medium text-[var(--color-text-primary)]">{value || "—"}</dd>
         </div>

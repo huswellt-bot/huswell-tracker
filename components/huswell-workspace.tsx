@@ -144,6 +144,17 @@ import { NumberInput } from "@/components/ui/number-input";
 import { RowActionsMenu, type RowAction } from "@/components/ui/row-actions-menu";
 import { NotificationDialog } from "@/components/ui/notification-dialog";
 import { FinanceFacts, FinanceStatus, FinanceTable, FinanceTotals } from "@/components/finance-table";
+import { CommissionBreakdown, CommissionTeamPicker } from "@/components/commission-team";
+import {
+  commissionPlan,
+  commissionPlanFromSettings,
+  commissionPlanText,
+  commissionTeamIds,
+  commissionTeamOptions,
+  type CommissionPlan,
+  isCommissionTeamMember,
+  percentText,
+} from "@/lib/commission-team";
 import { commissionPayoutStatus, commissionRoleLabel, commissionTotals } from "@/lib/finance-ledger";
 import { ClientCompanyNames, ProjectIdentity } from "@/components/ui/client-company-names";
 import { SearchableLeadSelect, type SearchableLeadOption } from "@/components/ui/searchable-lead-select";
@@ -694,29 +705,6 @@ const pricingMarkupDefaultPayload = (defaults: PricingMarkupDefault[]) =>
       },
     ]),
   );
-const applyCurrentPricingDefaultsToCosting = (
-  costing: ProductCostingDraft,
-  defaults: PricingMarkupDefault[],
-): ProductCostingDraft => {
-  const existingByKey = new Map(
-    costing.markups.map((markup) => [markup.markupKey || pricingMarkupKeyForLabel(markup.label), markup]),
-  );
-  const markups = defaults
-    .filter((definition) => definition.purpose !== "vat")
-    .map((definition) => {
-      const existing = existingByKey.get(definition.key);
-      return {
-        key: existing?.key ?? `settings-markup-${definition.key}`,
-        markupKey: definition.key,
-        label: definition.label,
-        calculationType: definition.calculationType,
-        value: definition.value,
-        rate: definition.value,
-        locked: definition.locked,
-      };
-    });
-  return { ...costing, markups };
-};
 const pricingMarkupPurposeLabel = (purpose: PricingMarkupPurpose) =>
   purpose === "vat"
     ? "VAT"
@@ -9736,7 +9724,8 @@ function QuotationCostingOverview({
     (quote: Row) =>
       isGeneralManager
         ? Boolean(text(quote.pricing_reviewed_by, "")) || allCostedQuotationIds.has(text(quote.id, ""))
-        : text(quote.pricing_reviewed_by, "") === currentUserId || costedQuotationIds.has(text(quote.id, "")),
+        : text(quote.pricing_reviewed_by, "") === currentUserId || costedQuotationIds.has(text(quote.id, "")) ||
+          (isCommissionTeamMember(quote, currentUserId) && allCostedQuotationIds.has(text(quote.id, ""))),
     [allCostedQuotationIds, costedQuotationIds, currentUserId, isGeneralManager],
   );
   const costedQuotations = useMemo(
@@ -16096,7 +16085,7 @@ function PriceQuotationWorkspace({
   const [commissionOriginId, setCommissionOriginId] = useState("");
   const [commissionHandlingMode, setCommissionHandlingMode] = useState<CommissionHandlingMode>("shared");
   const [commissionCoWorkerId, setCommissionCoWorkerId] = useState("");
-  const [commissionSplitOption, setCommissionSplitOption] = useState<CommissionSplitOption>("60_40");
+  const [chosenTeamIds, setChosenTeamIds] = useState<string[]>([]);
   const [commissionOfficerDirectory, setCommissionOfficerDirectory] = useState<Row[]>([]);
   const [items, setItems] = useState<DraftItem[]>([
     { key: "item-1", description: "", quantity: "1" },
@@ -16151,6 +16140,7 @@ function PriceQuotationWorkspace({
               quote.se_origin_user_id,
             ].some((userId) => text(userId, "") === currentUserId) ||
             isAssignedPricingOfficerVisible(quote, currentUserId) ||
+            isCommissionTeamMember(quote, currentUserId) ||
             (!text(quote.assigned_pricing_officer_user_id, "") && store.pricing_officer_project_types.some(
               (assignment) =>
                 text(assignment.pricing_officer_user_id, "") === currentUserId &&
@@ -16342,6 +16332,19 @@ function PriceQuotationWorkspace({
       })),
     [eligibleCommissionOfficers],
   );
+  // Quotations made before the pricing team keep their earlier commission choices.
+  const editorPlan = editing
+    ? commissionPlan(editing.commission_plan)
+    : commissionPlanFromSettings(store.business_settings[0]);
+  const commissionTeam = editorPlan && commissionHandlingMode === "shared"
+    ? chosenTeamIds.filter((id) => id !== commissionOriginId && id !== commissionCoWorkerId)
+    : [];
+  const teamOfficerOptions = commissionTeamOptions(
+    commissionOfficerSelectOptions,
+    commissionCoWorkerId,
+    commissionTeam,
+    (id) => text(store.profiles.find((profile) => profile.id === id)?.full_name, "Sales & Pricing Officer"),
+  );
   const canChooseSelfHandled = role === "sales_pricing_officer";
   const handleLeadChange = (value: string) => {
     const nextLeadId = value.split("|")[0];
@@ -16357,7 +16360,9 @@ function PriceQuotationWorkspace({
   };
   const setEditorProjectType = (value: string) => {
     setProjectType(value);
-    if (value !== projectType && !transferCommissionLocked) setCommissionCoWorkerId("");
+    if (value === projectType) return;
+    setChosenTeamIds([]);
+    if (!transferCommissionLocked) setCommissionCoWorkerId("");
   };
   const resetEditor = () => {
     // Saving ends when the form closes, so it cannot be sent twice while it does.
@@ -16369,7 +16374,7 @@ function PriceQuotationWorkspace({
     setCommissionOriginId("");
     setCommissionHandlingMode("shared");
     setCommissionCoWorkerId("");
-    setCommissionSplitOption("60_40");
+    setChosenTeamIds([]);
     setItems([{ key: "item-1", description: "", quantity: "1" }]);
     setQuotationIllustrations([]);
   };
@@ -16397,7 +16402,7 @@ function PriceQuotationWorkspace({
     const editMode = transferOriginId ? "shared" : quotationCommissionHandlingMode(quote.commission_handling_mode);
     setCommissionHandlingMode(editMode);
     setCommissionCoWorkerId(transferCoWorkerId || text(quote.commission_co_worker_user_id, ""));
-    setCommissionSplitOption(quotationCommissionSplitOption(quote.commission_split_option, editMode));
+    setChosenTeamIds(commissionTeamIds(quote.commission_team_member_ids));
     setItems(
       quoteItems.length
         ? quoteItems.map((item, index) => ({
@@ -16459,7 +16464,7 @@ function PriceQuotationWorkspace({
       }
     }
     if (effectiveHandlingMode === "shared" && !effectiveCoWorkerId) {
-      return notice("Choose the Co-Worker who will prepare this quotation.");
+      return notice(editorPlan ? "Choose the main pricing officer who will price this quotation." : "Choose the Co-Worker who will prepare this quotation.");
     }
     if (items.filter((item) => item.imageUrl || item.imageFile).length > 5) {
       return notice("A Price Quotation can have a maximum of five illustrations.");
@@ -16503,7 +16508,7 @@ function PriceQuotationWorkspace({
       setSaving(false);
       return notice(error instanceof Error ? error.message : "Illustrations could not be uploaded.");
     }
-    const { data, error } = await client.rpc("save_price_quotation_draft_with_commission_v2", {
+    const { data, error } = await client.rpc("save_price_quotation_draft_with_commission_team", {
       p_quotation_id: editing?.id ?? null,
       p_lead_id: leadId,
       p_project_type: projectType.trim(),
@@ -16521,6 +16526,7 @@ function PriceQuotationWorkspace({
       p_se_origin_user_id: effectiveOriginId,
       p_commission_handling_mode: effectiveHandlingMode,
       p_commission_co_worker_user_id: effectiveHandlingMode === "shared" ? effectiveCoWorkerId : null,
+      p_commission_team_member_ids: commissionTeam,
     });
     if (error) {
       setSaving(false);
@@ -16533,7 +16539,10 @@ function PriceQuotationWorkspace({
       if (submitError) {
         setSaving(false);
         // The draft exists now, so saving again must update it, not add another.
-        setEditing((current) => current ?? { id: text(data) });
+        setEditing((current) => current ?? {
+          id: text(data),
+          commission_plan: editorPlan && { self_rate: editorPlan.selfRate, origin_rate: editorPlan.originRate, team_rate: editorPlan.teamRate },
+        });
         return notice(`Changes were saved as a draft, but could not be submitted: ${submitError.message}`);
       }
     }
@@ -16740,7 +16749,7 @@ function PriceQuotationWorkspace({
                   />
                   <span className="mt-1 block text-[10px] font-normal text-[#8b92a1]">{transferCommissionLocked ? "Fixed by the Lead & Costing Coordinator transfer." : "Choose the officer who originated this commission assignment."}</span>
                 </label>
-                {commissionHandlingMode === "shared" && <label className="block text-[12px] font-medium text-[#202938]">Co-Worker<RequiredMark />
+                {commissionHandlingMode === "shared" && <label className="block text-[12px] font-medium text-[#202938]">{editorPlan ? "Main pricing officer" : "Co-Worker"}<RequiredMark />
                 <SearchableSelect
                   options={commissionOfficerSelectOptions}
                   value={commissionCoWorkerId}
@@ -16748,13 +16757,13 @@ function PriceQuotationWorkspace({
                   placeholder={projectType ? "Choose Sales & Pricing Officer" : "Select project type first"}
                   searchPlaceholder="Search Sales & Pricing Officers"
                   noResultsLabel={projectType ? "No officer is assigned to this project type." : "Select a project type first."}
-                  ariaLabel="Co-Worker"
+                  ariaLabel={editorPlan ? "Main pricing officer" : "Co-Worker"}
                   required
                   clearable={false}
                   disabled={transferCommissionLocked || !projectType || commissionOfficerSelectOptions.length === 0}
                   className="mt-1"
                 />
-                <span className="mt-1 block text-[10px] font-normal text-[#8b92a1]">{transferCommissionLocked ? "The receiving Sales & Pricing Officer is fixed as Co-Worker." : "Only active Sales & Pricing Officers assigned to the selected project type are listed."}</span>
+                <span className="mt-1 block text-[10px] font-normal text-[#8b92a1]">{transferCommissionLocked ? (editorPlan ? "Fixed as the officer who received the lead." : "The receiving Sales & Pricing Officer is fixed as Co-Worker.") : "Only active Sales & Pricing Officers assigned to the selected project type are listed."}</span>
               </label>}
               </div>
               <label className="mt-3 block text-[12px] font-medium text-[#202938]">Handling mode
@@ -16769,9 +16778,7 @@ function PriceQuotationWorkspace({
                     setCommissionHandlingMode(nextMode);
                     if (nextMode === "self_handled") {
                       setCommissionCoWorkerId("");
-                      setCommissionSplitOption("self_handled_100_0");
-                    } else if (commissionSplitOption === "self_handled_100_0") {
-                      setCommissionSplitOption("60_40");
+                      setChosenTeamIds([]);
                     }
                   }}
                   disabled={transferCommissionLocked}
@@ -16779,6 +16786,14 @@ function PriceQuotationWorkspace({
                 />
                 {!canChooseSelfHandled && <span className="mt-1 block text-[10px] font-normal text-[#8b92a1]">Sales Executives route the quotation to a Sales &amp; Pricing Officer.</span>}
               </label>
+              {editorPlan && commissionHandlingMode === "shared" && projectType && <CommissionTeamPicker
+                officers={teamOfficerOptions}
+                value={commissionTeam}
+                onChange={setChosenTeamIds}
+                emptyLabel="No other officer is assigned to this project type."
+                className="mt-3"
+              />}
+              {editorPlan && <p className="mt-3 text-[12px] text-[#4b5565]">{commissionPlanText(editorPlan, commissionHandlingMode === "self_handled", commissionTeam.length + 1)}</p>}
             </section>
             <section className="mt-5 rounded-lg border border-[#d9e0e9] bg-[#fafbfc] p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -17313,6 +17328,11 @@ type PriceQuotationReviewContentProps = {
   onCommissionHandlingModeChange: (value: CommissionHandlingMode) => void;
   onCommissionCoWorkerChange: (value: string) => void;
   onCommissionSplitOptionChange: (value: CommissionSplitSelection) => void;
+  /** Set on quotations that use the pricing team; null keeps the earlier choices. */
+  commissionPlan: CommissionPlan | null;
+  commissionTeam: string[];
+  onCommissionTeamChange: (value: string[]) => void;
+  commissionNameOf: (userId: string) => string;
 };
 
 function RevisionRequestDialog({
@@ -17766,6 +17786,7 @@ function PriceQuotationReviewContent({
   total, terms, setTerms, paymentTermsOption, pdcTermDays, onPaymentTermsOptionChange, onPdcTermDaysChange, bankDetails, setBankDetails,
   revisionNote, setRevisionNote, submissionNote, setSubmissionNote, close, saving, working, costingsLoading, review, finalApproval, showInternalMarkups, sensitiveValuesHidden, toggleSensitiveValues, visibleMarkupKeys, bankVisibility, pricingRevision, readOnly = false,
   documentLabel = "Price Quotation", sourceQuotationNo, commissionAssignmentVisible, commissionOriginUserId, commissionOriginName, commissionOriginOptions, commissionHandlingMode, commissionCoWorkerUserId, commissionSplitOption, commissionOfficerOptions, commissionOriginEditable, commissionHandlingEditable, commissionSplitEditable, editableApprovedSellingPrices, onCommissionOriginChange, onCommissionHandlingModeChange, onCommissionCoWorkerChange, onCommissionSplitOptionChange,
+  commissionPlan: plan, commissionTeam, onCommissionTeamChange, commissionNameOf,
 }: PriceQuotationReviewContentProps) {
   const [revisionDialogOpen, setRevisionDialogOpen] = useState(false);
   const syncTermsWithPaymentOption = (
@@ -17861,7 +17882,7 @@ function PriceQuotationReviewContent({
               className="mt-1 w-full"
             />
           </label>
-          {finalApproval && !readOnly && <label className="block text-[12px] font-medium text-[#202938]">Commission division
+          {!plan && finalApproval && !readOnly && <label className="block text-[12px] font-medium text-[#202938]">Commission division
               <select
                 value={commissionSplitOption}
                 onChange={(event) => onCommissionSplitOptionChange(event.target.value as CommissionSplitSelection)}
@@ -17874,7 +17895,7 @@ function PriceQuotationReviewContent({
               <span className="mt-1 block text-[10px] font-normal text-[#8b92a1]">{commissionSplitOptions.find((option) => option.value === commissionSplitOption)?.detail || "The General Manager selects the final commission division."}</span>
             </label>}
         </div>
-        {commissionHandlingMode === "shared" && <label className="mt-3 block text-[12px] font-medium text-[#202938]">Co-Worker
+        {commissionHandlingMode === "shared" && <label className="mt-3 block text-[12px] font-medium text-[#202938]">{plan ? "Main pricing officer" : "Co-Worker"}
           <SearchableSelect
             options={commissionOfficerOptions}
             value={commissionCoWorkerUserId}
@@ -17882,13 +17903,34 @@ function PriceQuotationReviewContent({
             placeholder="Choose Sales & Pricing Officer"
             searchPlaceholder="Search Sales & Pricing Officers"
             noResultsLabel="No eligible Sales & Pricing Officers found."
-            ariaLabel="Co-Worker"
+            ariaLabel={plan ? "Main pricing officer" : "Co-Worker"}
             clearable={false}
             disabled={!commissionHandlingEditable || readOnly}
             className="mt-1"
           />
         </label>}
+        {plan && commissionHandlingMode === "shared" && <CommissionTeamPicker
+          officers={finalApproval && !readOnly
+            ? commissionTeamOptions(commissionOfficerOptions, commissionCoWorkerUserId, commissionTeam, commissionNameOf)
+            : commissionTeam.map((id) => ({ value: id, label: commissionNameOf(id) }))}
+          value={commissionTeam}
+          onChange={onCommissionTeamChange}
+          disabled={!finalApproval || readOnly}
+          emptyLabel="No other officer is assigned to this project type."
+          className="mt-3"
+        />}
+        {plan && <p className="mt-3 text-[12px] text-[#4b5565]">{commissionPlanText(plan, commissionHandlingMode === "self_handled", commissionTeam.length + 1)}</p>}
       </section>}
+      {plan && commissionAssignmentVisible && finalApproval && showInternalMarkups && !sensitiveValuesHidden && <CommissionBreakdown
+        plan={plan}
+        sellingPrice={subtotal}
+        directCost={productCostings.reduce((sum, costing) => sum + productCostingTotals(costing, n(lines.find((line) => line.id === costing.quotationItemId)?.quantity)).cogs, 0)}
+        selfHandled={commissionHandlingMode === "self_handled"}
+        originId={commissionOriginUserId}
+        mainId={commissionCoWorkerUserId}
+        memberIds={commissionTeam}
+        nameOf={commissionNameOf}
+      />}
       {!showInternalMarkups && <section className="rounded-xl border border-[#e1e6ee] bg-[#f8fbff] p-4">
         <div>
           <h3 className="text-[14px] font-semibold">Approved Selling Price / Unit (optional)</h3>
@@ -18073,6 +18115,11 @@ function PriceQuotationReview({
       quotationCommissionHandlingMode(quotation.commission_handling_mode),
     ),
   );
+  const reviewPlan = commissionPlan(quotation.commission_plan);
+  const [chosenTeamIds, setChosenTeamIds] = useState(() => commissionTeamIds(quotation.commission_team_member_ids));
+  const commissionTeam = reviewPlan && commissionHandlingMode === "shared"
+    ? chosenTeamIds.filter((id) => id !== commissionOriginUserId && id !== commissionCoWorkerUserId)
+    : [];
   const commissionOriginName = text(
     store.profiles.find((profile) => profile.id === commissionOriginUserId)?.full_name,
     "Sales Executive",
@@ -18264,20 +18311,16 @@ function PriceQuotationReview({
       active = false;
     };
   }, [allowPrintingComputations, finalApproval, quotation.organization_id, quotation.quotation_source, readOnly]);
-  const useCurrentGmMarkups = finalApproval && text(quotation.status, "") === "pending_gm_approval";
-  const [productCostings, setProductCostings] = useState<ProductCostingDraft[]>(() => {
-    const savedCostings = productCostingDrafts(
+  const [productCostings, setProductCostings] = useState<ProductCostingDraft[]>(() =>
+    productCostingDrafts(
       store.price_quotation_product_costings.filter(
         (costing) => costing.quotation_id === quotation.id,
       ),
       store.price_quotation_costing_lines,
       store.price_quotation_costing_markups,
       lines,
-    );
-    return useCurrentGmMarkups
-      ? savedCostings.map((costing) => applyCurrentPricingDefaultsToCosting(costing, defaultPricingDefaults))
-      : savedCostings;
-  });
+    ),
+  );
   useEffect(() => {
     if (!settingsChecked) return;
     let active = true;
@@ -18323,15 +18366,12 @@ function PriceQuotationReview({
           setProductCostingsError("Quotation costing lines or markups could not be loaded. Please retry.");
           return;
         }
-        const loadedCostings = productCostingDrafts(
+        setProductCostings(productCostingDrafts(
           costings,
           (costLineResult.data ?? []) as Row[],
           (markupResult.data ?? []) as Row[],
           lines,
-        );
-        setProductCostings(useCurrentGmMarkups
-          ? loadedCostings.map((costing) => applyCurrentPricingDefaultsToCosting(costing, defaultPricingDefaults))
-          : loadedCostings);
+        ));
         setProductCostingsLoading(false);
       } catch (error) {
         if (!active) return;
@@ -18345,7 +18385,7 @@ function PriceQuotationReview({
     return () => {
       active = false;
     };
-  }, [defaultPricingDefaults, lines, productCostingsLoadAttempt, quotation.id, quotation.organization_id, settingsChecked, useCurrentGmMarkups]);
+  }, [lines, productCostingsLoadAttempt, quotation.id, quotation.organization_id, settingsChecked]);
   const [galleryIllustrations, setGalleryIllustrations] = useState<Row[]>(() =>
     store.price_quotation_illustrations.filter(
       (illustration) => illustration.quotation_id === illustrationQuotationId,
@@ -18471,10 +18511,10 @@ function PriceQuotationReview({
       return false;
     }
     if (commissionAssignmentVisible && finalApproval && commissionHandlingMode === "shared" && !commissionCoWorkerUserId) {
-      notice("Choose the final Co-Worker before submitting the GM decision.");
+      notice(reviewPlan ? "Choose the main pricing officer before submitting the GM decision." : "Choose the final Co-Worker before submitting the GM decision.");
       return false;
     }
-    if (commissionAssignmentVisible && finalApproval && decision === "approved" && commissionHandlingMode === "shared" && !commissionSplitOption) {
+    if (!reviewPlan && commissionAssignmentVisible && finalApproval && decision === "approved" && commissionHandlingMode === "shared" && !commissionSplitOption) {
       notice("Choose the final commission division before approving the quotation.");
       return false;
     }
@@ -18544,7 +18584,7 @@ function PriceQuotationReview({
       return false;
     }
     const { error } = finalApproval && decision === "needs_revision"
-        ? await client.rpc("return_price_quotation_from_gm_with_edits_and_costings_v2", {
+        ? await client.rpc(reviewPlan ? "return_price_quotation_from_gm_with_commission_team" : "return_price_quotation_from_gm_with_edits_and_costings_v2", {
           p_quotation_id: quotation.id,
           p_se_origin_user_id: useCommissionWorkflow ? commissionOriginUserId : null,
           p_note: revisionNote,
@@ -18558,11 +18598,15 @@ function PriceQuotationReview({
           p_pdc_term_days: pdcTermDays,
           p_commission_handling_mode: useCommissionWorkflow ? commissionHandlingMode : null,
           p_commission_co_worker_user_id: useCommissionWorkflow && commissionHandlingMode === "shared" ? commissionCoWorkerUserId : null,
-          p_commission_split_option: useCommissionWorkflow ? commissionSplitOption || null : null,
+          ...(reviewPlan
+            ? { p_commission_team_member_ids: commissionTeam }
+            : { p_commission_split_option: useCommissionWorkflow ? commissionSplitOption || null : null }),
         })
         : finalApproval && decision === "approved"
         ? await client.rpc(
-          useCommissionWorkflow
+          reviewPlan
+            ? "final_approve_price_quotation_with_commission_team"
+            : useCommissionWorkflow
             ? "final_approve_price_quotation_with_commission_v2"
             : "final_approve_price_quotation_with_edits",
           {
@@ -18579,7 +18623,9 @@ function PriceQuotationReview({
             ...(useCommissionWorkflow ? {
               p_commission_handling_mode: commissionHandlingMode,
               p_commission_co_worker_user_id: commissionHandlingMode === "shared" ? commissionCoWorkerUserId : null,
-              p_commission_split_option: commissionSplitOption || null,
+              ...(reviewPlan
+                ? { p_commission_team_member_ids: commissionTeam }
+                : { p_commission_split_option: commissionSplitOption || null }),
             } : {}),
           },
         )
@@ -18712,6 +18758,14 @@ function PriceQuotationReview({
           onCommissionHandlingModeChange={changeCommissionHandlingMode}
           onCommissionCoWorkerChange={setCommissionCoWorkerUserId}
           onCommissionSplitOptionChange={setCommissionSplitOption}
+          commissionPlan={reviewPlan}
+          commissionTeam={commissionTeam}
+          onCommissionTeamChange={setChosenTeamIds}
+          commissionNameOf={(userId) => text(
+            [...commissionOfficerOptions, ...commissionOriginOptions].find((officer) => officer.value === userId)?.label
+              ?? store.profiles.find((profile) => profile.id === userId)?.full_name,
+            "Sales & Pricing Officer",
+          )}
           readOnly={readOnly}
         /></div>}
       </section>
@@ -28606,7 +28660,7 @@ function CommissionSummaryView({
             columns={[
               { label: "Quotation", card: "title", cell: (summary) => <><span className="font-semibold">{text(summary.quotation_no, "—")}</span><span className="block text-[11px] text-[var(--color-text-secondary)]">{summaryDate(summary)}</span></> },
               { label: "Client / Company", cell: (summary) => <div className="mx-auto max-w-[240px] whitespace-normal in-[li]:mr-0"><ClientCompanyNames {...summaryParty(summary)} /></div> },
-              { label: "Officers", cell: (summary) => summaryOfficers(summary).map((officer) => <span key={officer.role} className="block">{officer.name}</span>) },
+              { label: "Officers", cell: (summary) => summaryOfficers(summary).map((officer, index) => <span key={officer.role + index} className="block">{officer.name}</span>) },
               { label: "Commission amount", align: "right", cell: (summary) => <span className="font-semibold text-[var(--color-success-text)]">{peso.format(totalCommissionAmount(summary))}</span> },
               { label: "Client payment", cell: (summary) => <Status value={summaryPaymentStatus(summary)} /> },
               { label: "Payout status", card: "status", cell: (summary) => <FinanceStatus {...payoutStatus(summary)} /> },
@@ -28722,6 +28776,9 @@ function SettingsView({
   const [savingPrintCostingDefaults, setSavingPrintCostingDefaults] = useState(false);
   const [customMarkupOpen, setCustomMarkupOpen] = useState(false);
   const [customMarkupValues, setCustomMarkupValues] = useState<Record<string, string>>({ markup_key: "__custom__", label: "", value: "" });
+  const [commissionRates, setCommissionRates] = useState<Record<string, string>>({});
+  const [commissionRatesOpen, setCommissionRatesOpen] = useState(false);
+  const [savingCommissionRates, setSavingCommissionRates] = useState(false);
   const [settingsSensitiveValuesHidden, setSettingsSensitiveValuesHidden] = useState(false);
   const [supplierCountryDraft, setSupplierCountryDraft] = useState("");
   const [savingSupplierCountries, setSavingSupplierCountries] = useState(false);
@@ -28729,6 +28786,7 @@ function SettingsView({
   const configuredPrintCostingDefaults = normalizePrintCostingDefaults(setting?.print_costing_defaults);
   const configuredSupplierCountries = supplierCountryOptions(setting?.supplier_countries);
   const pricingDefaultEntries = pricingMarkupDefaults(setting?.pricing_markup_defaults, setting);
+  const settingsCommissionPlan = commissionPlanFromSettings(setting);
   const inactiveStandardMarkupDefinitions = pricingMarkupDefaultDefinitions.filter(
     (definition) => !pricingDefaultEntries.some((entry) => entry.key === definition.key),
   );
@@ -28922,6 +28980,24 @@ function SettingsView({
     await reload();
     return true;
   };
+  const saveCommissionRates = async () => {
+    const [selfRate, originRate, teamRate] = [commissionRates.self, commissionRates.origin, commissionRates.team].map(Number);
+    if (![selfRate, originRate, teamRate].every((value) => Number.isFinite(value) && value >= 0.01) || selfRate > 100 || originRate + teamRate > 100) {
+      return notice("Enter commission percentages above 0 that total 100 or less.");
+    }
+    setSavingCommissionRates(true);
+    const { error } = await createClient().rpc("save_commission_rates", {
+      p_organization_id: orgId,
+      p_self_rate: selfRate,
+      p_origin_rate: originRate,
+      p_team_rate: teamRate,
+    });
+    setSavingCommissionRates(false);
+    if (error) return notice(error.message);
+    setCommissionRatesOpen(false);
+    notice("Commission percentages saved. New quotations will use them.");
+    await reload();
+  };
   const savePricingDefaults = async () => {
     const defaults = pricingDefaultEntries.map((definition) => ({
       ...definition,
@@ -29052,6 +29128,7 @@ function SettingsView({
         setPricingDefaultsOpen(false);
         setCustomMarkupOpen(false);
         setPrintCostingDefaultsOpen(false);
+        setCommissionRatesOpen(false);
       }
       return next;
     });
@@ -29074,6 +29151,15 @@ function SettingsView({
           {pricingDefaultEntries.map((definition) => <tr key={definition.key} className={settingsSensitiveValuesHidden ? "bg-[#fafbfc] text-[#8b92a1]" : undefined}><td className="px-4 py-3 font-medium">{settingsSensitiveValuesHidden ? "Hidden markup" : <>{definition.label}{definition.custom && <span className="ml-2 rounded-full bg-[#f1f4f8] px-2 py-0.5 text-[10px] font-medium text-[#687386]">Custom</span>}</>}</td><td className="px-4 py-3">{settingsSensitiveValuesHidden ? "Hidden" : pricingMarkupPurposeLabel(definition.purpose)}</td><td className="px-4 py-3 text-right">{settingsSensitiveValuesHidden ? "Hidden" : `${n(definition.value)}%`}</td><td className="px-4 py-3 text-center">{settingsSensitiveValuesHidden ? "Hidden" : <span title={definition.locked ? "Locked — unchanged during target-price recomputation" : "Unlocked — recalculated for target price"} aria-label={definition.locked ? "Locked" : "Unlocked"} className={`inline-grid size-7 place-items-center rounded-full ${definition.locked ? "bg-[#fff9e8] text-[#8a6500]" : "bg-[#eef7f1] text-[#176b40]"}`}>{definition.locked ? <Lock size={14} /> : <Unlock size={14} />}</span>}</td><td className="px-2 py-2 text-center"><TableActions><div className="flex items-center justify-center gap-1"><ActionIcon label={`Edit ${definition.label}`} confirm={false} disabled={settingsSensitiveValuesHidden || savingPricingDefaults} onClick={() => openPricingMarkupEdit(definition)}><Pencil size={14} /></ActionIcon><ActionIcon label={`Remove ${definition.label}`} tone="red" disabled={settingsSensitiveValuesHidden || savingPricingDefaults} confirmationDescription={`Remove ${definition.label} from new quotation defaults? Existing quotations and commission assignments keep their saved values.`} onClick={() => void removePricingMarkupDefault(definition.key)}><Trash2 size={14} /></ActionIcon></div></TableActions></td></tr>)}
         </Table>
       </Panel>
+      {memberRole(role) && <Panel title="Commission" detail="Percentages of the selling price before VAT. Each new quotation keeps the percentages from the day it was created." action={<Button secondary disabled={settingsSensitiveValuesHidden} onClick={() => { setCommissionRates({ self: String(settingsCommissionPlan.selfRate), origin: String(settingsCommissionPlan.originRate), team: String(settingsCommissionPlan.teamRate) }); setCommissionRatesOpen(true); }}><Settings size={14} /> Edit commission</Button>}>
+        <Table labels={["Who receives it", "Percentage"]}>
+          {([
+            ["Self-handled: Sales Origin", settingsCommissionPlan.selfRate],
+            ["Shared: Sales Origin", settingsCommissionPlan.originRate],
+            ["Shared: pricing team, divided equally", settingsCommissionPlan.teamRate],
+          ] as const).map(([label, value]) => <tr key={label}><td className="px-4 py-3 font-medium">{label}</td><td className="px-4 py-3 text-right">{settingsSensitiveValuesHidden ? "Hidden" : percentText(value)}</td></tr>)}
+        </Table>
+      </Panel>}
       <Panel title="Print Costing defaults" detail="These Excel-compatible values are copied into new Print Costings. Existing costings keep the saved values used when they were created." action={memberRole(role) ? <Button secondary disabled={settingsSensitiveValuesHidden} onClick={openPrintCostingDefaults}><Settings size={14} /> Edit Print Costing defaults</Button> : undefined}>
         <Table labels={["Setting", "Default value"]}>
           <tr><td className="px-4 py-3 font-medium">HP Latex rate</td><td className="px-4 py-3 text-right">{settingsSensitiveValuesHidden ? "Hidden" : `${peso.format(configuredPrintCostingDefaults.hp_latex_rate)} / sq. m.`}</td></tr>
@@ -29085,6 +29171,7 @@ function SettingsView({
       {memberRole(role) && <PrintingMarkupSettings organizationId={orgId} notice={notice} hidden={settingsSensitiveValuesHidden} />}
       {pricingDefaultsOpen && <Dialog title="Pricing defaults - Internal" fields={pricingDefaultEntries.flatMap((definition) => [{ key: `${definition.key}_value`, label: definition.label, type: "number" as const, required: true }, { key: `${definition.key}_locked`, label: `${definition.label} target price behavior`, type: "toggle" as const, options: ["unlocked|Unlocked — recompute", "locked|Locked — keep unchanged"], shortLabels: { unlocked: <Unlock size={15} />, locked: <Lock size={15} /> } }])} values={pricingDefaults} setValues={setPricingDefaults} save={() => void savePricingDefaults()} close={() => { if (!savingPricingDefaults) setPricingDefaultsOpen(false); }} saving={savingPricingDefaults} saveLabel="Save pricing defaults" className="max-w-lg" compact />}
       {editingPricingMarkup && <Dialog title={`Edit ${editingPricingMarkup.label}`} fields={[{ key: "label", label: "Markup name", required: true }, { key: "purpose", label: "Purpose", type: "select" as const, options: ["regular|Regular markup", "vat|VAT", "sales_commission|Sales Executive Commission"], required: true }, { key: "value", label: "Default percentage", type: "number" as const, required: true, hint: editingPricingMarkup.purpose === "vat" ? "VAT is calculated after the selling price before VAT. When unlocked, target-price recomputation may adjust this rate. Delete the row to use 0% for new quotations." : undefined }, { key: "locked", label: "Target price behavior", type: "toggle" as const, options: ["unlocked|Unlocked — recompute", "locked|Locked — keep unchanged"], shortLabels: { unlocked: <Unlock size={15} />, locked: <Lock size={15} /> } }]} values={pricingMarkupEditValues} setValues={setPricingMarkupEditValues} save={() => void savePricingMarkupEdit()} close={() => { if (!savingPricingDefaults) { setPricingMarkupEditKey(""); setPricingMarkupEditValues({}); } }} saving={savingPricingDefaults} saveLabel="Update markup" className="max-w-lg" compact />}
+      {commissionRatesOpen && <Dialog title="Edit commission" fields={[{ key: "self", label: "Self-handled: Sales Origin (%)", type: "number" as const, required: true }, { key: "origin", label: "Shared: Sales Origin (%)", type: "number" as const, required: true }, { key: "team", label: "Shared: pricing team (%)", type: "number" as const, required: true }]} values={commissionRates} setValues={setCommissionRates} save={() => void saveCommissionRates()} close={() => { if (!savingCommissionRates) setCommissionRatesOpen(false); }} saving={savingCommissionRates} saveLabel="Save commission" className="max-w-lg" compact />}
       {printCostingDefaultsOpen && <Dialog title="Print Costing defaults" fields={[{ key: "hp_latex_rate", label: "HP Latex rate / sq. m.", type: "number" as const, required: true }, { key: "waste_allowance", label: "Waste allowance", type: "number" as const, required: true, hint: "Enter 5% as 0.05." }, { key: "formula_version", label: "Formula version", readOnly: true, required: true }, { key: "pp_white_roll_width_m", label: "PP White roll width (m)", type: "number" as const, required: true }, { key: "pp_white_roll_length_m", label: "PP White roll length (m)", type: "number" as const, required: true }, { key: "pp_white_roll_cost", label: "PP White roll cost", type: "number" as const, required: true }, { key: "vinyl_glossy_roll_width_m", label: "Vinyl Glossy roll width (m)", type: "number" as const, required: true }, { key: "vinyl_glossy_roll_length_m", label: "Vinyl Glossy roll length (m)", type: "number" as const, required: true }, { key: "vinyl_glossy_roll_cost", label: "Vinyl Glossy roll cost", type: "number" as const, required: true }, { key: "vinyl_matte_roll_width_m", label: "Vinyl Matte roll width (m)", type: "number" as const, required: true }, { key: "vinyl_matte_roll_length_m", label: "Vinyl Matte roll length (m)", type: "number" as const, required: true }, { key: "vinyl_matte_roll_cost", label: "Vinyl Matte roll cost", type: "number" as const, required: true }]} values={printCostingDefaults} setValues={setPrintCostingDefaults} save={() => void savePrintCostingDefaults()} close={() => { if (!savingPrintCostingDefaults) setPrintCostingDefaultsOpen(false); }} saving={savingPrintCostingDefaults} saveLabel="Save Print Costing defaults" className="max-w-2xl" compact />}
       {customMarkupOpen && <Dialog title="Add markup" fields={[{ key: "markup_key", label: "Markup category", type: "select" as const, options: addMarkupOptions, required: true }, { key: "label", label: "Markup name", required: true, readOnly: text(customMarkupValues.markup_key, "").split("|")[0] !== "__custom__" }, { key: "value", label: "Percentage", type: "number" as const, required: true }]} values={customMarkupValues} setValues={setCustomMarkupValues} onFieldChange={(key, value, current) => { if (key !== "markup_key") return { ...current, [key]: value }; const selectedKey = value.split("|")[0]; const definition = pricingMarkupDefinition(selectedKey as PricingMarkupKey); return { ...current, markup_key: value, label: selectedKey === "__custom__" ? "" : definition?.label ?? "", value: selectedKey === "__custom__" ? "" : definition?.fallback ?? "0" }; }} save={() => void addCustomMarkup()} close={() => { if (!savingPricingDefaults) setCustomMarkupOpen(false); }} saving={savingPricingDefaults} saveLabel="Add markup" className="max-w-lg" compact><p className="mt-3 rounded-lg border border-[#e1e6ee] bg-[#fafbfc] p-3 text-[11px] leading-5 text-[#687386]">Choose an inactive standard category or create a custom markup. It will be included in computed pricing for new quotations. Existing quotations keep their saved markup rows.</p></Dialog>}
       {canManageSupplierCountries && (
