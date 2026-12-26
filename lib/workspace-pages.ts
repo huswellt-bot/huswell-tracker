@@ -14,14 +14,12 @@ export const WORKSPACE_PAGES = [
   { view: "Printing", slug: "print-requests", title: "Print Requests" },
   { view: "Printing Costing", slug: "print-costing", title: "Print Costing" },
   { view: "Printing Suppliers", slug: "print-suppliers", title: "Suppliers" },
-  { view: "Finance Overview", slug: "finance-dashboard", title: "Finance Dashboard" },
-  { view: "Finance Funds", slug: "capital-working-funds", title: "Capital & Working Funds" },
+  { view: "Finance Overview", slug: "funds", title: "Funds" },
   { view: "Finance Approvals", slug: "finance-approval", title: "Finance Approval" },
-  { view: "Finance Transactions", slug: "cash-in-cash-out", title: "Cash In & Cash Out" },
-  { view: "Finance Monitoring", slug: "project-monitoring", title: "Project Monitoring" },
-  { view: "Finance Requests", slug: "finance-requests", title: "Finance Requests" },
-  { view: "Finance Commissions", slug: "commission-payables", title: "Commission Payables" },
-  { view: "Finance Transactions History", slug: "transactions-history", title: "Transactions History" },
+  { view: "Finance Monitoring", slug: "project-monitoring", title: "Projects" },
+  { view: "Finance Requests", slug: "finance-requests", title: "Requests" },
+  { view: "Finance Commissions", slug: "commission-payables", title: "Commissions" },
+  { view: "Finance Transactions History", slug: "transactions-history", title: "History" },
   { view: "Commissions", slug: "commissions", title: "Commissions" },
   { view: "Supplier's List", slug: "suppliers", title: "Suppliers" },
   { view: "Announcements", slug: "announcements", title: "Announcements" },
@@ -33,13 +31,20 @@ export const WORKSPACE_PAGES = [
 
 export type WorkspacePageView = (typeof WORKSPACE_PAGES)[number]["view"];
 
+/** Old addresses people may have saved. They open the page that replaced them. */
+const MOVED_ADDRESSES = new Map<string, WorkspacePageView>([
+  ["/finance-dashboard", "Finance Overview"],
+  ["/capital-working-funds", "Finance Overview"],
+  ["/cash-in-cash-out", "Finance Overview"],
+]);
+
 export const workspacePagePath = (view: string) => {
   const page = WORKSPACE_PAGES.find((item) => item.view === view);
   return page && `/${page.slug}`;
 };
 
 export const workspacePageView = (path: string): WorkspacePageView | undefined =>
-  WORKSPACE_PAGES.find((item) => `/${item.slug}` === path)?.view;
+  WORKSPACE_PAGES.find((item) => `/${item.slug}` === path)?.view ?? MOVED_ADDRESSES.get(path);
 
 export const workspacePageTitle = (view: string) =>
   `${WORKSPACE_PAGES.find((item) => item.view === view)?.title ?? "Workspace"} · Huswell`;

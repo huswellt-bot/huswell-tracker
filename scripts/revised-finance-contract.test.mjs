@@ -247,7 +247,7 @@ test("the visible Finance flow is project-ledger based", () => {
   assert.match(workspace, /Project Monitoring/);
   assert.match(workspace, /<ActivityTable transactions=\{projectEntries\} view="project"/);
   assert.match(workspace, /<CostingTable /);
-  assert.match(workspace, /Commission Payables/);
+  assert.match(workspace, /title="Commissions"/);
   assert.match(workspace, /create_finance_revised_commission_payout/);
   assert.match(workspace, /Request Working Funds/);
   assert.match(workspace, /Generate PDF/);
@@ -261,13 +261,12 @@ test("the visible Finance flow is project-ledger based", () => {
   assert.match(workspace, /Daily Fund/);
   assert.match(workspace, /Reverse posted transaction/);
   assert.match(workspace, /Remove Capital Funds/);
-  assert.match(workspace, /Return to Capital Funds/);
+  assert.match(workspace, /label: "Working to Capital"/);
   assert.match(workspace, /create_finance_revised_daily_fund_request/);
   assert.match(workspace, /create_finance_revised_daily_fund_pool_return/);
-  assert.match(workspace, /<Metric label="Cash on hand"/);
+  assert.match(workspace, /Total money: /);
   assert.doesNotMatch(workspace, /Open commission payables/);
   assert.match(workspace, /submitted_by_name/);
-  assert.match(workspace, /Working Funds are not included/);
   assert.doesNotMatch(workspace, /Collected \/ allocated/);
   assert.doesNotMatch(workspace, /Cash Out \/ used/);
   assert.match(host, /Finance Daily Fund/);
@@ -280,13 +279,11 @@ test("the visible Finance flow is project-ledger based", () => {
 });
 
 test("Cash In and Cash Out forms remain modal-only", () => {
-  assert.match(workspace, /title="Cash In & Cash Out"/);
+  assert.match(workspace, /label: "Client paid us"[^\n]*setDialog\("cash_in"\)/);
+  assert.match(workspace, /label: "We paid an expense"[^\n]*openCashOut\("project"\)/);
+  assert.match(workspace, /label: "We paid a Box Maker"[^\n]*openCashOut\("box_maker"\)/);
   assert.match(workspace, /dialog === "cash_in"/);
   assert.match(workspace, /dialog === "cash_out"/);
-  const transactionsStart = workspace.indexOf("const renderTransactions");
-  const requestsStart = workspace.indexOf("const renderRequests", transactionsStart);
-  assert.ok(transactionsStart >= 0 && requestsStart > transactionsStart);
-  assert.doesNotMatch(workspace.slice(transactionsStart, requestsStart), /Record Cash In|Record Cash Out/);
   assert.match(workspace, /detail \? <p className=/);
   assert.doesNotMatch(workspace, /How the revised flow works/);
   assert.doesNotMatch(workspace, /What happens after approval/);
@@ -297,12 +294,40 @@ test("Cash In and Cash Out forms remain modal-only", () => {
   assert.doesNotMatch(workspace, /Project Cash Out is limited to that project&apos;s balance/);
 });
 
-test("Finance Overview renders each metric in its own card", () => {
-  assert.match(workspace, /function MetricCard\(/);
-  assert.match(workspace, /<MetricCard><Metric label="Cash on hand"/);
-  assert.match(workspace, /<MetricCard><Metric label="Working Funds"/);
-  assert.match(workspace, /<MetricCard><Metric label="Cash In"/);
-  assert.match(workspace, /<MetricCard><Metric label="Cash Out"/);
+test("the Funds page shows all four funds and their activity on one page", () => {
+  const page = workspace.slice(workspace.indexOf("const projectFundsTotal"), workspace.indexOf("const fundRequestRows"));
+  for (const [key, label] of [["capital", "Capital"], ["working", "Working"], ["daily", "Daily"], ["project", "Projects"]]) {
+    assert.match(page, new RegExp(`key: "${key}", label: "${label}"`));
+  }
+  assert.match(page, /Total money: /);
+  assert.match(page, /aria-pressed=\{selected\}/);
+  assert.match(page, /fundRunningBalances\(fundTransactions, fund\.key, fund\.balance, laterTransactions\)/);
+  // An older month needs the entries after it to know its own balances.
+  assert.match(workspace, /loadLaterTransactions\(dataWindow\.nextStart\)/);
+});
+
+test("money in is green and money out is red in one Amount column", () => {
+  const cell = workspace.slice(workspace.indexOf("function MovementAmount"), workspace.indexOf("function EntryStatus"));
+  assert.match(cell, /change > 0 \? "text-\[var\(--color-success-text\)\]" : "text-\[var\(--color-danger-text\)\]"/);
+  assert.equal(workspace.match(/label: "Amount", align: "right", cell: \([a-z]+\) => <MovementAmount /g).length, 2);
+  assert.doesNotMatch(workspace, /label: "(In|Out|Fund transfer)", align/);
+});
+
+test("fund balances never show under a period that is still loading", () => {
+  assert.match(workspace, /!periodLoaded \? <LoadingState variant="section" label="Loading activity\.\.\." \/> : <ActivityTable/);
+});
+
+test("each role gets only its own money buttons on Funds", () => {
+  const page = workspace.slice(workspace.indexOf("const renderFunds"), workspace.indexOf("const fundRequestRows"));
+  assert.match(page, /\{canOperate \? <button[^\n]*setDialog\("request"\)/);
+  assert.match(page, /\{canOperate \? <button[^\n]*setDialog\("record"\)/);
+  assert.match(page, /\{gm \? <button[^\n]*setDialog\("move"\)/);
+});
+
+test("money added straight to Working is still recorded through Capital", () => {
+  const post = workspace.slice(workspace.indexOf("const postFundMove"), workspace.indexOf("const handleRequest"));
+  assert.match(post, /setDialog\(null\);\s*if \(thenMoveToWorking\)[\s\S]*create_finance_revised_capital_to_working/);
+  assert.match(post, /was added to Capital, but it was not moved to Working\. Do not add it again/);
 });
 
 test("Finance pages do not repeat the sidebar page heading", () => {
@@ -328,7 +353,7 @@ test("Finance notifications use dismissible modal dialogs", () => {
 
 test("Cash Out uses an explicit Project or Non-project source toggle", () => {
   assert.match(workspace, /type CashOutSource = "project" \| "non_project"/);
-  assert.match(workspace, /Cash Out source/);
+  assert.match(workspace, /Paid from<\/span>/);
   assert.match(workspace, /aria-label="Cash Out source"/);
   assert.match(workspace, /aria-pressed=\{cashOut\.source === source\}/);
   assert.match(workspace, /cashOut\.source === "project"/);
@@ -365,8 +390,9 @@ test("Finance pages open where the menu says and never hide older pending items"
   assert.match(workspace, /initialTab === "activity_history" \|\| initialTab === "history"/);
   assert.match(host, /managementFinanceItems[\s\S]{0,500}view: "Finance Transactions History"/);
   assert.match(workspace, /,status\.in\.\(pending,revision_requested\)`/);
-  assert.match(workspace, /setOlderCorrections\(/);
-  assert.match(workspace, /const renderRequests[\s\S]*?Return Daily Fund[\s\S]*?const renderCommissions/);
+  // Returned entries of any month stay on Funds and on Requests.
+  assert.match(workspace, /const renderFunds[\s\S]*?\[\.\.\.returnedTransactions, \.\.\.withoutReceipt\][\s\S]*?const renderRequests[\s\S]*?rows=\{returnedTransactions\}[\s\S]*?const renderCommissions/);
+  assert.match(workspace, /label: "Return Daily Fund"/);
   assert.match(workspace, /setOpenTransactions\(enrichedTransactions\.data\.filter\(isPending\)\)/);
   // A failed refresh must not replace good numbers with zeros.
   assert.match(workspace, /setError\(errors\[0\]\);\s*return;\s*\}\s*setLoadedPeriod/);
@@ -379,11 +405,9 @@ test("Finance rejections need a reason and forms survive an outside click", () =
 });
 
 test("Capital Funds details stay concise and removal is balance-gated", () => {
-  assert.match(workspace, /<Panel title=\{activityTitle\}/);
-  assert.match(workspace, /Capital Funds activity/);
+  assert.match(workspace, /<Panel title=\{`\$\{fund\.label\} activity`\}/);
   assert.doesNotMatch(workspace, /function CapitalFundDetailsModal/);
   assert.match(workspace, /Remove Capital Funds/);
-  assert.match(workspace, /Current owner investment remaining after transfers/);
 });
 
 test("GM can return a chosen Working Funds amount to Capital Funds", () => {
@@ -399,11 +423,9 @@ test("GM can return a chosen Working Funds amount to Capital Funds", () => {
   assert.match(workingToCapitalMigration, /grant execute on function public\.create_finance_revised_working_to_capital\(uuid, numeric\) to authenticated/);
 });
 
-test("Fund activities use one tabbed table", () => {
-  assert.match(workspace, /aria-label="Fund activity types"/);
-  assert.match(workspace, /const \[fundActivityTab, setFundActivityTab\]/);
-  assert.match(workspace, /const activityTransactions = showingCapitalActivity \? capitalTransactions : workingTransactions/);
-  assert.match(workspace, /<ActivityTable transactions=\{activityTransactions\}/);
+test("every fund uses the same activity table", () => {
+  assert.match(workspace, /const \[selectedFund, setSelectedFund\]/);
+  assert.match(workspace, /<ActivityTable\s+key=\{fund\.key\}\s+transactions=\{fundTransactions\}/);
 });
 
 test("GM approvals are organized into counted request tabs", () => {
@@ -510,16 +532,18 @@ test("GM and Accounting & Finance receive separate revised Finance navigation", 
   assert.ok(gmStart >= 0 && accountingStart > gmStart && financeViewsStart > accountingStart);
   const gmViews = host.slice(gmStart, accountingStart);
   const accountingViews = host.slice(accountingStart, financeViewsStart);
-  assert.match(gmViews, /Finance Funds/);
+  assert.match(gmViews, /Finance Overview/);
   assert.match(gmViews, /Finance Approvals/);
-  assert.match(host, /view === "Finance Overview"\r?\n\s*\? "Dashboard"/);
+  assert.match(host, /view === "Finance Overview"\r?\n\s*\? "Funds"/);
   assert.doesNotMatch(gmViews, /"Finance Transactions"|"Finance Requests"|"Finance Commissions"/);
-  assert.match(accountingViews, /Finance Transactions/);
+  assert.match(accountingViews, /Finance Overview/);
   assert.match(accountingViews, /Finance Requests/);
   assert.match(accountingViews, /Finance Commissions/);
   assert.doesNotMatch(accountingViews, /"Finance Funds"|"Finance Approvals"/);
   assert.match(host, /const targetView: View = view === "Finance Daily Fund"\s*\r?\n\s*\? "Finance Requests"/);
-  assert.match(host, /active === "Finance Transactions" && hasInternalFinanceAccess/);
+  assert.match(host, /const mergedIntoFunds: View\[\] = \["Finance Cash on Hand", "Finance Funds", "Finance Transactions"\]/);
+  assert.match(host, /mergedIntoFunds\.includes\(view\)/);
+  assert.match(host, /mergedIntoFunds\.includes\(requestedInitialView\)/);
 });
 
 test("Finance Monitoring uses a project table and the shared blue table treatment", () => {

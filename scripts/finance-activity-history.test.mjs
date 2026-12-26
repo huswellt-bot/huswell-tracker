@@ -34,15 +34,15 @@ test("Transactions History uses one unified revised Finance table", () => {
   assert.match(revisedWorkspace, /finance_revised_daily_fund_request_feed/);
   assert.match(revisedWorkspace, /function TransactionsHistoryTable/);
   assert.match(revisedWorkspace, /<FinanceTable\s+label="Finance money movement history"/);
-  assert.match(revisedWorkspace, /label: "Date"[\s\S]*label: "Description"[\s\S]*label: "Status"[\s\S]*label: "In"[\s\S]*label: "Out"[\s\S]*label: "Fund transfer"/);
+  assert.match(revisedWorkspace, /label: "Date"[\s\S]*label: "Description"[\s\S]*label: "Status"[\s\S]*label: "Amount"/);
+  assert.match(revisedWorkspace, /label: "From and to"/);
   assert.match(revisedWorkspace, /ledgerTotals\(rows\.filter/);
   assert.doesNotMatch(revisedWorkspace, /Project \/ Client \/ Company.*Amount.*Status.*Actors/);
   assert.match(revisedWorkspace, /historyTransactionMovement/);
 });
 
 test("Capital Funds activity stays in the concise funds table", () => {
-  assert.match(revisedWorkspace, /<Panel title=\{activityTitle\}/);
-  assert.match(revisedWorkspace, /Capital Funds activity/);
+  assert.match(revisedWorkspace, /<Panel title=\{`\$\{fund\.label\} activity`\}/);
   assert.doesNotMatch(revisedWorkspace, /function CapitalFundDetailsModal/);
   assert.match(revisedWorkspace, /Remove Capital Funds/);
 });

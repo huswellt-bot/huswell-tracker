@@ -53,7 +53,7 @@ test("the revised project-ledger Finance workspace replaces the old foundation s
   assert.match(shell, /Finance Foundation/);
   assert.match(shell, /DynamicFinanceRevisedWorkspace/);
   assert.match(shell, /active === "Finance Foundation"/);
-  assert.match(shell, /active === "Finance Foundation"[\s\S]*initialTab="dashboard"/);
+  assert.match(shell, /active === "Finance Foundation"[\s\S]*initialTab="funds"/);
 });
 
 test("foundation RPCs are not executable by anon or public", () => {

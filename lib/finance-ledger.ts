@@ -3,10 +3,17 @@
 
 type Row = Record<string, unknown>;
 
-export type LedgerView = "cash" | "capital" | "working" | "daily" | "project";
+export type LedgerView = "company" | "cash" | "capital" | "working" | "daily" | "project";
 export type EntryMovement = { in: number; out: number; transfer: number };
 
 const directions: Record<LedgerView, Record<string, "in" | "out">> = {
+  company: {
+    capital_contribution: "in",
+    project_cash_in: "in",
+    project_cash_out: "out",
+    operating_cash_out: "out",
+    commission_payout: "out",
+  },
   cash: {
     project_cash_in: "in",
     project_cash_out: "out",
@@ -158,3 +165,19 @@ export const financeStatusTone = (status: unknown): "success" | "warning" | "dan
   if (["rejected", "returned"].includes(value)) return "danger";
   return "neutral";
 };
+
+/**
+ * The fund's balance after each entry. It works back from the balance today,
+ * so an older month also needs the entries dated after it.
+ */
+export function fundRunningBalances(newestFirst: Row[], view: LedgerView, balanceNow: number, later: Row[] = []) {
+  const end = cents(balanceNow - ledgerTotals(later, view).net);
+  const after = new Map<string, number>();
+  let balance = end;
+  newestFirst.filter((row) => belongsToView(row, view) && movesLedger(row)).forEach((row) => {
+    after.set(String(row.id), balance);
+    const movement = entryMovement(row, view);
+    balance = cents(balance - movement.in + movement.out);
+  });
+  return { start: balance, end, after };
+}

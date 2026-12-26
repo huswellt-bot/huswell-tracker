@@ -22,7 +22,7 @@ export async function POST(request: Request) {
   return Response.json(
     {
       error:
-        "Quotation payment receipts are retired. Record any project collection in Finance > Cash In & Cash Out.",
+        "Quotation payment receipts are retired. Record any project collection in Finance > Funds > Record money.",
     },
     { status: 410 },
   );

@@ -75,6 +75,7 @@ export function FinanceTable<T>({
   rowKey,
   actions,
   minWidth = 760,
+  pageSize = TABLE_PAGE_SIZE,
 }: {
   label: string;
   columns: FinanceColumn<T>[];
@@ -82,11 +83,12 @@ export function FinanceTable<T>({
   rowKey: (row: T) => string;
   actions?: (row: T) => ReactNode;
   minWidth?: keyof typeof fitClass;
+  pageSize?: number;
 }) {
   const [page, setPage] = useState(1);
-  const pageCount = Math.max(1, Math.ceil(rows.length / TABLE_PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
   const activePage = Math.min(page, pageCount);
-  const visibleRows = rows.slice((activePage - 1) * TABLE_PAGE_SIZE, activePage * TABLE_PAGE_SIZE);
+  const visibleRows = rows.slice((activePage - 1) * pageSize, activePage * pageSize);
   const title = columns.find((column) => column.card === "title");
   const status = columns.find((column) => column.card === "status");
   const details = columns.filter((column) => !column.card);
@@ -139,7 +141,7 @@ export function FinanceTable<T>({
           </li>
         ))}
       </ul>
-      <TablePagination page={activePage} pageCount={pageCount} total={rows.length} onPageChange={setPage} label={label + " pagination"} />
+      <TablePagination page={activePage} pageCount={pageCount} total={rows.length} pageSize={pageSize} onPageChange={setPage} label={label + " pagination"} />
     </div>
   );
 }

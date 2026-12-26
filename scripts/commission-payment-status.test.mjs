@@ -140,11 +140,11 @@ test("project transaction notes open from a note icon modal", () => {
 test("commission payouts use the revised project ledger and activity history", () => {
   assert.match(workspace, /initialTab="commissions"/);
   assert.match(workspace, /initialTab="history"/);
-  assert.match(revisedFinanceWorkspace, /title="Commission Payables"/);
+  assert.match(revisedFinanceWorkspace, /title="Commissions"/);
   assert.match(revisedFinanceWorkspace, /list_finance_revised_commission_payables/);
   assert.match(revisedFinanceWorkspace, /create_finance_revised_commission_payout/);
   assert.match(revisedFinanceWorkspace, /Request payout/);
-  assert.match(revisedFinanceWorkspace, /Project Cash Out/);
+  assert.match(revisedFinanceWorkspace, /Project expense/);
   assert.match(workspace, /Finance Transactions History/);
   assert.match(revisedFinanceWorkspace, /commission_allocation_id/);
   assert.doesNotMatch(revisedFinanceWorkspace, /commission_history/);

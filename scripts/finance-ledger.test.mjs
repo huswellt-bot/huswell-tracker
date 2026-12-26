@@ -5,6 +5,7 @@ import {
   commissionPayoutStatus,
   commissionTotals,
   entryMovement,
+  fundRunningBalances,
   entryStatus,
   financeStatusLabel,
   ledgerTotals,
@@ -114,4 +115,33 @@ test("commission totals follow whether the client has paid in full", () => {
   assert.equal(commissionPayoutStatus("waiting_client", "₱42,000").label, "Client still owes ₱42,000");
   assert.equal(commissionPayoutStatus("pending_approval", "").label, "Waiting for GM approval");
   assert.equal(commissionPayoutStatus("ready", "").label, "Ready to pay");
+});
+
+test("company money changes when the GM adds money, not when it moves between funds", () => {
+  const rows = [row("capital_contribution", 500), row("project_cash_in", 100), row("operating_cash_out", 30), row("capital_to_working", 200), row("daily_fund_allocation", 50)];
+  assert.deepEqual(ledgerTotals(rows, "company"), { in: 600, out: 30, transfer: 250, net: 570 });
+});
+
+test("a fund's running balance ends at its current balance", () => {
+  // Newest first, the way the lists load.
+  const rows = [
+    { id: "wait", transaction_kind: "operating_cash_out", status: "pending", amount: 999 },
+    { id: "pay", transaction_kind: "operating_cash_out", status: "approved", amount: 1200 },
+    { id: "undo", transaction_kind: "adjustment", original_kind: "operating_cash_out", status: "approved", amount: 300 },
+    { id: "wrong", transaction_kind: "operating_cash_out", status: "voided", amount: 300 },
+    { id: "refill", transaction_kind: "daily_fund_allocation", status: "approved", amount: 10000 },
+  ];
+  const result = fundRunningBalances(rows, "daily", 18800);
+  assert.equal(result.start, 10000);
+  assert.equal(result.end, 18800);
+  assert.deepEqual(Object.fromEntries(result.after), { pay: 18800, undo: 20000, wrong: 19700, refill: 20000 });
+});
+
+test("an older month ends where the later entries begin", () => {
+  const month = [{ id: "a", transaction_kind: "capital_to_working", status: "approved", amount: 500 }];
+  const later = [{ id: "b", transaction_kind: "working_fund_support", status: "approved", amount: 200.1 }];
+  const result = fundRunningBalances(month, "working", 299.9, later);
+  assert.equal(result.start, 0);
+  assert.equal(result.end, 500);
+  assert.equal(result.after.get("a"), 500);
 });

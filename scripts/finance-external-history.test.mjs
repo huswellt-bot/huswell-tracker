@@ -178,24 +178,17 @@ test("quotation payment notes remain optional and are shown only from the real p
 test("retired quotation payment receipts cannot write the legacy payment flow", () => {
   assert.match(paymentRoute, /isSameOrigin/);
   assert.match(paymentRoute, /Quotation payment receipts are retired/);
-  assert.match(paymentRoute, /Finance > Cash In & Cash Out/);
+  assert.match(paymentRoute, /Finance > Funds > Record money/);
   assert.match(paymentRoute, /\{ status: 410 \}/);
   assert.doesNotMatch(paymentRoute, /MAX_NOTES_LENGTH|quotation_payment_records/);
 });
 
-test("External Finance actions are labeled and placed in the top navbar", () => {
-  assert.match(topHeader, /active === "Finance Transactions" && hasInternalFinanceAccess/);
-  assert.match(topHeader, /<Plus size=\{13\} \/> Cash In\s*<\/Button>/);
-  assert.match(topHeader, /<Plus size=\{13\} \/> Cash Out\s*<\/Button>/);
+test("Finance actions sit on the Funds page, not in the top navbar", () => {
+  assert.doesNotMatch(topHeader, /Finance Transactions|Cash In|Cash Out/);
+  assert.match(revisedWorkspace, /Record money<\/button>/);
   assert.doesNotMatch(transactionTable, /Record Cash In|Submit Cash Out/);
 });
 
-test("top navbar actions open the revised Finance transaction form", () => {
-  assert.match(workspaceShell, /financeActionRequest/);
-  assert.match(workspaceShell, /openAction=\{financeActionRequest\}/);
-  assert.match(revisedWorkspace, /openAction\?: "income" \| "expense" \| null/);
-  assert.match(revisedWorkspace, /setTab\("transactions"\)/);
-});
 
 test("the quotation payment toggle is labeled Project payment", () => {
   assert.match(cashInSource, />Project payment<\/button>/);
@@ -243,19 +236,16 @@ test("category creation remains server-authorized for Finance roles", () => {
 });
 
 test("the revised Finance sidebar exposes the unified workflow", () => {
-  assert.match(workspaceShell, /"Finance Transactions"/);
   assert.match(workspaceShell, /"Finance Monitoring"/);
   assert.match(workspaceShell, /"Finance Requests"/);
   assert.match(workspaceShell, /view: "Finance Monitoring", icon: CalendarDays/);
   assert.match(workspaceShell, /active === "Finance Monitoring"/);
   assert.match(workspaceShell, /initialTab="projects"/);
-  assert.match(workspaceShell, /view === "Finance Transactions"/);
   const accountingStart = workspaceShell.indexOf("const accountingFinanceItems");
   const navStart = workspaceShell.indexOf("const navBase", accountingStart);
   assert.ok(accountingStart >= 0 && navStart > accountingStart);
   assert.doesNotMatch(workspaceShell.slice(accountingStart, navStart), /Finance Accounts|Finance Supplier Costing|Finance Payables/);
-  assert.match(workspaceShell, /active === "Finance Transactions"/);
-  assert.match(workspaceShell, /initialTab="transactions"/);
+  assert.match(workspaceShell, /view: "Finance Overview", icon: Wallet, badge: sidebarBadge\("box_maker_payments"\)/);
 });
 
 test("sidebar Finance sections do not render the old top-level tab bar", () => {
@@ -276,11 +266,6 @@ test("Finance uses Project terminology without changing technical quotation iden
   assert.doesNotMatch(workspaceShell, /title: isInternalFinanceRole\(role\) \? "Approved quotations"/);
 });
 
-test("External Finance Cash In uses the semantic green action", () => {
-  assert.match(topHeader, /active === "Finance Transactions" && hasInternalFinanceAccess/);
-  assert.match(topHeader, /<Button compact tone="green"/);
-  assert.match(topHeader, /<Plus size=\{13\} \/> Cash Out\s*<\/Button>/);
-});
 
 test("all shared tables use 50-row pages and centered body values", () => {
   assert.match(tablePagination, /TABLE_PAGE_SIZE = 50/);

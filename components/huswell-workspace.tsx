@@ -7,6 +7,13 @@ import { RequiredMark } from "@/components/ui/required-mark";
 import { findUnsavedForm, useDiscardGuard } from "@/components/ui/use-discard-guard";
 import { savedHistoryIndex, workspacePagePath, workspacePageTitle, workspacePageView } from "@/lib/workspace-pages";
 import { payrollProjectStatus } from "@/lib/payroll-status";
+import {
+  boxDraftProblem,
+  boxDraftsFromQuotation,
+  isWaitingTooLong,
+  matchesProductionSearch,
+  type ProductionProjectContext,
+} from "@/lib/production-monitoring";
 import { TableActions, ActionIcon } from "@/components/ui/table-actions";
 import { friendlyMessage } from "@/lib/friendly-message";
 import {
@@ -60,7 +67,6 @@ import {
   Goal,
   ImageIcon,
   LayoutDashboard,
-  Landmark,
   Lock,
   LoaderCircle,
   LogOut,
@@ -223,19 +229,16 @@ type View =
   | "Commissions"
   | "Profile";
 
-type FinanceActionRequest = "income" | "expense";
 type SidebarWorkspace = "sales_pricing" | "finance";
 
 const gmFinanceSidebarViews: View[] = [
   "Finance Overview",
-  "Finance Funds",
   "Finance Approvals",
   "Finance Monitoring",
   "Finance Transactions History",
 ];
 const accountingFinanceSidebarViews: View[] = [
   "Finance Overview",
-  "Finance Transactions",
   "Finance Monitoring",
   "Finance Requests",
   "Finance Commissions",
@@ -257,6 +260,9 @@ const financeSidebarViews: View[] = [
   // Kept as an internal alias so old links can be redirected into Requests.
   "Finance Daily Fund",
 ];
+
+// These pages are now part of Funds.
+const mergedIntoFunds: View[] = ["Finance Cash on Hand", "Finance Funds", "Finance Transactions"];
 
 const hpLatexMenuViews: View[] = [
   "Printing Summary",
@@ -20643,7 +20649,7 @@ function Submissions({
                     <ProjectIdentity projectName={item.detail} clientName={item.party} partyClassName="text-[11px] text-[var(--color-text-secondary)]" />
                   </td>
                   <td className="px-5 py-3">{item.requester}</td>
-                  <td className="whitespace-nowrap px-5 py-3" title={day(item.submittedAt)}>{waitingLabel(item.submittedAt)}</td>
+                  <td className="whitespace-nowrap px-5 py-3" title={day(item.submittedAt)}><span className={isWaitingTooLong(text(item.submittedAt, ""), openedAt) ? "font-semibold text-[var(--color-warning-text)]" : undefined}>{waitingLabel(item.submittedAt)}</span></td>
                   <td className="px-5 py-3">{reviewButton(item)}</td>
                 </tr>
               ))}
@@ -20654,7 +20660,7 @@ function Submissions({
               <li key={item.key} className="flex gap-3 px-4 py-3 text-[12px]">
                 {item.selectable && item.bulkAction && <div className="pt-0.5">{selectionCheckbox(item)}</div>}
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] text-[var(--color-text-secondary)]">{item.category} · {waitingLabel(item.submittedAt)}</p>
+                  <p className="text-[11px] text-[var(--color-text-secondary)]">{item.category} · <span className={isWaitingTooLong(text(item.submittedAt, ""), openedAt) ? "font-semibold text-[var(--color-warning-text)]" : undefined}>{waitingLabel(item.submittedAt)}</span></p>
                   <p className="mt-0.5 break-words font-medium text-[var(--color-text-primary)]">{text(item.title, "—")}</p>
                   <p className="mt-0.5 break-words">{text(item.detail, "—")}{item.party ? ` · ${item.party}` : ""}</p>
                   <p className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">{item.requester}</p>
@@ -21056,6 +21062,10 @@ type ProductionOperatorProject = {
   delivered_quantity: number;
   remaining_to_make: number;
   remaining_to_deliver: number;
+  production_added_at: string | null;
+  is_new: boolean;
+  quotation_under_revision: boolean;
+  quantity_check_needed: boolean;
 };
 
 const isLegacyCompletedProductionProject = (
@@ -21244,6 +21254,7 @@ type BoxMakerPayrollProject = {
   last_cashout_date: string | null;
   last_activity_at: string | null;
   status: string;
+  unpaid_labor: number | null;
 };
 
 type BoxMakerPayrollForm = {
@@ -21298,7 +21309,10 @@ type ProductionBoxDraft = {
   box_name: string;
   quantity: string;
   labor_cost: string;
+  labor_note: string;
 };
+
+const blankBoxDraft = (): ProductionBoxDraft => ({ box_name: "", quantity: "", labor_cost: "", labor_note: "" });
 
 type ProductionBoxEditDraft = {
   box: ProductionOperatorBox;
@@ -21559,8 +21573,14 @@ function ProductionOperator({
   const [projects, setProjects] = useState<ProductionOperatorProject[]>([]);
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [productionProjectTab, setProductionProjectTab] = useState<"active" | "completed">("active");
+  const [productionProjectTab, setProductionProjectTab] = useState<"waiting" | "active" | "completed">("active");
   const [productionPage, setProductionPage] = useState(1);
+  const [projectSearch, setProjectSearch] = useState("");
+  const [lateOnly, setLateOnly] = useState(false);
+  const [projectContext, setProjectContext] = useState<ProductionProjectContext | null>(null);
+  const [quantityNote, setQuantityNote] = useState<string | null>(null);
+  const [dueDateEditor, setDueDateEditor] = useState<{ due_date: string; reason: string } | null>(null);
+  const [boxDraftStart, setBoxDraftStart] = useState("");
   const [calendarMonth, setCalendarMonth] = useState(currentMonth());
   const [calendarDateFilter, setCalendarDateFilter] = useState<string | null>(null);
   const [addProjectOpen, setAddProjectOpen] = useState(false);
@@ -21645,6 +21665,10 @@ function ProductionOperator({
     if (requestVersion !== loadRequestVersion.current) return null;
     const nextProjects = (projectsResult.data ?? []) as ProductionOperatorProject[];
     setProjects(nextProjects);
+    // A delivery or a GM decision can finish the open project, so keep it current.
+    setDetailsProject((current) => current
+      ? nextProjects.find((project) => project.production_job_id === current.production_job_id) ?? current
+      : current);
     setLoading(false);
     return nextProjects;
   }, [notice, orgId]);
@@ -21669,7 +21693,7 @@ function ProductionOperator({
     if (!project.production_job_id) return false;
     setDetailsLoading(true);
     const client = createClient();
-    const [assignmentDetailsResult, deliveryResult] = await Promise.all([
+    const [assignmentDetailsResult, deliveryResult, contextResult] = await Promise.all([
       client.rpc("get_production_box_maker_assignment_details", {
         p_organization_id: orgId,
         p_production_job_id: project.production_job_id,
@@ -21678,13 +21702,18 @@ function ProductionOperator({
         p_organization_id: orgId,
         p_production_job_id: project.production_job_id,
       }),
+      client.rpc("get_production_project_context", {
+        p_organization_id: orgId,
+        p_production_job_id: project.production_job_id,
+      }),
     ]);
     setDetailsLoading(false);
-    if (assignmentDetailsResult.error || deliveryResult.error) {
-      notice(productionErrorMessage(assignmentDetailsResult.error ?? deliveryResult.error, "Production details could not load."));
+    if (assignmentDetailsResult.error || deliveryResult.error || contextResult.error) {
+      notice(productionErrorMessage(assignmentDetailsResult.error ?? deliveryResult.error ?? contextResult.error, "Production details could not load."));
       setProductionDetails(null);
       return false;
     }
+    setProjectContext(contextResult.data as ProductionProjectContext);
     const assignmentPayload = (assignmentDetailsResult.data ?? {}) as { assignments?: unknown };
     const payload = (assignmentDetailsResult.data ?? {}) as { box_makers?: unknown };
     const assignments = Array.isArray(assignmentPayload.assignments)
@@ -21780,6 +21809,9 @@ function ProductionOperator({
     setDeliveryCorrectionNote("");
     setDeliveryProof(null);
     setProductionReopenNote(null);
+    setProjectContext(null);
+    setQuantityNote(null);
+    setDueDateEditor(null);
     if (!(await fetchProductionDetails(project))) setDetailsProject(null);
   };
 
@@ -21806,6 +21838,9 @@ function ProductionOperator({
     setDeliveryCorrectionNote("");
     setDeliveryProof(null);
     setProductionReopenNote(null);
+    setProjectContext(null);
+    setQuantityNote(null);
+    setDueDateEditor(null);
   };
 
   const loadBoxMakerPaymentHistory = async (assignmentId: string) => {
@@ -21942,6 +21977,10 @@ function ProductionOperator({
     if (!requireProductionDeliveryDetails() || !detailsProject?.production_job_id || !productionDetails || !deliveryEditor) return;
     if (!deliveryEditor.delivery_date) {
       notice("Choose a delivery date.");
+      return;
+    }
+    if (deliveryEditor.delivery_date > isoToday()) {
+      notice("The delivery date cannot be in the future.");
       return;
     }
     if (!deliveryEditor.recipient.trim()) {
@@ -22197,8 +22236,16 @@ function ProductionOperator({
   const addBoxDraft = () => {
     setBoxDrafts((current) => [
       ...current,
-      { box_name: "", quantity: "", labor_cost: "" },
+      blankBoxDraft(),
     ]);
+  };
+
+  // Start from what the quotation still needs; staff only add the labor.
+  const openBoxDrafts = () => {
+    const fromQuotation = boxDraftsFromQuotation(projectContext?.items ?? []);
+    const drafts = fromQuotation.length ? fromQuotation : [blankBoxDraft()];
+    setBoxDraftStart(JSON.stringify(drafts));
+    setBoxDrafts(drafts);
   };
 
   const removeBoxDraft = (index: number) => {
@@ -22208,9 +22255,7 @@ function ProductionOperator({
   };
 
   const requestCloseBoxDrafts = () => {
-    const hasUnsavedValues = boxDrafts.length > 1 || boxDrafts.some((draft) =>
-      draft.box_name.trim() || draft.quantity.trim() || draft.labor_cost.trim());
-    if (hasUnsavedValues) {
+    if (JSON.stringify(boxDrafts) !== boxDraftStart) {
       setDiscardBoxDraftsOpen(true);
       return;
     }
@@ -22224,19 +22269,15 @@ function ProductionOperator({
       box_name: draft.box_name.trim(),
       quantity: Number(draft.quantity),
       labor_cost: Number(draft.labor_cost),
+      labor_note: Number(draft.labor_cost) === 0 ? draft.labor_note.trim() : "",
     }));
-    if (
-      !boxes.length ||
-      boxes.some(
-        (box) =>
-          !box.box_name ||
-          !Number.isInteger(box.quantity) ||
-          box.quantity <= 0 ||
-          !Number.isFinite(box.labor_cost) ||
-          box.labor_cost < 0,
-      )
-    ) {
+    const problems = boxDrafts.map(boxDraftProblem);
+    if (!boxes.length || problems.includes("details")) {
       notice("Enter a box name, a whole-number quantity, and a valid labor cost for every box.");
+      return;
+    }
+    if (problems.includes("labor_note")) {
+      notice("Add a reason for every box with zero labor cost.");
       return;
     }
     const normalizedNames = boxes.map((box) => box.box_name.toLocaleLowerCase());
@@ -22430,20 +22471,23 @@ function ProductionOperator({
     await refreshProductionDetails();
   };
 
+  // Labor can still be owed after Production is complete, so payment stays open.
+  const canPayForBox = (box: ProductionOperatorBox) =>
+    n(box.remaining_amount) > 0
+    && n(box.pending_amount) <= 0
+    && !projectContext?.pending_change_box_ids.includes(box.id);
+
   const openAdvanceRequest = () => {
-    if (!requireManageableProductionDetails()) return;
-    const eligibleBoxes =
-      productionDetails?.assignments.flatMap((assignment) => assignment.boxes ?? [])
-        .filter((box) => n(box.remaining_amount) > 0 && n(box.pending_amount) <= 0) ?? [];
+    if (!canEdit || !detailsProject) return;
     setAdvanceRequestAmounts(
-      Object.fromEntries(eligibleBoxes.map((box) => [box.id, ""])),
+      Object.fromEntries(productionAdvanceBoxes.map((box) => [box.id, ""])),
     );
     setAdvanceRequestNote("");
     setAdvanceRequestOpen(true);
   };
 
   const submitAdvanceRequest = async () => {
-    if (!requireManageableProductionDetails() || !detailsProject?.production_job_id) return;
+    if (!canEdit || !detailsProject?.production_job_id) return;
     const projectBoxes = productionDetails?.assignments.flatMap((assignment) =>
       (assignment.boxes ?? []).map((box) => ({ assignment, box })),
     ) ?? [];
@@ -22624,7 +22668,11 @@ function ProductionOperator({
     setPdfQuote(payload.quote);
   };
 
-  const approvedProjects = projects.filter((project) => !project.is_added);
+  // Newest approval first, so a project that just came in is easy to find.
+  const approvedProjects = projects
+    .filter((project) => !project.is_added)
+    .sort((left, right) => text(right.approved_at, "").localeCompare(text(left.approved_at, "")));
+  const waitingProjects = approvedProjects.filter((project) => project.is_new);
   const activeProjects = projects.filter((project) => project.is_added);
   const approvedProjectOptions = approvedProjects.map((project) => ({
     value: project.quotation_id,
@@ -22701,6 +22749,52 @@ function ProductionOperator({
     await fetchProductionDetails(completedProject);
   };
 
+  const saveQuantityNote = async () => {
+    if (!detailsProject?.production_job_id || !quantityNote?.trim()) {
+      notice("Enter a reason for the quantity difference.");
+      return;
+    }
+    setDetailsSaving(true);
+    const { error } = await createClient().rpc("set_production_quantity_note", {
+      p_organization_id: orgId,
+      p_production_job_id: detailsProject.production_job_id,
+      p_note: quantityNote.trim(),
+    });
+    setDetailsSaving(false);
+    if (error) {
+      notice(productionErrorMessage(error, "The reason could not be saved."));
+      return;
+    }
+    setQuantityNote(null);
+    notice("Reason saved.");
+    await refreshProductionDetails();
+    await load();
+  };
+
+  const saveDueDate = async () => {
+    if (!detailsProject?.production_job_id || !dueDateEditor) return;
+    if (!dueDateEditor.due_date || !dueDateEditor.reason.trim()) {
+      notice("Choose the new due date and enter a reason.");
+      return;
+    }
+    setDetailsSaving(true);
+    const { error } = await createClient().rpc("change_production_due_date", {
+      p_organization_id: orgId,
+      p_production_job_id: detailsProject.production_job_id,
+      p_due_date: dueDateEditor.due_date,
+      p_reason: dueDateEditor.reason.trim(),
+    });
+    setDetailsSaving(false);
+    if (error) {
+      notice(productionErrorMessage(error, "The due date could not be changed."));
+      return;
+    }
+    setDueDateEditor(null);
+    notice("Due date changed.");
+    await refreshProductionDetails();
+    await load();
+  };
+
   const reopenProductionProject = async () => {
     if (!detailsProject?.production_job_id || !productionReopenNote?.trim()) {
       notice("Add a reason before reopening Production.");
@@ -22747,7 +22841,12 @@ function ProductionOperator({
   );
   const visibleProductionProjects = productionProjectTab === "completed"
     ? visibleCompletedProductionProjects
-    : visibleActiveProductionProjects;
+    : productionProjectTab === "waiting"
+      ? waitingProjects
+      : visibleActiveProductionProjects;
+  const lateProjectCount = visibleActiveProductionProjects.filter(
+    (project) => project.is_new && isProductionProjectOverdue(project),
+  ).length;
   const productionCalendarProjects = visibleActiveProductionProjects.filter((project) => Boolean(text(project.due_date, "").trim()));
   const productionCalendarProjectType = (project: ProductionOperatorProject) =>
     text(project.project_type, "").trim() || "Other / Unspecified";
@@ -22780,9 +22879,12 @@ function ProductionOperator({
       }),
     ).values(),
   );
-  const productionTableProjects = productionProjectTab === "active" && calendarDateFilter
-    ? visibleActiveProductionProjects.filter((project) => text(project.due_date, "").slice(0, 10) === calendarDateFilter)
-    : visibleProductionProjects;
+  const productionTableProjects = visibleProductionProjects.filter((project) =>
+    matchesProductionSearch(project, projectSearch)
+    && (productionProjectTab !== "active" || (
+      (!calendarDateFilter || text(project.due_date, "").slice(0, 10) === calendarDateFilter)
+      && (!lateOnly || !lateProjectCount || (project.is_new && isProductionProjectOverdue(project)))
+    )));
   const productionPageCount = Math.max(1, Math.ceil(productionTableProjects.length / TABLE_PAGE_SIZE));
   const activeProductionPage = Math.min(productionPage, productionPageCount);
   const visibleProductionRows = productionTableProjects.slice(
@@ -22806,14 +22908,33 @@ function ProductionOperator({
   const detailsRemainingToMake = Math.max(detailsAssignedQuantity - detailsCompletedQuantity, 0);
   const detailsIsFullyDelivered = detailsAssignedQuantity > 0 && detailsDeliveredQuantity >= detailsAssignedQuantity;
   const productionCanBeCompleted = Boolean(
-    detailsProject && productionDetails && detailsAssignedQuantity > 0 && detailsRemainingToMake <= 0,
+    detailsProject && productionDetails && detailsAssignedQuantity > 0 && detailsRemainingToMake <= 0
+      && projectContext?.quantity_confirmed,
   );
+  const productionAdvanceBoxes = (productionDetails?.assignments.flatMap((assignment) => assignment.boxes ?? []) ?? [])
+    .filter(canPayForBox);
+  const unpaidLaborWaitingForChange = (productionDetails?.assignments.flatMap((assignment) => assignment.boxes ?? []) ?? [])
+    .some((box) => n(box.remaining_amount) > 0 && projectContext?.pending_change_box_ids.includes(box.id));
+  // Nothing entered yet is the normal start, not a difference.
+  const quantityDiffers = Boolean(
+    projectContext && projectContext.ordered_quantity > 0 && projectContext.entered_quantity > 0
+      && projectContext.ordered_quantity !== projectContext.entered_quantity,
+  );
+  const productionNotes = [
+    projectContext?.quotation_under_revision
+      ? "The quotation is being revised. New payment forms are paused until it is approved again."
+      : null,
+    projectContext?.quotation_reapproved_at
+      ? `The quotation was approved again on ${day(projectContext.quotation_reapproved_at)}. Check the boxes against it.`
+      : null,
+    unpaidLaborWaitingForChange
+      ? "Some boxes have a change waiting for the General Manager. Their labor can be requested after the decision."
+      : null,
+  ].filter((message): message is string => Boolean(message));
   const activeBoxMakerAssignment = boxMakerAssignment
     ? productionDetails?.assignments.find((assignment) => assignment.id === boxMakerAssignment.id) ?? boxMakerAssignment
     : null;
   const selectedBoxMakerCanEdit = detailsCanEdit && Boolean(activeBoxMakerAssignment?.is_active);
-  const productionAdvanceBoxes = (productionDetails?.assignments.flatMap((assignment) => assignment.boxes ?? []) ?? [])
-    .filter((box) => n(box.remaining_amount) > 0 && n(box.pending_amount) <= 0);
   const editingBoxMaker = boxMakerEditor?.id
     ? productionDetails?.box_makers.find((boxMaker) => boxMaker.id === boxMakerEditor.id) ?? null
     : null;
@@ -22834,6 +22955,20 @@ function ProductionOperator({
           : "View-only access. Review production projects, remarks, details, and quotation PDFs."}
         action={(
           <div className="flex flex-wrap justify-end gap-2">
+            <label className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-[11px] font-medium text-[var(--color-text-secondary)] sm:w-64">
+              <Search size={13} aria-hidden="true" />
+              <span className="sr-only">Search Production projects</span>
+              <input
+                type="search"
+                value={projectSearch}
+                onChange={(event) => {
+                  setProjectSearch(event.target.value);
+                  setProductionPage(1);
+                }}
+                placeholder="Search client, project, or quotation"
+                className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[11px] text-[var(--color-text-primary)] outline-none"
+              />
+            </label>
             {canEdit ? (
               <Button
                 compact
@@ -22852,6 +22987,22 @@ function ProductionOperator({
         )}
       >
         <nav role="tablist" aria-label="Production project status" className="app-tabs mb-4">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={productionProjectTab === "waiting"}
+            className="app-tab"
+            onClick={() => {
+              setProductionProjectTab("waiting");
+              setCalendarDateFilter(null);
+              setProductionPage(1);
+            }}
+          >
+            Waiting for Production
+            <span className="ml-1 text-[11px] text-[var(--color-text-tertiary)]">
+              {waitingProjects.length}
+            </span>
+          </button>
           <button
             type="button"
             role="tab"
@@ -23019,8 +23170,68 @@ function ProductionOperator({
           </div>
         </section>
         )}
+        {productionProjectTab === "active" && lateProjectCount > 0 && (
+          <div className="mb-3">
+            <Button
+              secondary
+              compact
+              small
+              aria-pressed={lateOnly}
+              onClick={() => {
+                setLateOnly((current) => !current);
+                setProductionPage(1);
+              }}
+            >
+              <CalendarDays size={13} /> {lateOnly ? "Show all projects" : `Show late projects (${lateProjectCount})`}
+            </Button>
+          </div>
+        )}
         {loading ? (
           <Empty>Loading Production projects...</Empty>
+        ) : productionProjectTab === "waiting" && visibleProductionRows.length ? (
+          <>
+            <Table labels={["Quotation ID", "Project", "Project Type", "Approved", "Action"]} minWidth={760}>
+              {visibleProductionRows.map((project) => (
+                <tr key={project.quotation_id}>
+                  <td className="whitespace-nowrap px-5 py-3 font-medium">{text(project.quotation_no, "-")}</td>
+                  <td className="px-5 py-3">
+                    <ProjectIdentity
+                      projectName={project.project_name}
+                      companyName={project.client_name}
+                      className="block"
+                      projectClassName="font-medium"
+                      partyClassName="text-[var(--color-text-secondary)]"
+                    />
+                  </td>
+                  <td className="px-5 py-3 text-[var(--color-text-secondary)]">{text(project.project_type, "-")}</td>
+                  <td className="whitespace-nowrap px-5 py-3 text-[var(--color-text-secondary)]">{project.approved_at ? day(project.approved_at) : "-"}</td>
+                  <td className="px-5 py-3 text-center">
+                    {canEdit ? (
+                      <Button
+                        compact
+                        small
+                        disabled={Boolean(savingId)}
+                        onClick={() => {
+                          setSelectedProjectId(project.quotation_id);
+                          setProjectDueDate("");
+                          setAddProjectOpen(true);
+                        }}
+                      >
+                        <Plus size={13} /> Add
+                      </Button>
+                    ) : "-"}
+                  </td>
+                </tr>
+              ))}
+            </Table>
+            <TablePagination
+              page={activeProductionPage}
+              pageCount={productionPageCount}
+              total={productionTableProjects.length}
+              onPageChange={setProductionPage}
+              label="Waiting projects pagination"
+            />
+          </>
         ) : visibleProductionRows.length ? (
           <>
             <Table
@@ -23069,10 +23280,13 @@ function ProductionOperator({
                     </td>
                     <td className="px-5 py-3">
                       <span
-                        className={"inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium capitalize " + statusStyle(statusKey)}
+                        className={"inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium capitalize " + statusStyle(project.quantity_check_needed ? "pending" : statusKey)}
                       >
                         {productionProjectStatusLabel(project)}
                       </span>
+                      {project.quotation_under_revision ? (
+                        <span className="mt-1 block text-[10px] font-medium text-[var(--color-warning-text)]">Quotation being revised</span>
+                      ) : null}
                     </td>
                     <td className="px-5 py-3 text-center text-[var(--color-text-secondary)]">
                       {text(project.operator_remark, "").trim() ? (
@@ -23112,7 +23326,11 @@ function ProductionOperator({
           </>
         ) : (
           <Empty>
-            {productionProjectTab === "completed"
+            {projectSearch.trim()
+              ? "No projects match your search."
+              : productionProjectTab === "waiting"
+              ? "No newly approved quotations are waiting. Older ones are in Add project."
+              : productionProjectTab === "completed"
               ? "No completed projects yet."
               : calendarDateFilter
               ? "No projects are due on " + day(calendarDateFilter) + "."
@@ -23139,6 +23357,19 @@ function ProductionOperator({
                 </h2>
                 <p className="mt-1 truncate text-[12px] text-[var(--color-text-secondary)]">
                   {text(detailsProject.quotation_no, "-")} - {text(detailsProject.project_name, "Untitled project")}
+                </p>
+                <p className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-[var(--color-text-secondary)]">
+                  Due {detailsProject.due_date ? day(detailsProject.due_date) : "date not set"}
+                  {canEdit && !isCompletedProductionProject(detailsProject) ? (
+                    <button
+                      type="button"
+                      className="font-medium text-[var(--color-accent-text)] hover:underline"
+                      disabled={detailsSaving}
+                      onClick={() => setDueDateEditor({ due_date: text(detailsProject.due_date, "").slice(0, 10), reason: "" })}
+                    >
+                      Change due date
+                    </button>
+                  ) : null}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -23227,19 +23458,19 @@ function ProductionOperator({
                       Open a Box Maker to see assigned work, delivery progress, and that maker&apos;s complete payment history.
                     </p>
                     </div>
-                    {detailsCanEdit && (
+                    {canEdit && (
                       <div className="flex flex-wrap justify-end gap-2">
-                        <Button
+                        {detailsCanEdit && <Button
                           compact
                           disabled={detailsSaving}
                           onClick={() => openAssignmentEditor()}
                         >
                           <Plus size={13} />
                           Assign Box Maker
-                        </Button>
+                        </Button>}
                         <Button
                           compact
-                          disabled={detailsSaving || productionAdvanceBoxes.length === 0}
+                          disabled={detailsSaving || productionAdvanceBoxes.length === 0 || projectContext?.quotation_under_revision}
                           onClick={openAdvanceRequest}
                         >
                           <Wallet size={13} />
@@ -23248,6 +23479,24 @@ function ProductionOperator({
                       </div>
                     )}
                   </div>
+                  {productionNotes.length || quantityDiffers ? (
+                    <ul className="grid gap-2 border-b border-[var(--color-border)] bg-[var(--color-warning-subtle)] px-3 py-2 text-[12px] text-[var(--color-warning-text)]" aria-label="Things to check">
+                      {quantityDiffers && projectContext ? (
+                        <li className="flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            Boxes entered: {projectContext.entered_quantity.toLocaleString()}. Quotation: {projectContext.ordered_quantity.toLocaleString()}.
+                            {projectContext.quantity_note ? ` Reason: ${projectContext.quantity_note}` : " Add the missing boxes, or give a reason, before finishing."}
+                          </span>
+                          {canEdit && !projectContext.quantity_confirmed ? (
+                            <Button secondary compact small disabled={detailsSaving} onClick={() => setQuantityNote("")}>
+                              <Pencil size={13} /> Give reason
+                            </Button>
+                          ) : null}
+                        </li>
+                      ) : null}
+                      {productionNotes.map((message) => <li key={message}>{message}</li>)}
+                    </ul>
+                  ) : null}
                   <Table labels={productionDetailsTableLabels} minWidth={980}>
                       {listedAssignments.length ? (
                         listedAssignments.map((assignment) => (
@@ -23456,6 +23705,102 @@ function ProductionOperator({
         </div>
       )}
 
+      {canEdit && quantityNote !== null && projectContext && (
+        <div className="fixed inset-0 z-[70] grid place-items-center overflow-y-auto bg-[#151922]/30 p-4">
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="production-quantity-title"
+            className="w-full max-w-lg rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-xl"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void saveQuantityNote();
+            }}
+          >
+            <h2 id="production-quantity-title" className="text-[15px] font-semibold text-[var(--color-text-primary)]">Why is the quantity different?</h2>
+            <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
+              The quotation has {projectContext.ordered_quantity.toLocaleString()}. Production has {projectContext.entered_quantity.toLocaleString()}. If either number changes later, a new reason is needed.
+            </p>
+            <label className="mt-5 grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
+              Reason
+              <textarea
+                autoFocus
+                required
+                rows={3}
+                maxLength={500}
+                value={quantityNote}
+                onChange={(event) => setQuantityNote(event.target.value)}
+                placeholder="For example: each order has a box and a lid"
+                className="input mt-0 min-h-[76px] resize-y"
+              />
+            </label>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button secondary disabled={detailsSaving} onClick={() => setQuantityNote(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
+              <Button loading={detailsSaving} disabled={detailsSaving || !quantityNote.trim()} onClick={() => void saveQuantityNote()}><Save size={14} className="button-icon" aria-hidden="true" />Save reason</Button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {canEdit && dueDateEditor && detailsProject && (
+        <div className="fixed inset-0 z-[70] grid place-items-center overflow-y-auto bg-[#151922]/30 p-4">
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="production-due-date-title"
+            className="w-full max-w-lg rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-xl"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void saveDueDate();
+            }}
+          >
+            <h2 id="production-due-date-title" className="text-[15px] font-semibold text-[var(--color-text-primary)]">Change due date</h2>
+            <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
+              Current due date: {detailsProject.due_date ? day(detailsProject.due_date) : "not set"}
+            </p>
+            <div className="mt-5 grid gap-4">
+              <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
+                New due date
+                <input
+                  autoFocus
+                  required
+                  type="date"
+                  value={dueDateEditor.due_date}
+                  onChange={(event) => setDueDateEditor((current) => current ? { ...current, due_date: event.target.value } : current)}
+                  className="input mt-0"
+                />
+              </label>
+              <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
+                Reason
+                <textarea
+                  required
+                  rows={3}
+                  maxLength={500}
+                  value={dueDateEditor.reason}
+                  onChange={(event) => setDueDateEditor((current) => current ? { ...current, reason: event.target.value } : current)}
+                  placeholder="For example: the client moved the event"
+                  className="input mt-0 min-h-[76px] resize-y"
+                />
+              </label>
+              {projectContext?.due_date_changes.length ? (
+                <div className="text-[12px]">
+                  <p className="font-medium text-[var(--color-text-primary)]">Earlier changes</p>
+                  <ul className="mt-1 grid max-h-40 gap-1 overflow-y-auto text-[11px] text-[var(--color-text-secondary)]">
+                    {projectContext.due_date_changes.map((change) => (
+                      <li key={change.changed_at} className="break-words">{change.note} ({change.changed_by}, {day(change.changed_at)})</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button secondary disabled={detailsSaving} onClick={() => setDueDateEditor(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
+              <Button loading={detailsSaving} disabled={detailsSaving || !dueDateEditor.reason.trim() || !dueDateEditor.due_date} onClick={() => void saveDueDate()}><Save size={14} className="button-icon" aria-hidden="true" />Save due date</Button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {detailsCanManageDelivery && deliveryEditor && productionDetails && detailsProject && (
         <div className="fixed inset-0 z-[65] grid place-items-center overflow-y-auto bg-[#151922]/30 p-4">
           <form
@@ -23481,12 +23826,20 @@ function ProductionOperator({
                 <X size={17} />
               </button>
             </div>
+            {projectContext && projectContext.client_payment !== "paid" && (
+              <p role="status" className="mt-4 rounded-[var(--radius-control)] border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-3 py-2 text-[12px] text-[var(--color-warning-text)]">
+                {projectContext.client_payment === "partial"
+                  ? "The client has not paid in full yet. You can still record this delivery."
+                  : "Finance has not recorded any client payment yet. You can still record this delivery."}
+              </p>
+            )}
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
               <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
                 Delivery date
                 <input
                   required
                   type="date"
+                  max={isoToday()}
                   value={deliveryEditor.delivery_date}
                   onChange={(event) => setDeliveryEditor((current) => current ? { ...current, delivery_date: event.target.value } : current)}
                   className="input mt-0"
@@ -23706,7 +24059,7 @@ function ProductionOperator({
                   <Button
                     compact
                     disabled={detailsSaving}
-                    onClick={() => setBoxDrafts([{ box_name: "", quantity: "", labor_cost: "" }])}
+                    onClick={openBoxDrafts}
                   >
                     <Plus size={13} /> Add box
                   </Button>
@@ -23730,7 +24083,12 @@ function ProductionOperator({
                         </span>
                       </td>
                       <td className="px-4 py-3"><Status value={box.status} /></td>
-                      <td className="px-4 py-3 text-right tabular-nums">{canViewPaymentDetails ? peso.format(n(box.total_labor_cost)) : "Restricted"}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {canViewPaymentDetails ? peso.format(n(box.total_labor_cost)) : "Restricted"}
+                        {canViewPaymentDetails && projectContext?.labor_notes[box.id] ? (
+                          <span className="ml-auto block max-w-[180px] whitespace-normal break-words text-[10px] text-[var(--color-text-secondary)]">{projectContext.labor_notes[box.id]}</span>
+                        ) : null}
+                      </td>
                       <td className="px-4 py-3 text-right tabular-nums">{canViewPaymentDetails ? peso.format(n(box.paid_amount)) : "Restricted"}</td>
                       <td className="px-4 py-3 text-right font-medium tabular-nums">
                         {canViewPaymentDetails ? peso.format(n(box.remaining_amount)) : "Restricted"}
@@ -23894,7 +24252,7 @@ function ProductionOperator({
               <div>
                 <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">Add boxes</h2>
                 <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
-                  Add boxes for {boxMakerAssignment.box_maker_name}. Total labor cost is calculated from quantity × labor cost.
+                  Add boxes for {boxMakerAssignment.box_maker_name}. Names and quantities still needed come from the quotation. Remove the boxes this Box Maker will not make.
                 </p>
               </div>
               <button
@@ -23950,6 +24308,19 @@ function ProductionOperator({
                       {peso.format((Number(draft.quantity) || 0) * (Number(draft.labor_cost) || 0))}
                     </div>
                   </div>
+                  {draft.labor_cost.trim() && Number(draft.labor_cost) === 0 ? (
+                    <label className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)] sm:col-span-5 sm:row-start-2">
+                      Reason for zero labor
+                      <input
+                        required
+                        maxLength={500}
+                        value={draft.labor_note}
+                        placeholder="For example: labor is included in the lid"
+                        onChange={(event) => setBoxDrafts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, labor_note: event.target.value } : item))}
+                        className="input mt-0"
+                      />
+                    </label>
+                  ) : null}
                   <div className="grid gap-1 text-[12px] font-medium text-[var(--color-text-primary)]">
                     Remove
                     <Button
@@ -24195,7 +24566,7 @@ function ProductionOperator({
         </div>
       )}
 
-      {detailsCanEdit && advanceRequestOpen && productionDetails && (
+      {canEdit && advanceRequestOpen && productionDetails && (
         <div className="fixed inset-0 z-[80] grid place-items-center overflow-y-auto bg-[#151922]/30 p-4">
           <form
             className="w-full max-w-5xl rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-xl"
@@ -24217,15 +24588,16 @@ function ProductionOperator({
             </div>
             <div className="mt-5 space-y-4">
               {productionDetails.assignments.map((assignment) => {
-                const boxes = (assignment.boxes ?? []).filter((box) => n(box.remaining_amount) > 0 && n(box.pending_amount) <= 0);
+                const boxes = (assignment.boxes ?? []).filter(canPayForBox);
                 if (!boxes.length) return null;
                 return (
                   <section key={assignment.id} className="overflow-hidden rounded-[var(--radius-control)] border border-[var(--color-border)]">
                     <div className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 text-[12px] font-semibold">{assignment.box_maker_name}</div>
-                    <Table labels={["Box", "Total Labor Cost", "Paid", "Pending", "Remaining", "Request Amount"]} minWidth={780}>
+                    <Table labels={["Box", "Boxes Finished", "Total Labor Cost", "Paid", "Pending", "Remaining", "Request Amount"]} minWidth={860}>
                       {boxes.map((box) => (
                         <tr key={box.id}>
                           <td className="px-4 py-3 font-medium">{box.box_name}</td>
+                          <td className="px-4 py-3 tabular-nums">{box.completed_quantity.toLocaleString()} of {box.quantity.toLocaleString()}</td>
                           <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(box.total_labor_cost))}</td>
                           <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(box.paid_amount))}</td>
                           <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(box.pending_amount))}</td>
@@ -25389,6 +25761,7 @@ function BoxMakerPayroll({
         last_cashout_date: project.last_cashout_date == null ? null : text(project.last_cashout_date, ""),
         last_activity_at: project.last_activity_at == null ? null : text(project.last_activity_at, ""),
         status: text(project.status, "history"),
+        unpaid_labor: project.unpaid_labor == null ? null : n(project.unpaid_labor),
       })) as BoxMakerPayrollProject[]);
       hasLoadedProjectsRef.current = true;
       setLastUpdatedAt(new Date().toISOString());
@@ -25598,6 +25971,8 @@ function BoxMakerPayroll({
 
   const statusLabel = (value: string) => value === "awaiting_finance"
     ? "Awaiting Finance"
+    : value === "no_payment_form"
+    ? "No Payment Form"
     : value === "awaiting_cashout"
       ? "Awaiting Cashout"
       : productionOperatorStatusLabel(value);
@@ -25662,7 +26037,7 @@ function BoxMakerPayroll({
             {visibleProjects.length ? (
               <>
                 <p className="border-b border-[var(--color-border)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)] sm:hidden">Swipe horizontally to view all project columns.</p>
-                <Table labels={["Project", "Box Makers", "Paid / Requested", "Status", "Action"]} alignRightLabels={["Paid / Requested"]} minWidth={700}>
+                <Table labels={["Project", "Box Makers", "Paid / Requested", "Unpaid Labor", "Status", "Action"]} alignRightLabels={["Paid / Requested", "Unpaid Labor"]} minWidth={800}>
                 {visibleProjects.map((project) => (
                   <tr key={project.production_job_id}>
                     <td className="px-4 py-2.5">
@@ -25690,6 +26065,7 @@ function BoxMakerPayroll({
                       <p className="font-medium">{peso.format(project.total_paid)}</p>
                       <p className="text-[10px] text-[var(--color-text-secondary)]">of {peso.format(project.total_requested)}</p>
                     </td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-right font-medium tabular-nums">{project.unpaid_labor === null ? "-" : peso.format(project.unpaid_labor)}</td>
                     <td className="px-4 py-2.5">
                       <Status value={statusLabel(payrollProjectStatus(project.status, project.total_paid, project.total_requested))} />
                       {project.last_cashout_date ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">Cashout {day(project.last_cashout_date)}</p> : null}
@@ -25700,7 +26076,7 @@ function BoxMakerPayroll({
                 </Table>
               </>
             ) : (
-              <Empty>{projects.length ? "No BM Payroll projects match your search." : "No Box Maker advance payment history has been recorded yet."}</Empty>
+              <Empty>{projects.length ? "No BM Payroll projects match your search." : "No Box Maker labor has been recorded yet."}</Empty>
             )}
           </>
         )}
@@ -27269,7 +27645,7 @@ function ProjectOfficerSalesFunnel({
     { label: "2. Leads Contacted", description: "Leads that were successfully contacted", total: kpiTotal("leads_contacted", store.leads.filter((lead) => inReportingMonth(lead.date_sent ?? lead.created_at) && Boolean(text(lead.date_contacted, ""))).length), color: "#08aabd", Icon: MessageSquareText },
     { label: "3. Price Quotation", description: "Quotation provided to interested leads", total: kpiTotal("quoted_leads", countUniqueLeads(priceQuotations)), color: "#ee9500", Icon: FileText },
     { label: "4. Paid Clients", description: "Leads who made a payment / became clients", total: kpiTotal("funnel_paid_leads", completedAt(6)), color: "#e74408", Icon: PhilippinePeso },
-    { label: "5. Completed Projects", description: "General Manager-approved finished projects", total: kpiTotal("funnel_completed_projects", completedProjects), color: "#075fc3", Icon: Check },
+    { label: "5. Completed Projects", description: "Projects fully delivered this month", total: kpiTotal("funnel_completed_projects", completedProjects), color: "#075fc3", Icon: Check },
   ];
   const percentage = (current: number, previous: number) => previous ? `${((current / previous) * 100).toFixed(2)}%` : "—";
   const overallPercentage = percentage(stages[stages.length - 1]?.total ?? 0, stages[0].total);
@@ -28870,7 +29246,7 @@ export function HuswellWorkspace({
         : initialView ?? defaultWorkspaceView;
   const normalizedInitialView: View = requestedInitialView === "Finance Daily Fund"
     ? "Finance Requests"
-    : requestedInitialView === "Finance Cash on Hand"
+    : mergedIntoFunds.includes(requestedInitialView)
       ? "Finance Overview"
     : requestedInitialView === "Finance Foundation"
       ? defaultWorkspaceView
@@ -28900,7 +29276,6 @@ export function HuswellWorkspace({
       "Price Quotations",
       "Approvals",
       "Finance Overview",
-      "Finance Funds",
       "Finance Approvals",
       "Finance Monitoring",
       "Payment Monitoring",
@@ -28916,7 +29291,6 @@ export function HuswellWorkspace({
       "Quotation Costing Overview",
       "Approvals",
       "Finance Overview",
-      "Finance Funds",
       "Finance Approvals",
       "Finance Monitoring",
       "Payment Monitoring",
@@ -28934,7 +29308,6 @@ export function HuswellWorkspace({
       "Quotation Costing Overview",
       "Approvals",
       "Finance Overview",
-      "Finance Funds",
       "Finance Approvals",
       "Finance Monitoring",
       "Payment Monitoring",
@@ -28970,7 +29343,7 @@ export function HuswellWorkspace({
     ],
     sales: ["Dashboard", "Supplier's List", "Quotations", "Catalog", "Sales", "Directory", "Printing", "Announcements", "Policy"],
     warehouse: ["Dashboard", "Supplier's List", "Catalog", "Inventory", "Production", "Printing", "Announcements", "Policy"],
-    accountant: ["Finance Overview", "Supplier's List", "Finance Transactions", "Finance Monitoring", "Finance Requests", "Finance Commissions", "Finance Transactions History", "Printing", "Announcements", "Policy"],
+    accountant: ["Finance Overview", "Supplier's List", "Finance Monitoring", "Finance Requests", "Finance Commissions", "Finance Transactions History", "Printing", "Announcements", "Policy"],
     lead_coordinator: ["Leads", "Supplier's List", "Lead Costing", "Announcements", "Policy"],
     payroll: ["Dashboard", "Supplier's List", "Payroll & Leave", "Letter Request", "Directory", "Printing", "Announcements", "Policy"],
     production: ["Dashboard", "Supplier's List", "Production", "Inventory", "Finance Foundation", "Printing", "Announcements", "Policy"],
@@ -29052,8 +29425,6 @@ export function HuswellWorkspace({
     normalizedInitialView === startingView ? null : "You don't have access to that page.",
   );
   const [policyAction, setPolicyAction] = useState<"announcement" | "policy" | null>(null);
-  const [financeActionRequest, setFinanceActionRequest] = useState<FinanceActionRequest | null>(null);
-  const clearFinanceActionRequest = useCallback(() => setFinanceActionRequest(null), []);
   const [signOutOpen, setSignOutOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [navigationDate, setNavigationDate] = useState(() => new Date());
@@ -29129,7 +29500,7 @@ export function HuswellWorkspace({
   const navigate = useCallback((view: View) => {
     const targetView: View = view === "Finance Daily Fund"
       ? "Finance Requests"
-      : view === "Finance Cash on Hand"
+      : mergedIntoFunds.includes(view)
         ? "Finance Overview"
         : view === "Projects"
           ? canViewProduction ? "Production" : defaultWorkspaceView
@@ -29652,7 +30023,6 @@ export function HuswellWorkspace({
     badge?: number;
   }[] = [
     { view: "Finance Overview", icon: Wallet },
-    { view: "Finance Funds", icon: Landmark },
     { view: "Finance Approvals", icon: ClipboardCheck, badge: sidebarBadge("finance") },
     { view: "Finance Monitoring", icon: CalendarDays },
     { view: "Finance Transactions History", icon: ClipboardList },
@@ -29662,8 +30032,7 @@ export function HuswellWorkspace({
     icon: typeof LayoutDashboard;
     badge?: number;
   }[] = [
-    { view: "Finance Overview", icon: Wallet },
-    { view: "Finance Transactions", icon: ReceiptText, badge: sidebarBadge("box_maker_payments") },
+    { view: "Finance Overview", icon: Wallet, badge: sidebarBadge("box_maker_payments") },
     { view: "Finance Monitoring", icon: CalendarDays },
     { view: "Finance Requests", icon: FileText },
     { view: "Finance Commissions", icon: PhilippinePeso },
@@ -29916,22 +30285,22 @@ export function HuswellWorkspace({
       detail: expenses.detail,
     },
     "Finance Overview": {
-      title: "Dashboard",
-      detail: "Monitor Capital Funds, Working Funds, project balances, collections, and GM approvals.",
+      title: "Funds",
+      detail: "See how much is in each fund, what needs action, and every movement.",
     },
     "Finance Funds": {
-      title: "Capital & Working Funds",
-      detail: "Monitor owner investment, Capital → Working transfers, Working Fund usage, and completed-project repayments.",
+      title: "Funds",
+      detail: "Capital and Working Funds are shown on the Funds page.",
     },
     "Finance Daily Fund": {
       title: "Daily Fund",
       detail: "Request, spend, monitor, and return the non-project expense budget funded from Working Funds.",
     },
-    // Legacy deep links are redirected to the Dashboard page, but remain typed
+    // Legacy deep links are redirected to the Funds page, but remain typed
     // here so old bookmarks do not break the workspace title lookup.
     "Finance Cash on Hand": {
-      title: "Dashboard",
-      detail: "Cash on hand and Daily Fund totals are shown on the Dashboard page.",
+      title: "Funds",
+      detail: "Fund totals are shown on the Funds page.",
     },
     "Finance Foundation": {
       title: "Accounting & Finance",
@@ -29942,7 +30311,7 @@ export function HuswellWorkspace({
       detail: "Review each project’s client collections, direct expenses, Working Fund support, costing, and remaining balance.",
     },
     "Finance Monitoring": {
-      title: "Project Monitoring",
+      title: "Projects",
       detail: "Review each project’s collections, direct-cost costing, Cash Out, support, and remaining balance.",
     },
     "Finance Approvals": {
@@ -29950,8 +30319,8 @@ export function HuswellWorkspace({
       detail: "Approve or return Cash In, Cash Out, Working Fund support, and repayment transactions.",
     },
     "Finance Transactions": {
-      title: "Cash In & Cash Out",
-      detail: "Record manual project collections and Cash Out movements without account or bank budgets.",
+      title: "Funds",
+      detail: "Client payments and expenses are recorded from the Funds page.",
     },
     "Finance Accounts": {
       title: "Accounting & Finance",
@@ -29962,11 +30331,11 @@ export function HuswellWorkspace({
       detail: "Request itemized temporary Working Fund support for a selected project.",
     },
     "Finance Requests": {
-      title: "Finance Requests",
-      detail: "Request project Working Funds for shortages and Daily Fund for non-project expenses.",
+      title: "Requests",
+      detail: "Request money and follow what is waiting, returned, or done.",
     },
     "Finance Commissions": {
-      title: "Commission Payables",
+      title: "Commissions",
       detail: "Submit project-linked commission payouts after full client collection and monitor GM approval.",
     },
     "Finance Supplier Costing": {
@@ -29982,7 +30351,7 @@ export function HuswellWorkspace({
       detail: "Review completed commission payouts by project and pricing officer.",
     },
     "Finance Transactions History": {
-      title: "Transactions History",
+      title: "History",
       detail: "Review Capital Funds, Working Funds, project collections, expenses, support, and repayments.",
     },
     Finance: {
@@ -30276,23 +30645,19 @@ export function HuswellWorkspace({
         role={role}
       />
     ) : active === "Finance Overview" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="dashboard" />
-    ) : active === "Finance Funds" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="funds" />
+      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="funds" onShowRequests={() => navigate("Finance Requests")} />
     ) : active === "Finance Daily Fund" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="daily_fund" />
     ) : active === "Finance Foundation" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="dashboard" />
+      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="funds" />
     ) : active === "Finance Reports" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="projects" />
     ) : active === "Finance Monitoring" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="projects" />
     ) : active === "Finance Approvals" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="approvals" />
-    ) : active === "Finance Transactions" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="transactions" openAction={financeActionRequest} onOpenActionHandled={clearFinanceActionRequest} />
     ) : active === "Finance Accounts" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="dashboard" />
+      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="funds" />
     ) : active === "Finance Budget" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="requests" />
     ) : active === "Finance Requests" ? (
@@ -30304,7 +30669,7 @@ export function HuswellWorkspace({
     ) : active === "Finance Supplier Costing" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="projects" />
     ) : active === "Finance Payables" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="transactions" />
+      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="history" />
     ) : active === "Paid commissions" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="commissions" />
     ) : active === "Finance" ? (
@@ -30314,7 +30679,7 @@ export function HuswellWorkspace({
         role={revisedFinanceRole}
         isGm={isManagementRole}
         internalFinanceEnabled={internalFinanceEnabled}
-        initialTab="dashboard"
+        initialTab="funds"
       />
     ) : active === "Commissions" ? (
       <CommissionSummaryView
@@ -30420,25 +30785,23 @@ export function HuswellWorkspace({
         : view === "Supplier's List"
             ? "Suppliers"
         : view === "Finance Monitoring"
-              ? "Project Monitoring"
+              ? "Projects"
         : view === "Production"
               ? "Production"
               : view === "Finance Overview"
-                ? "Dashboard"
-              : view === "Finance Funds"
-                ? "Capital & Working Funds"
+                ? "Funds"
+              : view === "Finance Requests"
+                ? "Requests"
               : view === "Finance Daily Fund"
                 ? "Daily Fund"
               : view === "Finance Commissions"
-                ? "Commission Payables"
+                ? "Commissions"
               : view === "Finance Foundation"
                 ? "Accounting & Finance"
               : view === "Finance Reports"
                 ? "Project Monitoring"
               : view === "Finance Approvals"
                 ? "Finance Approval"
-              : view === "Finance Transactions" && hasInternalFinanceAccess
-                ? "Cash In & Cash Out"
               : view === "Finance Accounts"
                 ? "Accounting & Finance"
               : view === "Finance Budget"
@@ -30448,7 +30811,7 @@ export function HuswellWorkspace({
               : view === "Finance Payables"
                 ? "Finance activity"
               : view === "Finance Transactions History"
-                ? "Transactions History"
+                ? "History"
               : view === "Finance" && hasInternalFinanceAccess
                 ? "Accounting & Finance"
               : role === "sales_pricing_officer" && view === "Price Quotation Review"
@@ -30699,16 +31062,6 @@ export function HuswellWorkspace({
               <div className="flex min-w-0 items-center gap-1.5">
                 <Button compact onClick={() => setPolicyAction("policy")}>
                   <Plus size={13} /> Add Policy
-                </Button>
-              </div>
-            )}
-            {active === "Finance Transactions" && hasInternalFinanceAccess && (
-              <div className="flex min-w-0 items-center gap-1.5">
-                <Button compact tone="green" onClick={() => setFinanceActionRequest("income")}>
-                  <Plus size={13} /> Cash In
-                </Button>
-                <Button compact onClick={() => setFinanceActionRequest("expense")}>
-                  <Plus size={13} /> Cash Out
                 </Button>
               </div>
             )}

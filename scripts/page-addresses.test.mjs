@@ -34,6 +34,13 @@ test("unknown addresses do not open a page", () => {
   }
 });
 
+test("addresses of pages merged into Funds still open it", () => {
+  for (const path of ["/funds", "/finance-dashboard", "/capital-working-funds", "/cash-in-cash-out"]) {
+    assert.equal(workspacePageView(path), "Finance Overview");
+    assert.equal(safeReturnPath(path), path);
+  }
+});
+
 test("every sidebar page has an address", () => {
   const nav = workspace.slice(workspace.indexOf("const productionItems"), workspace.indexOf("const nav = navBase"));
   const menu = workspace.slice(workspace.indexOf("const hpLatexItems"), workspace.indexOf("const renderHpLatexMenu"));
