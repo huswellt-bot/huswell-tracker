@@ -264,7 +264,7 @@ test("the visible Finance flow is project-ledger based", () => {
   assert.match(workspace, /label: "Working to Capital"/);
   assert.match(workspace, /create_finance_revised_daily_fund_request/);
   assert.match(workspace, /create_finance_revised_daily_fund_pool_return/);
-  assert.match(workspace, /Total money: /);
+  assert.match(workspace, /<section aria-label="Total money"/);
   assert.doesNotMatch(workspace, /Open commission payables/);
   assert.match(workspace, /submitted_by_name/);
   assert.doesNotMatch(workspace, /Collected \/ allocated/);
@@ -299,7 +299,7 @@ test("the Funds page shows all four funds and their activity on one page", () =>
   for (const [key, label] of [["capital", "Capital"], ["working", "Working"], ["daily", "Daily"], ["project", "Projects"]]) {
     assert.match(page, new RegExp(`key: "${key}", label: "${label}"`));
   }
-  assert.match(page, /Total money: /);
+  assert.match(page, /<section aria-label="Total money"/);
   assert.match(page, /aria-pressed=\{selected\}/);
   assert.match(page, /fundRunningBalances\(fundTransactions, fund\.key, fund\.balance, laterTransactions\)/);
   // An older month needs the entries after it to know its own balances.

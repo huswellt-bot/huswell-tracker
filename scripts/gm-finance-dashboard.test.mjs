@@ -43,11 +43,13 @@ test("GM Finance dashboard reads the revised project ledger", () => {
   assert.doesNotMatch(revisedMigration, /from public\.finance_transactions/);
 });
 
-test("GM opens on Funds with every fund, the month's money and what needs approval", () => {
+test("GM opens on Funds with every fund and the month's money, and approves on one page", () => {
   assert.match(workspace, /DynamicFinanceRevisedWorkspace[\s\S]*initialTab="funds"/);
-  assert.match(revisedWorkspace, /Total money: /);
-  assert.match(revisedWorkspace, /clients paid \{amount\(snapshot\?\.period_cash_in\)\}, spent \{amount\(snapshot\?\.period_cash_out\)\}/);
-  assert.match(revisedWorkspace, /<ApprovalTable items=\{pendingItems\} pageSize=\{todoPageSize\} canReview /);
+  assert.match(revisedWorkspace, /<section aria-label="Total money"/);
+  assert.match(revisedWorkspace, /\["Clients paid", Number\(snapshot\?\.period_cash_in\) \|\| 0\], \["Spent", -\(Number\(snapshot\?\.period_cash_out\) \|\| 0\)\]/);
+  const fundsPage = revisedWorkspace.slice(revisedWorkspace.indexOf("const renderFunds"), revisedWorkspace.indexOf("const fundRequestRows"));
+  assert.doesNotMatch(fundsPage, /<ApprovalTable/);
+  assert.match(revisedWorkspace, /<ApprovalTable items=\{pendingItems\} canReview=\{gm\}/);
 });
 
 test("GM dashboard does not expose the Monthly report navigation page", () => {

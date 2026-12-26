@@ -2533,23 +2533,33 @@ export function FinanceRevisedWorkspace({
       ...(boxMakerPaymentFormGroups.length ? [{ key: "box-makers" }] : []),
       ...[...returnedTransactions, ...withoutReceipt].map((transaction) => ({ key: textValue(transaction, "id"), transaction })),
     ];
-    // A short list keeps the fund's activity in reach.
-    const todoPageSize = 5;
 
     return (
       <div className="space-y-5">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">Total money: <span className="tabular-nums">{amount(funds.reduce((total, item) => total + item.balance, 0))}</span></h2>
-            <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">{monthLabel(month)}: clients paid {amount(snapshot?.period_cash_in)}, spent {amount(snapshot?.period_cash_out)}</p>
-          </div>
-          <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => void load()} disabled={loading}><RefreshCw size={14} className={loading ? "animate-spin" : undefined} /> Refresh</button>
             {canOperate ? <button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => setDialog("request")}><Send size={14} /> Request money</button> : null}
             {gm ? <button type="button" className="button-primary inline-flex items-center gap-2" onClick={() => setDialog("move")}><ArrowRightLeft size={14} /> Move money</button> : null}
             {canOperate ? <button type="button" className="button-primary inline-flex items-center gap-2" onClick={() => setDialog("record")}><Plus size={14} /> Record money</button> : null}
-          </div>
         </div>
+
+        <section aria-label="Total money" className="grid rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] sm:grid-cols-2">
+          <div className="min-w-0 p-4 sm:p-5">
+            <h2 className="text-[12px] font-semibold text-[var(--color-text-primary)]">Total money</h2>
+            <p className="mt-1 break-words font-bold leading-tight tracking-tight tabular-nums text-[var(--color-text-primary)]" style={{ fontSize: "clamp(22px, 2.4vw, 28px)" }}>{amount(funds.reduce((total, item) => total + item.balance, 0))}</p>
+          </div>
+          <div className="min-w-0 border-t border-[var(--color-border)] p-4 sm:border-l sm:border-t-0 sm:p-5">
+            <h3 className="text-[12px] font-semibold text-[var(--color-text-primary)]">{monthLabel(month)}</h3>
+            <dl className="mt-1 grid grid-cols-2 gap-3">
+              {([["Clients paid", Number(snapshot?.period_cash_in) || 0], ["Spent", -(Number(snapshot?.period_cash_out) || 0)]] as const).map(([label, change]) => (
+                <div key={label} className="min-w-0">
+                  <dt className="text-[11px] leading-4 text-[var(--color-text-secondary)]">{label}</dt>
+                  <dd className={"break-words text-[15px] font-semibold tabular-nums " + (change > 0 ? "text-[var(--color-success-text)]" : change < 0 ? "text-[var(--color-danger-text)]" : "text-[var(--color-text-primary)]")}>{change > 0 ? "+" : change < 0 ? "−" : ""}{amount(Math.abs(change))}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </section>
 
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4" role="group" aria-label="Funds">
           {funds.map((item) => {
@@ -2566,25 +2576,20 @@ export function FinanceRevisedWorkspace({
                 className={"min-w-0 rounded-lg border bg-[var(--color-surface)] p-3 text-left transition-colors sm:p-4 " + (selected ? "border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]" : "border-[var(--color-border)] hover:border-[var(--color-border-strong)]")}
               >
                 <span className="block text-[12px] font-semibold text-[var(--color-text-primary)]">{item.label}</span>
-                <span className={"mt-1 block break-words text-[15px] font-bold tracking-tight tabular-nums sm:text-xl " + (item.balance < 0 ? "text-[var(--color-danger-text)]" : "text-[var(--color-text-primary)]")}>{amount(item.balance)}</span>
+                <span className={"mt-1 block break-words font-bold leading-tight tracking-tight tabular-nums " + (item.balance < 0 ? "text-[var(--color-danger-text)]" : "text-[var(--color-text-primary)]")} style={{ fontSize: "clamp(18px, 2vw, 24px)" }}>{amount(item.balance)}</span>
                 <span className="mt-1 block text-[11px] leading-4 text-[var(--color-text-secondary)]">{item.detail}</span>
               </button>
             );
           })}
         </div>
 
-        {gm ? (
-          <Panel title={`To do${pendingItems.length ? ` (${pendingItems.length})` : ""}`}>
-            <ApprovalTable items={pendingItems} pageSize={todoPageSize} canReview onTransactionReview={openTransactionReview} onWorkingReview={openWorkingReview} onDailyReview={openDailyReview} />
-          </Panel>
-        ) : null}
         {canOperate ? (
           <Panel title={`To do${todo.length ? ` (${todo.length})` : ""}`}>
             {todo.length ? (
               <FinanceTable
                 label="To do"
                 rows={todo}
-                pageSize={todoPageSize}
+                pageSize={5}
                 rowKey={(item) => item.key}
                 columns={[
                   { label: "Date", cell: ({ transaction }) => transaction ? dateLabel(transaction.transaction_date) : null },
@@ -3933,14 +3938,12 @@ function ActivityTable({
 function ApprovalTable({
   items,
   canReview,
-  pageSize,
   onOpen,
   onTransactionReview,
   onWorkingReview,
   onDailyReview,
 }: {
   items: FinanceApprovalItem[];
-  pageSize?: number;
   /** For people who follow an item but do not approve it. */
   onOpen?: (item: FinanceApprovalItem) => void;
   canReview: boolean;
@@ -3952,7 +3955,6 @@ function ApprovalTable({
   return (
     <FinanceTable
       label="Finance approvals"
-      pageSize={pageSize}
       rows={items}
       rowKey={(item) => `${item.kind}-${item.id}`}
       minWidth={820}
