@@ -93,14 +93,44 @@ export const financeRecord = (path: string | null) => {
   };
 };
 
+export type QuotationRecordMode = "new" | "edit" | "review" | "costing";
+
+const QUOTATION_RECORDS: { address: RegExp; mode: QuotationRecordMode }[] = [
+  { address: /^\/(price-quotations)\/new$/, mode: "new" },
+  { address: new RegExp(`^/(price-quotations)/(${RECORD_ID})/edit$`), mode: "edit" },
+  { address: new RegExp(`^/(quotation-review|approvals/quotation)/(${RECORD_ID})$`), mode: "review" },
+  { address: new RegExp(`^/(quotation-costing)/(${RECORD_ID})$`), mode: "costing" },
+  { address: new RegExp(`^/(quotation-review)/(${RECORD_ID})/costing$`), mode: "costing" },
+];
+
+/** The form for a new Price Quotation, or for editing one. */
+export const quotationFormPath = (quotationId?: string) =>
+  quotationId ? `/price-quotations/${quotationId}/edit` : "/price-quotations/new";
+
+/** A review opens inside the queue it was started from. */
+export const quotationReviewPath = (view: "Price Quotation Review" | "Approvals", quotationId: string) =>
+  view === "Approvals" ? `/approvals/quotation/${quotationId}` : `/quotation-review/${quotationId}`;
+
+export const quotationCostingPath = (view: "Price Quotation Review" | "Quotation Costing Overview", quotationId: string) =>
+  view === "Price Quotation Review" ? `/quotation-review/${quotationId}/costing` : `/quotation-costing/${quotationId}`;
+
+/** Reads the quotation, the screen and the page it returns to, from a quotation address. */
+export const quotationRecord = (path: string | null) => {
+  for (const { address, mode } of QUOTATION_RECORDS) {
+    const match = path?.match(address);
+    if (match) return { quotationId: match[2] ?? null, mode, parentPath: `/${match[1].split("/")[0]}` };
+  }
+  return null;
+};
+
 /** True for an address that opens one record inside a page. */
 export const isRecordPath = (path: string) =>
-  PRODUCTION_RECORD.test(path) || PAYROLL_RECORD.test(path) || FINANCE_RECORD.test(path);
+  PRODUCTION_RECORD.test(path) || PAYROLL_RECORD.test(path) || FINANCE_RECORD.test(path) || quotationRecord(path) !== null;
 
 export const workspacePageView = (path: string): WorkspacePageView | undefined => {
   if (PRODUCTION_RECORD.test(path)) return "Production";
   if (PAYROLL_RECORD.test(path)) return "BM Payroll";
-  const page = financeRecord(path)?.parentPath ?? path;
+  const page = (financeRecord(path) ?? quotationRecord(path))?.parentPath ?? path;
   return WORKSPACE_PAGES.find((item) => `/${item.slug}` === page)?.view ?? MOVED_ADDRESSES.get(page);
 };
 

@@ -21,6 +21,6 @@ test("fixed edge columns show a divider and shadow only while the table scrolls"
 
 test("the wide modal tables use the data sizes", () => {
   assert.equal(count(workspace, /modal-size-data-full/g), 1);
-  assert.equal(count(workspace, /modal-size-data(?!-full)/g), 2);
+  assert.equal(count(workspace, /modal-size-data(?!-full)/g), 1);
   assert.match(workspace, /modal-size-data-full[^"]*"[\s\S]{0,400}aria-labelledby="lead-import-title"|aria-labelledby="lead-import-title"[\s\S]{0,400}modal-size-data-full/);
 });

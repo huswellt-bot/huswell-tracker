@@ -12,6 +12,10 @@ import {
   payrollRecordPath,
   productionRecord,
   productionRecordPath,
+  quotationCostingPath,
+  quotationFormPath,
+  quotationRecord,
+  quotationReviewPath,
   savedHistoryIndex,
   savedPreviousPath,
   workspacePagePath,
@@ -2289,7 +2293,7 @@ const workspaceViewTables = (
   if (view === "Quotation Costing Overview")
     return ["quotations", "quotation_items", "price_quotation_product_costings", "price_quotation_costing_lines", "price_quotation_costing_markups", "price_quotation_illustrations", "quotation_payment_records", "leads", "customers", "business_settings", "profiles", "organization_members", "pricing_officer_project_types"];
   if (view === "Price Quotation Review")
-    return ["quotations", "quotation_items", "leads", "customers", "profiles", "organization_members", "pricing_officer_project_types"];
+    return ["quotations", "quotation_items", "price_quotation_illustrations", "leads", "customers", "profiles", "organization_members", "pricing_officer_project_types"];
   if (view === "Price Quotations" || (view === "Leads" && leadMode === "quotation"))
     return [
       "quotations",
@@ -3993,6 +3997,7 @@ function Panel({
   children,
   variant = "card",
   hideHeading = false,
+  recordOpen = false,
 }: {
   title: string;
   detail: string;
@@ -4000,11 +4005,15 @@ function Panel({
   children: ReactNode;
   variant?: "card" | "page";
   hideHeading?: boolean;
+  /** A record page inside replaces the heading and brings its own surface. */
+  recordOpen?: boolean;
 }) {
   return (
     <section
       className={
-        variant === "page"
+        recordOpen
+          ? "contents"
+          : variant === "page"
           ? "min-h-full overflow-hidden bg-[var(--color-surface)]"
           : "overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-none"
       }
@@ -4025,7 +4034,7 @@ function Panel({
         </header>
       )}
       {hideHeading && action && <HeaderActionsPortal>{action}</HeaderActionsPortal>}
-      {hideHeading && <h2 className="px-4 py-3 text-[15px] font-semibold text-[var(--color-text-primary)] sm:px-5">{title}</h2>}
+      {hideHeading && !recordOpen && <h2 className="px-4 py-3 text-[15px] font-semibold text-[var(--color-text-primary)] sm:px-5">{title}</h2>}
       {children}
     </section>
   );
@@ -9662,12 +9671,21 @@ function QuotationCostingOverview({
   reload,
   notice,
   role,
+  recordView,
+  recordPath,
+  openRecord,
+  closeRecord,
+  refreshing,
+  detailsLoaded,
 }: {
   store: Store;
   reload: () => Promise<void>;
   notice: (message: string) => void;
   role: string;
-}) {
+  /** The page this list is shown in, which the costing returns to. */
+  recordView: "Price Quotation Review" | "Quotation Costing Overview";
+} & QuotationNavigation) {
+  const record = quotationRecord(recordPath);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [costedQuery, setCostedQuery] = useState("");
   const [costedMonth, setCostedMonth] = useState(currentMonth);
@@ -9676,7 +9694,6 @@ function QuotationCostingOverview({
   const [pdfQuote, setPdfQuote] = useState<Row | null>(null);
   const [pdfWindow, setPdfWindow] = useState<Window | null>(null);
   const [printAfterOpen, setPrintAfterOpen] = useState(false);
-  const [computationQuote, setComputationQuote] = useState<Row | null>(null);
   const [selectedCostingIds, setSelectedCostingIds] = useState<Set<string>>(
     new Set(),
   );
@@ -9726,6 +9743,11 @@ function QuotationCostingOverview({
       )
       .sort(newestActivityFirst),
     [isCostedQuote, store.quotations],
+  );
+  const recordQuotationId = record?.mode === "costing" ? record.quotationId : null;
+  const computationQuote = useOpenedQuotation(
+    recordQuotationId,
+    detailsLoaded ? costedQuotations.find((quote) => quote.id === recordQuotationId) : undefined,
   );
   const costedOfficerId = useCallback(
     (quote: Row) => projectOfficerIdForQuote(store, quote),
@@ -9818,7 +9840,6 @@ function QuotationCostingOverview({
       return notice("Allow pop-ups to open the Costing Breakdown PDF.");
     }
     nextWindow.opener = null;
-    setComputationQuote(null);
     setGeneratingCostingPdf(true);
     setCostingPdfPrint(shouldPrint);
     setCostingPdfWindow(nextWindow);
@@ -9830,6 +9851,8 @@ function QuotationCostingOverview({
     notice(message);
   };
   return (
+    <>
+    <div hidden={Boolean(recordQuotationId)}>
     <Panel
       title="Quotation Costing"
       detail={isGeneralManager ? "Review all costed Price Quotations with their current approval status." : "Review Price Quotations that you have costed, including their current approval status."}
@@ -9955,7 +9978,7 @@ function QuotationCostingOverview({
                     {isGeneralManager ? <>
                       <ActionIcon label="View Costing Breakdown PDF" confirm={false} loading={generatingCostingPdf} disabled={generatingCostingPdf} onClick={() => openCostingPdf([quote])}><FileText size={15} /></ActionIcon>
                       <ActionIcon label="Print Costing Breakdown PDF" confirm={false} loading={generatingCostingPdf} disabled={generatingCostingPdf} onClick={() => openCostingPdf([quote], true)}><Printer size={15} /></ActionIcon>
-                    </> : <ActionIcon label="View costing computation" confirm={false} onClick={() => setComputationQuote(quote)}><Eye size={15} /></ActionIcon>}
+                    </> : <ActionIcon label="View costing computation" confirm={false} onClick={() => openRecord(quotationCostingPath(recordView, text(quote.id)))}><Eye size={15} /></ActionIcon>}
                     {text(quote.status) === "approved" && <><ActionIcon label="View Price Quotation PDF" confirm={false} onClick={() => openPdf(quote)}><FileText size={15} /></ActionIcon><ActionIcon label="Print Price Quotation" confirm={false} onClick={() => openPdf(quote, true)}><Printer size={15} /></ActionIcon></>}
                   </span></TableActions></td>
                 </tr>
@@ -9969,8 +9992,31 @@ function QuotationCostingOverview({
       </div>
       {pdfQuote && <QuotationDocument quote={pdfQuote} store={store} close={() => { setPdfQuote(null); setPdfWindow(null); setPrintAfterOpen(false); }} onPdfError={(message) => { if (pdfWindow && !pdfWindow.closed) pdfWindow.close(); setPdfQuote(null); setPdfWindow(null); setPrintAfterOpen(false); notice(message); }} autoExportPdf pdfWindow={pdfWindow} printAfterOpen={printAfterOpen} hidden />}
       {costingPdfQuotes.length > 0 && <CostingBreakdownPdfDocument quotes={costingPdfQuotes} store={store} close={closeCostingPdf} onPdfError={handleCostingPdfError} pdfWindow={costingPdfWindow} printAfterOpen={costingPdfPrint} />}
-      {computationQuote && <PriceQuotationReview quotation={computationQuote} store={store} saving={false} finalApproval={isGeneralManager} showInternalMarkups={isGeneralManager} readOnly close={() => setComputationQuote(null)} notice={notice} reload={reload} />}
     </Panel>
+    </div>
+    {recordQuotationId && (computationQuote ? (
+      <PriceQuotationReview
+        key={recordQuotationId}
+        quotation={computationQuote}
+        store={store}
+        saving={false}
+        finalApproval={isGeneralManager}
+        showInternalMarkups={isGeneralManager}
+        readOnly
+        recordPath={recordPath}
+        backLabel={recordView === "Price Quotation Review" ? "Costing Breakdown Summary" : "Quotation Costing"}
+        close={() => closeRecord(record?.parentPath ?? "/quotation-costing")}
+        notice={notice}
+        reload={reload}
+      />
+    ) : (
+      <QuotationUnavailable
+        backLabel={recordView === "Price Quotation Review" ? "Costing Breakdown Summary" : "Quotation Costing"}
+        close={() => closeRecord(record?.parentPath ?? "/quotation-costing")}
+        loading={refreshing || !currentUserId}
+      />
+    ))}
+    </>
   );
 }
 
@@ -15675,6 +15721,45 @@ function Quotations({
   );
 }
 
+const QUOTATION_LIST_PATH = "/price-quotations";
+const QUOTATION_QUEUE_PATH = "/quotation-review";
+const APPROVALS_PATH = "/approvals";
+
+type QuotationNavigation = RecordNavigation & {
+  refreshing: boolean;
+  /** The products and pictures of the quotations are here, so a form can be filled. */
+  detailsLoaded: boolean;
+};
+
+/**
+ * Keeps the opened quotation as it was. A refresh in the background, such as
+ * another person's decision, must not close what someone is typing. One that
+ * was just left waits for the refresh, so an old version is not opened again.
+ */
+function useOpenedQuotation(quotationId: string | null, listed: Row | undefined, refreshing = false) {
+  const [opened, setOpened] = useState<Row | null>(null);
+  const [leftId, setLeftId] = useState<string | null>(null);
+  const found = refreshing && quotationId === leftId ? undefined : listed;
+  const current = opened && opened.id === quotationId ? opened : null;
+  if (opened && !current) {
+    setLeftId(text(opened.id));
+    setOpened(null);
+  } else if (!opened && quotationId && found) setOpened(found);
+  return current ?? found ?? null;
+}
+
+function QuotationUnavailable({ backLabel, close, loading }: { backLabel: string; close: () => void; loading: boolean }) {
+  return (
+    <RecordPage backLabel={backLabel} onBack={close}>
+      {loading ? (
+        <LoadingState variant="section" label="Loading the quotation..." />
+      ) : (
+        <Empty>This quotation cannot be opened here. It may already be decided, changed or removed, or it is not assigned to you.</Empty>
+      )}
+    </RecordPage>
+  );
+}
+
 function PriceQuotationSubmissions({
   store,
   reload,
@@ -15683,6 +15768,11 @@ function PriceQuotationSubmissions({
   currentUserId,
   currentUserLoaded,
   loadTables,
+  recordPath,
+  openRecord,
+  closeRecord,
+  refreshing,
+  detailsLoaded,
 }: {
   store: Store;
   reload: () => Promise<void>;
@@ -15691,19 +15781,23 @@ function PriceQuotationSubmissions({
   currentUserId: string | null;
   currentUserLoaded: boolean;
   loadTables: (requestedTables: TableName[]) => Promise<void>;
-}) {
+} & QuotationNavigation) {
   type ReviewQueueTab = "pending" | "gm_revision" | "summary";
-  const [selectedPriceQuotation, setSelectedPriceQuotation] = useState<Row | null>(null);
+  const record = quotationRecord(recordPath);
+  const costingOpen = record?.mode === "costing";
+  const reviewId = record?.mode === "review" ? record.quotationId : null;
   const [noteQuotation, setNoteQuotation] = useState<Row | null>(null);
   const [search, setSearch] = useState("");
   const [month, setMonth] = useState("");
   const [submissionType, setSubmissionType] = useState<"all" | "new" | "revised">("all");
-  const [queueTab, setQueueTab] = useState<ReviewQueueTab>("pending");
-  const queueTabAutoResolved = useRef(false);
+  const [pickedQueueTab, setQueueTab] = useState<ReviewQueueTab>(costingOpen ? "summary" : "pending");
+  // A costing is opened from the summary tab and returns to it.
+  const queueTab = costingOpen ? "summary" : pickedQueueTab;
+  const queueTabAutoResolved = useRef(costingOpen);
   const [submissionPage, setSubmissionPage] = useState(1);
   const queueStage = queueTab === "gm_revision" ? "gm_revision" : "pending";
   const queueIdentityLoading = role === "sales_pricing_officer" && !currentUserLoaded;
-  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [summaryLoading, setSummaryLoading] = useState(costingOpen);
   const summaryReload = useCallback(async () => {
     await loadTables(quotationCostingTables);
     await reload();
@@ -15765,6 +15859,13 @@ function PriceQuotationSubmissions({
     }
     queueTabAutoResolved.current = true;
   }, [currentUserLoaded, currentUserId, gmRevisionPriceQuotations.length, pendingPriceQuotations.length, role]);
+  const reviewedQuotation = useOpenedQuotation(
+    reviewId,
+    detailsLoaded
+      ? [...pendingPriceQuotations, ...gmRevisionPriceQuotations].find((quotation) => quotation.id === reviewId)
+      : undefined,
+    refreshing,
+  );
   const normalizedSearch = search.trim().toLowerCase();
   const matchesSubmissionFilters = (quotation: Row) => {
     const activityAt = queueStage === "gm_revision"
@@ -15817,16 +15918,19 @@ function PriceQuotationSubmissions({
       "Sales & Pricing Officer",
     );
   return (
+    <>
+    <div hidden={Boolean(reviewId)}>
     <Panel
       title="Quotation Review Queue"
       detail="Review assigned quotations and address General Manager revisions before resubmitting."
       variant="page"
       hideHeading
+      recordOpen={costingOpen}
     >
-      <div className="app-tabs border-b border-[#edf0f5] px-4 pt-2 sm:px-5">
-        <button type="button" onClick={() => { setQueueTab("pending"); setSelectedPriceQuotation(null); }} aria-current={queueTab === "pending" ? "page" : undefined} className="app-tab">Awaiting Review ({queueIdentityLoading ? "…" : pendingPriceQuotations.length})</button>
-        <button type="button" onClick={() => { setQueueTab("gm_revision"); setSelectedPriceQuotation(null); }} aria-current={queueTab === "gm_revision" ? "page" : undefined} className="app-tab">GM Revisions ({queueIdentityLoading ? "…" : gmRevisionPriceQuotations.length})</button>
-        {role === "sales_pricing_officer" && <button type="button" onClick={() => { setQueueTab("summary"); setSelectedPriceQuotation(null); setNoteQuotation(null); }} aria-current={queueTab === "summary" ? "page" : undefined} className="app-tab">Costing Breakdown Summary</button>}
+      <div hidden={costingOpen} className="app-tabs border-b border-[#edf0f5] px-4 pt-2 sm:px-5">
+        <button type="button" onClick={() => setQueueTab("pending")} aria-current={queueTab === "pending" ? "page" : undefined} className="app-tab">Awaiting Review ({queueIdentityLoading ? "…" : pendingPriceQuotations.length})</button>
+        <button type="button" onClick={() => setQueueTab("gm_revision")} aria-current={queueTab === "gm_revision" ? "page" : undefined} className="app-tab">GM Revisions ({queueIdentityLoading ? "…" : gmRevisionPriceQuotations.length})</button>
+        {role === "sales_pricing_officer" && <button type="button" onClick={() => { setQueueTab("summary"); setNoteQuotation(null); }} aria-current={queueTab === "summary" ? "page" : undefined} className="app-tab">Costing Breakdown Summary</button>}
       </div>
       {queueTab === "summary" ? (
         summaryLoading ? (
@@ -15837,6 +15941,12 @@ function PriceQuotationSubmissions({
             reload={summaryReload}
             notice={notice}
             role={role}
+            recordView="Price Quotation Review"
+            recordPath={recordPath}
+            openRecord={openRecord}
+            closeRecord={closeRecord}
+            refreshing={refreshing}
+            detailsLoaded={detailsLoaded}
           />
         )
       ) : (
@@ -15875,7 +15985,7 @@ function PriceQuotationSubmissions({
                   )}
                 </td>
                 <td className="px-5 py-3"><TableActions>
-                  <ActionIcon label="Review Price Quotation" confirm={false} onClick={() => setSelectedPriceQuotation(quotation)}><FileText size={15} /></ActionIcon>
+                  <ActionIcon label="Review Price Quotation" confirm={false} onClick={() => openRecord(quotationReviewPath("Price Quotation Review", text(quotation.id)))}><FileText size={15} /></ActionIcon>
                 </TableActions></td>
               </tr>
             );
@@ -15904,18 +16014,29 @@ function PriceQuotationSubmissions({
         titleId="quotation-queue-note-title"
         onClose={() => setNoteQuotation(null)}
       />
-      {selectedPriceQuotation && (
-        <PriceQuotationReview
-          quotation={selectedPriceQuotation}
-          store={store}
-          saving={false}
-          allowPrintingComputations={role === "sales_pricing_officer"}
-          close={() => setSelectedPriceQuotation(null)}
-          notice={notice}
-          reload={reload}
-        />
-      )}
     </Panel>
+    </div>
+    {reviewId && (reviewedQuotation ? (
+      <PriceQuotationReview
+        key={reviewId}
+        quotation={reviewedQuotation}
+        store={store}
+        saving={false}
+        allowPrintingComputations={role === "sales_pricing_officer"}
+        recordPath={recordPath}
+        backLabel="Quotation Review Queue"
+        close={() => closeRecord(QUOTATION_QUEUE_PATH)}
+        notice={notice}
+        reload={reload}
+      />
+    ) : (
+      <QuotationUnavailable
+        backLabel="Quotation Review Queue"
+        close={() => closeRecord(QUOTATION_QUEUE_PATH)}
+        loading={refreshing || queueIdentityLoading}
+      />
+    ))}
+    </>
   );
 }
 
@@ -15926,6 +16047,11 @@ function PriceQuotationWorkspace({
   notice,
   role,
   profileName,
+  recordPath,
+  openRecord,
+  closeRecord,
+  refreshing,
+  detailsLoaded,
 }: {
   store: Store;
   orgId: string;
@@ -15933,7 +16059,7 @@ function PriceQuotationWorkspace({
   notice: (message: string) => void;
   role: string;
   profileName: string;
-}) {
+} & QuotationNavigation) {
   type DraftItem = {
     key: string;
     id?: string;
@@ -15951,7 +16077,14 @@ function PriceQuotationWorkspace({
     fileName?: string;
     contentType?: string;
   };
-  const [editorOpen, setEditorOpen] = useState(false);
+  const record = quotationRecord(recordPath);
+  const editorOpen = record !== null;
+  // The address whose quotation is filled in below.
+  const [editorPath, setEditorPath] = useState<string | null>(null);
+  // The approved quotation being reopened, until the list shows its new status.
+  const [reopenedId, setReopenedId] = useState<string | null>(null);
+  // The quotation just saved. It opens again only after the list is refreshed.
+  const [savedId, setSavedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Row | null>(null);
   const [leadId, setLeadId] = useState("");
   const [projectType, setProjectType] = useState("");
@@ -15976,7 +16109,6 @@ function PriceQuotationWorkspace({
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [pdfQuote, setPdfQuote] = useState<Row | null>(null);
   const [pdfWindow, setPdfWindow] = useState<Window | null>(null);
-  const [reviewing, setReviewing] = useState<Row | null>(null);
   const [revisionNoteQuote, setRevisionNoteQuote] = useState<Row | null>(null);
   const [illustrationQuote, setIllustrationQuote] = useState<Row | null>(null);
   const [printAfterOpen, setPrintAfterOpen] = useState(false);
@@ -15995,6 +16127,11 @@ function PriceQuotationWorkspace({
     Boolean(currentUserId) &&
     [quote.created_by, quote.prepared_by_user_id, quote.se_origin_user_id]
       .some((userId) => text(userId, "") === currentUserId);
+  const canEditQuotation = (quote: Row) =>
+    canManageQuotationAsOrigin(quote) &&
+    !quote.costing_source_id &&
+    !isPricingOfficerRevision(quote) &&
+    (quote.id === reopenedId || ["draft", "needs_revision"].includes(text(quote.status)));
   const quotations = useMemo(
     () =>
       store.quotations.filter(
@@ -16218,7 +16355,9 @@ function PriceQuotationWorkspace({
     if (value !== projectType && !transferCommissionLocked) setCommissionCoWorkerId("");
   };
   const resetEditor = () => {
-    setEditorOpen(false);
+    // Saving ends when the form closes, so it cannot be sent twice while it does.
+    setSaving(false);
+    setReopenedId(null);
     setEditing(null);
     setLeadId("");
     setProjectType("");
@@ -16226,23 +16365,20 @@ function PriceQuotationWorkspace({
     setCommissionHandlingMode("shared");
     setCommissionCoWorkerId("");
     setCommissionSplitOption("60_40");
-    setItems([{ key: `item-${Date.now()}`, description: "", quantity: "1" }]);
+    setItems([{ key: "item-1", description: "", quantity: "1" }]);
     setQuotationIllustrations([]);
   };
-  const { formRef: editorRef, rememberStart, requestClose: requestEditorClose, discardDialog } = useDiscardGuard<HTMLElement>(resetEditor);
-  const openNew = () => {
-    setEditing(null);
-    setLeadId("");
-    setProjectType("");
-    setCommissionOriginId("");
-    setCommissionHandlingMode("shared");
-    setCommissionCoWorkerId("");
-    setCommissionSplitOption("60_40");
-    setItems([{ key: `item-${Date.now()}`, description: "", quantity: "1" }]);
-    setQuotationIllustrations([]);
-    setEditorOpen(true);
+  const { formRef: editorRef, rememberStart, requestClose: requestEditorClose, forgetEntries, discardDialog } = useDiscardGuard<HTMLElement>(
+    () => closeRecord(QUOTATION_LIST_PATH),
+    true,
+  );
+  /** Leaves the saved form, unless the user already went to another page. */
+  const leaveSavedEditor = () => {
+    if (window.location.pathname !== recordPath) return;
+    forgetEntries();
+    closeRecord(QUOTATION_LIST_PATH);
   };
-  const openEdit = (quote: Row) => {
+  const fillEditor = (quote: Row) => {
     const quoteItems = store.quotation_items.filter(
       (item) => item.quotation_id === quote.id,
     );
@@ -16279,8 +16415,19 @@ function PriceQuotationWorkspace({
           contentType: text(illustration.content_type, "") || undefined,
         })),
     );
-    setEditorOpen(true);
   };
+  // Fill the form once per address, from a click, a link or a refresh, and
+  // clear it when the user leaves. Later refreshes do not touch what is typed.
+  const editorQuote = record?.quotationId && detailsLoaded
+    ? quotations.find((quote) => quote.id === record.quotationId && !(refreshing && quote.id === savedId) && canEditQuotation(quote))
+    : undefined;
+  if (editorPath !== null && editorPath !== recordPath) {
+    setEditorPath(null);
+    resetEditor();
+  } else if (editorPath === null && record && canPrepare && (record.mode === "new" || editorQuote)) {
+    setEditorPath(recordPath);
+    if (editorQuote) fillEditor(editorQuote);
+  }
   const saveDraft = async (submitAfterSave = false) => {
     if (!leadId) return notice("Select a lead before saving the quotation.");
     if (!projectType.trim()) return notice("Enter the project type before saving the quotation.");
@@ -16380,11 +16527,13 @@ function PriceQuotationWorkspace({
       });
       if (submitError) {
         setSaving(false);
+        // The draft exists now, so saving again must update it, not add another.
+        setEditing((current) => current ?? { id: text(data) });
         return notice(`Changes were saved as a draft, but could not be submitted: ${submitError.message}`);
       }
     }
-    setSaving(false);
-    resetEditor();
+    setSavedId(text(data));
+    leaveSavedEditor();
     notice(
       submitAfterSave
         ? "Price Quotation request submitted to the assigned Sales & Pricing Officer."
@@ -16440,7 +16589,10 @@ function PriceQuotationWorkspace({
     setSaving(false);
     if (error) return notice(error.message);
     await reload();
-    openEdit({ ...quote, status: "needs_revision" });
+    if (window.location.pathname === QUOTATION_LIST_PATH) {
+      setReopenedId(text(quote.id));
+      openRecord(quotationFormPath(text(quote.id)));
+    }
     notice("Update the Price Quotation, then submit it to the assigned Sales & Pricing Officer.");
   };
   const canDeletePriceQuotation = (quote: Row) =>
@@ -16544,140 +16696,18 @@ function PriceQuotationWorkspace({
     ? ["Quotation", "Project", "Status", "Revision", "Note", "Date", "Actions"]
     : ["Quotation", "Project", "Prepared by", "Status", "Revision", "Note", "Date", "Actions"];
   return (
-    <Panel
-      title="Price Quotations"
-      detail={
-        isGeneralManager
-          ? "View approved and historical quotation records. Management approval actions are collected in the Approval Center."
-          : "Prepare a quotation from a lead, then submit it to the assigned Sales & Pricing Officer."
-      }
-      variant="page"
-      hideHeading
-      action={
-        canPrepare ? (
-          <Button onClick={openNew}>
-            <Plus size={14} /> Prepare Price Quotation
-          </Button>
-        ) : undefined
-      }
-    >
-      {!editorOpen && <div className="px-4 py-4 sm:px-5 lg:px-6">
-      <div className="mb-4">
-        <nav aria-label="Price quotation sections" className="app-tabs">
-          {quotationSectionTabs.map((tab) => {
-            const labels = { draft: "Draft", pending: "Pending Review", needs_revision: "Needs Revision", approved: "Approved" };
-            return <button key={tab} type="button" onClick={() => setQuotationTab(tab)} aria-current={quotationTab === tab ? "page" : undefined} className="app-tab">{labels[tab]} ({quotations.filter((quote) => text(quote.status) === tab).length})</button>;
-          })}
-        </nav>
-        <div className="flex flex-wrap items-center gap-2 border-b border-[#edf0f5] py-3">
-          <label className="relative min-w-0 flex-1 sm:min-w-56 sm:max-w-sm" htmlFor="price-quotation-search"><Search className="search-icon pointer-events-none absolute left-3 text-[#8b92a1]" size={15} /><span className="sr-only">Search quotations</span><input id="price-quotation-search" type="search" value={quotationQuery} onChange={(event) => setQuotationQuery(event.target.value)} placeholder="Search quotations" className="search-input w-full rounded-lg border border-[#d9e0e9] py-2 pl-9 pr-3 text-[12px] outline-none focus:border-[#c43b43]" /></label>
-          <label className="flex items-center gap-2 text-[12px] text-[#687386]"><span className="whitespace-nowrap">Month</span><input type="month" value={quotationMonth} onClick={(event) => event.currentTarget.showPicker?.()} onChange={(event) => setQuotationMonth(event.target.value)} className="min-h-9 rounded-lg border border-[#d9e0e9] bg-white px-2 text-[12px] text-[#202938] outline-none focus:border-[#c43b43]" /></label>
-          {!isProjectOfficerRole(role) && <><label className="sr-only" htmlFor="price-quotation-officer">Sales Officer</label><select id="price-quotation-officer" value={preparedByFilter} onChange={(event) => setPreparedByFilter(event.target.value)} className={`min-h-9 rounded-lg border border-[#d9e0e9] bg-white px-3 text-[12px] font-medium outline-none focus:border-[#c43b43] ${preparedByFilter === "all" ? "text-[#8b92a1]" : "text-[#202938]"}`}><option value="all">All Sales Officers</option>{quotationPreparers.map((officer) => <option key={officer.id} value={officer.id}>{officer.name}</option>)}</select></>}
-          {!quotationMonth && <span className="text-[11px] text-[#8b92a1]">All months</span>}
-          {(quotationQuery || quotationMonth !== quotationDefaultMonth || preparedByFilter !== "all") && <Button secondary onClick={() => { setQuotationQuery(""); setQuotationMonth(quotationDefaultMonth); setPreparedByFilter("all"); }}><Eraser size={14} className="button-icon" aria-hidden="true" />Clear filters</Button>}
-        </div>
-      </div>
-      {filteredQuotations.length ? (
-        <>
-        <div className="modern-table-shell">
-        <Table
-          labels={quotationTableLabels}
-          minWidth={isProjectOfficerRole(role) ? 1120 : 1260}
-          className="!w-full"
-        >
-          {visibleQuotations.map((quote) => {
-            const lead = store.leads.find((item) => item.id === quote.lead_id);
-            const party = quotationParty(quote, store);
-            const preparedBy = preparedByName(quote);
-            const isLegacy = Boolean(quote.costing_source_id);
-            const pricingOfficerRevision = isPricingOfficerRevision(quote);
-            const canEditAsOrigin = canManageQuotationAsOrigin(quote);
-            const editable = canEditAsOrigin && !isLegacy && !pricingOfficerRevision && ["draft", "needs_revision"].includes(text(quote.status));
-            const priceRevisionRequest = store.price_quotation_revision_requests.find(
-              (request) =>
-                request.quotation_id === quote.id &&
-                text(request.status) === "pending",
-            );
-            const illustrationCount =
-              store.price_quotation_illustrations.filter(
-                (illustration) => illustration.quotation_id === quote.id,
-              ).length +
-              store.quotation_items.filter(
-                (item) =>
-                  item.quotation_id === quote.id && Boolean(text(item.image_url, "")),
-              ).length;
-            return (
-              <tr key={text(quote.id)}>
-                <td className="px-5 py-3">{text(quote.quotation_no, "—")}</td>
-                <td className="px-5 py-3"><ProjectIdentity projectName={quote.project_name || lead?.project_name} clientName={party.clientName} companyName={party.companyName} className="block" projectClassName="font-medium" partyClassName="text-[10px] text-[var(--color-text-secondary)]" /></td>
-                {!isProjectOfficerRole(role) && <td className="px-5 py-3">{preparedBy}</td>}
-                <td className="px-5 py-3"><Status value={quote.status} /></td>
-                <td className="px-5 py-3">{priceRevisionRequest ? "Requested" : "—"}</td>
-                <td className="px-5 py-3">{text(quote.status) === "needs_revision" ? <NoteAction label="View revision note" tone="amber" onClick={() => setRevisionNoteQuote(quote)} /> : "—"}</td>
-                <td className="px-5 py-3">{text(quote.status) === "approved" ? day(quote.approved_at) : day(quote.submitted_at)}</td>
-                <td className="px-5 py-3"><TableActions><div className="flex items-center gap-1">
-                  {editable && canPrepare && (
-                    <ActionIcon label="Edit Price Quotation" onClick={() => openEdit(quote)}><Pencil size={15} /></ActionIcon>
-                  )}
-                  {isProjectOfficerRole(role) && editable && (
-                    <ActionIcon label="Submit to Sales & Pricing Officer" tone="green" loading={saving} disabled={saving} onClick={() => void submit(quote)}><Send size={15} /></ActionIcon>
-                  )}
-                  {isProjectOfficerRole(role) && canEditAsOrigin && text(quote.status) === "pending" && (
-                    <ActionIcon label="Unsubmit and return to draft" tone="amber" loading={saving} disabled={saving} onClick={() => void unsubmit(quote)}><RotateCcw size={15} /></ActionIcon>
-                  )}
-                  {isProjectOfficerRole(role) && canEditAsOrigin && priceRevisionRequest && (
-                    <ActionIcon
-                      label="Unsubmit Price Quotation revision request"
-                      tone="amber"
-                      loading={saving}
-                      disabled={saving}
-                      confirm
-                      onClick={() => void unsubmitRevisionRequest(priceRevisionRequest)}
-                    >
-                      <RotateCcw size={15} />
-                    </ActionIcon>
-                  )}
-                  {canEditAsOrigin && !isLegacy && text(quote.status) === "approved" && (
-                    <ActionIcon label="Edit and resubmit Price Quotation" tone="amber" loading={saving} disabled={saving || Boolean(priceRevisionRequest)} onClick={() => void beginRevision(quote)}><RotateCcw size={15} /></ActionIcon>
-                  )}
-                  {canDeletePriceQuotation(quote) && (
-                    <ActionIcon
-                      label="Delete Price Quotation"
-                      tone="red"
-                      loading={saving}
-                      disabled={saving}
-                      confirm
-                      confirmationDescription={quote.costing_source_id
-                        ? "Delete this old quotation? Its costing, copies, mockups, invoices, payments, production jobs, schedules and requests will also be deleted. This cannot be undone."
-                        : "Delete this quotation? Its mockups, invoices, payments, production jobs, schedules and requests will also be deleted. This cannot be undone."}
-                      onClick={() => void deletePriceQuotation(quote)}
-                    >
-                      <Trash2 size={15} />
-                    </ActionIcon>
-                  )}
-                  {illustrationCount > 0 && <ActionIcon label="View quotation illustrations" confirm={false} onClick={() => setIllustrationQuote(quote)}><ImageIcon size={15} /></ActionIcon>}
-                  {text(quote.status) === "approved" && <ActionIcon label={isGeneralManager ? "View Internal Costing PDF" : "View Price Quotation PDF"} confirm={false} onClick={() => openPdf(quote)}><FileText size={15} /></ActionIcon>}
-                  {text(quote.status) === "approved" && <ActionIcon label={isGeneralManager ? "Print Internal Costing" : "Print Price Quotation"} confirm={false} onClick={() => openPdf(quote, true)}><Printer size={15} /></ActionIcon>}
-                </div></TableActions></td>
-              </tr>
-            );
-          })}
-        </Table>
-        </div>
-        <TablePagination
-          page={activeQuotationPage}
-          pageCount={quotationPageCount}
-          total={filteredQuotations.length}
-          onPageChange={setQuotationPage}
-          label="Price Quotations pagination"
-        />
-        </>
-      ) : <Empty>{quotations.length ? "No Price Quotations match the selected filters." : "No Price Quotations yet. Create one from a lead to begin."}</Empty>}
-      </div>}
-      {editorOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-[#151922]/30 p-4">
-          <section ref={editorRef} onPointerDownCapture={rememberStart} onKeyDownCapture={rememberStart} onClickCapture={rememberStart} className="mx-auto my-4 w-full max-w-3xl rounded-[14px] border border-[#d9e0e9] bg-white p-5 shadow-xl">
-            <div className="flex items-start justify-between gap-4 border-b border-[#edf0f5] pb-4"><div><h2 className="text-[17px] font-semibold text-[#202938]">{editing ? "Edit Price Quotation" : "Prepare Price Quotation"}</h2><p className="mt-1 text-[12px] text-[#687386]">Add the requested materials and quantities. Selling prices are entered by the assigned Sales & Pricing Officer.</p></div><button type="button" onClick={requestEditorClose} aria-label="Close" className="grid size-8 place-items-center rounded-md text-[#8a95a6] hover:bg-[#f0f3f7]"><X size={18} /></button></div>
+    <>
+      {editorOpen ? (
+        <RecordPage backLabel="Price Quotations" onBack={requestEditorClose}>
+          {!canPrepare ? (
+            <Empty>Only the sales team can prepare or edit a Price Quotation.</Empty>
+          ) : editorPath !== recordPath ? (
+            refreshing || !currentUserId
+              ? <LoadingState variant="section" label="Loading the quotation..." />
+              : <Empty>This quotation cannot be edited. It may already be submitted, changed or removed, or it belongs to another officer.</Empty>
+          ) : (
+          <section ref={editorRef} onPointerDownCapture={rememberStart} onKeyDownCapture={rememberStart} onClickCapture={rememberStart} className="p-4 sm:p-5">
+            <div className="flex items-start justify-between gap-4 border-b border-[#edf0f5] pb-4"><div><h2 className="text-[17px] font-semibold text-[#202938]">{editing ? "Edit Price Quotation" : "Prepare Price Quotation"}</h2><p className="mt-1 text-[12px] text-[#687386]">Add the requested materials and quantities. Selling prices are entered by the assigned Sales & Pricing Officer.</p></div></div>
             <label className="mt-5 block text-[12px] font-medium text-[#202938]">Company Name - Contact Name<RequiredMark /><SearchableLeadSelect options={leadOptions} value={leadId} onChange={handleLeadChange} required clearable={false} placeholder="Select a lead" searchPlaceholder="Search name, contact, project, or lead number" ariaLabel="Company Name - Contact Name" className="mt-1" /></label>
             <label className="mt-4 block text-[12px] font-medium text-[#202938]">Project Type<RequiredMark /><select value={projectType} onChange={(event) => setEditorProjectType(event.target.value)} className={`input mt-1 ${projectType ? "text-[#151922]" : "text-[#8b92a1]"}`} required><option value="">Select project type</option>{quotationProjectTypes.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
             <section className="mt-5 rounded-lg border border-[#d9e0e9] bg-[#fafbfc] p-4">
@@ -16764,11 +16794,11 @@ function PriceQuotationWorkspace({
             </section>
             <div className="mt-5">
               <div className="flex items-center justify-between"><div><h3 className="text-[14px] font-semibold text-[#202938]">Finished products</h3><p className="mt-1 text-[12px] text-[#687386]">List each product requested by the client. The assigned Sales & Pricing Officer adds its internal material, labor, and production costs during review.</p></div></div>
-              <Table labels={["#", "Description", "Qty", ""]} minWidth={0} className="table-fixed" columnWidths={["8%", "64%", "18%", "10%"]}>
+              <Table labels={["#", "Description", "Qty", ""]} minWidth={0} className="table-fixed" columnWidths={["10%", "50%", "26%", "14%"]}>
                 {items.map((item, index) => <tr key={item.key}>
                   <td className="px-3 py-2 text-center font-medium">{index + 1}</td>
                   <td className="px-3 py-2"><textarea rows={2} aria-label={`Item ${index + 1} description`} value={item.description} onChange={(event) => setItems((current) => current.map((value) => value.key === item.key ? { ...value, description: event.target.value } : value))} onBlur={(event) => { const nextDescription = titleCase(event.currentTarget.value); setItems((current) => current.map((value) => value.key === item.key ? { ...value, description: nextDescription } : value)); }} className="input mt-0 min-h-[58px] resize-y" placeholder="Finished product description" /></td>
-                  <td className="px-3 py-2"><NumberInput aria-label={`Item ${index + 1} quantity`} min="0.001" step="any" value={item.quantity} onChange={(value) => setItems((current) => current.map((itemValue) => itemValue.key === item.key ? { ...itemValue, quantity: value } : itemValue))} className="input mt-0 text-center" style={{ width: "6rem", marginInline: "auto" }} /></td>
+                  <td className="px-3 py-2"><NumberInput aria-label={`Item ${index + 1} quantity`} min="0.001" step="any" value={item.quantity} onChange={(value) => setItems((current) => current.map((itemValue) => itemValue.key === item.key ? { ...itemValue, quantity: value } : itemValue))} className="input mt-0 text-center" style={{ width: "100%", maxWidth: "6rem", marginInline: "auto" }} /></td>
                   <td className="px-3 py-2 text-center"><TableActions><ActionIcon label={`Remove item ${index + 1}`} tone="red" disabled={items.length === 1} onClick={() => setItems((current) => current.filter((value) => value.key !== item.key))}><Trash2 size={15} /></ActionIcon></TableActions></td>
                 </tr>)}
               </Table>
@@ -16776,7 +16806,139 @@ function PriceQuotationWorkspace({
             </div>
             <div className="mt-6 flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary disabled={saving} onClick={requestEditorClose}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button><Button secondary loading={saving} disabled={saving} onClick={() => void saveDraft(false)}><Save size={14} className="button-icon" aria-hidden="true" />{saving ? "Saving…" : "Save draft"}</Button><Button loading={saving} disabled={saving} onClick={() => void saveDraft(true)}><Send size={14} className="button-icon" aria-hidden="true" />{saving ? "Submitting…" : "Submit Request"}</Button></div>
           </section>
+          )}
+        </RecordPage>
+      ) : (
+    <Panel
+      title="Price Quotations"
+      detail={
+        isGeneralManager
+          ? "View approved and historical quotation records. Management approval actions are collected in the Approval Center."
+          : "Prepare a quotation from a lead, then submit it to the assigned Sales & Pricing Officer."
+      }
+      variant="page"
+      hideHeading
+      action={
+        canPrepare ? (
+          <Button onClick={() => openRecord(quotationFormPath())}>
+            <Plus size={14} /> Prepare Price Quotation
+          </Button>
+        ) : undefined
+      }
+    >
+      <div className="px-4 py-4 sm:px-5 lg:px-6">
+      <div className="mb-4">
+        <nav aria-label="Price quotation sections" className="app-tabs">
+          {quotationSectionTabs.map((tab) => {
+            const labels = { draft: "Draft", pending: "Pending Review", needs_revision: "Needs Revision", approved: "Approved" };
+            return <button key={tab} type="button" onClick={() => setQuotationTab(tab)} aria-current={quotationTab === tab ? "page" : undefined} className="app-tab">{labels[tab]} ({quotations.filter((quote) => text(quote.status) === tab).length})</button>;
+          })}
+        </nav>
+        <div className="flex flex-wrap items-center gap-2 border-b border-[#edf0f5] py-3">
+          <label className="relative min-w-0 flex-1 sm:min-w-56 sm:max-w-sm" htmlFor="price-quotation-search"><Search className="search-icon pointer-events-none absolute left-3 text-[#8b92a1]" size={15} /><span className="sr-only">Search quotations</span><input id="price-quotation-search" type="search" value={quotationQuery} onChange={(event) => setQuotationQuery(event.target.value)} placeholder="Search quotations" className="search-input w-full rounded-lg border border-[#d9e0e9] py-2 pl-9 pr-3 text-[12px] outline-none focus:border-[#c43b43]" /></label>
+          <label className="flex items-center gap-2 text-[12px] text-[#687386]"><span className="whitespace-nowrap">Month</span><input type="month" value={quotationMonth} onClick={(event) => event.currentTarget.showPicker?.()} onChange={(event) => setQuotationMonth(event.target.value)} className="min-h-9 rounded-lg border border-[#d9e0e9] bg-white px-2 text-[12px] text-[#202938] outline-none focus:border-[#c43b43]" /></label>
+          {!isProjectOfficerRole(role) && <><label className="sr-only" htmlFor="price-quotation-officer">Sales Officer</label><select id="price-quotation-officer" value={preparedByFilter} onChange={(event) => setPreparedByFilter(event.target.value)} className={`min-h-9 rounded-lg border border-[#d9e0e9] bg-white px-3 text-[12px] font-medium outline-none focus:border-[#c43b43] ${preparedByFilter === "all" ? "text-[#8b92a1]" : "text-[#202938]"}`}><option value="all">All Sales Officers</option>{quotationPreparers.map((officer) => <option key={officer.id} value={officer.id}>{officer.name}</option>)}</select></>}
+          {!quotationMonth && <span className="text-[11px] text-[#8b92a1]">All months</span>}
+          {(quotationQuery || quotationMonth !== quotationDefaultMonth || preparedByFilter !== "all") && <Button secondary onClick={() => { setQuotationQuery(""); setQuotationMonth(quotationDefaultMonth); setPreparedByFilter("all"); }}><Eraser size={14} className="button-icon" aria-hidden="true" />Clear filters</Button>}
         </div>
+      </div>
+      {filteredQuotations.length ? (
+        <>
+        <div className="modern-table-shell">
+        <Table
+          labels={quotationTableLabels}
+          minWidth={isProjectOfficerRole(role) ? 1120 : 1260}
+          className="!w-full"
+        >
+          {visibleQuotations.map((quote) => {
+            const lead = store.leads.find((item) => item.id === quote.lead_id);
+            const party = quotationParty(quote, store);
+            const preparedBy = preparedByName(quote);
+            const isLegacy = Boolean(quote.costing_source_id);
+            const canEditAsOrigin = canManageQuotationAsOrigin(quote);
+            const editable = canEditQuotation(quote);
+            const priceRevisionRequest = store.price_quotation_revision_requests.find(
+              (request) =>
+                request.quotation_id === quote.id &&
+                text(request.status) === "pending",
+            );
+            const illustrationCount =
+              store.price_quotation_illustrations.filter(
+                (illustration) => illustration.quotation_id === quote.id,
+              ).length +
+              store.quotation_items.filter(
+                (item) =>
+                  item.quotation_id === quote.id && Boolean(text(item.image_url, "")),
+              ).length;
+            return (
+              <tr key={text(quote.id)}>
+                <td className="px-5 py-3">{text(quote.quotation_no, "—")}</td>
+                <td className="px-5 py-3"><ProjectIdentity projectName={quote.project_name || lead?.project_name} clientName={party.clientName} companyName={party.companyName} className="block" projectClassName="font-medium" partyClassName="text-[10px] text-[var(--color-text-secondary)]" /></td>
+                {!isProjectOfficerRole(role) && <td className="px-5 py-3">{preparedBy}</td>}
+                <td className="px-5 py-3"><Status value={quote.status} /></td>
+                <td className="px-5 py-3">{priceRevisionRequest ? "Requested" : "—"}</td>
+                <td className="px-5 py-3">{text(quote.status) === "needs_revision" ? <NoteAction label="View revision note" tone="amber" onClick={() => setRevisionNoteQuote(quote)} /> : "—"}</td>
+                <td className="px-5 py-3">{text(quote.status) === "approved" ? day(quote.approved_at) : day(quote.submitted_at)}</td>
+                <td className="px-5 py-3"><TableActions><div className="flex items-center gap-1">
+                  {editable && canPrepare && (
+                    <ActionIcon label="Edit Price Quotation" onClick={() => openRecord(quotationFormPath(text(quote.id)))}><Pencil size={15} /></ActionIcon>
+                  )}
+                  {isProjectOfficerRole(role) && editable && (
+                    <ActionIcon label="Submit to Sales & Pricing Officer" tone="green" loading={saving} disabled={saving} onClick={() => void submit(quote)}><Send size={15} /></ActionIcon>
+                  )}
+                  {isProjectOfficerRole(role) && canEditAsOrigin && text(quote.status) === "pending" && (
+                    <ActionIcon label="Unsubmit and return to draft" tone="amber" loading={saving} disabled={saving} onClick={() => void unsubmit(quote)}><RotateCcw size={15} /></ActionIcon>
+                  )}
+                  {isProjectOfficerRole(role) && canEditAsOrigin && priceRevisionRequest && (
+                    <ActionIcon
+                      label="Unsubmit Price Quotation revision request"
+                      tone="amber"
+                      loading={saving}
+                      disabled={saving}
+                      confirm
+                      onClick={() => void unsubmitRevisionRequest(priceRevisionRequest)}
+                    >
+                      <RotateCcw size={15} />
+                    </ActionIcon>
+                  )}
+                  {canEditAsOrigin && !isLegacy && text(quote.status) === "approved" && (
+                    <ActionIcon label="Edit and resubmit Price Quotation" tone="amber" loading={saving} disabled={saving || Boolean(priceRevisionRequest)} onClick={() => void beginRevision(quote)}><RotateCcw size={15} /></ActionIcon>
+                  )}
+                  {canDeletePriceQuotation(quote) && (
+                    <ActionIcon
+                      label="Delete Price Quotation"
+                      tone="red"
+                      loading={saving}
+                      disabled={saving}
+                      confirm
+                      confirmationDescription={quote.costing_source_id
+                        ? "Delete this old quotation? Its costing, copies, mockups, invoices, payments, production jobs, schedules and requests will also be deleted. This cannot be undone."
+                        : "Delete this quotation? Its mockups, invoices, payments, production jobs, schedules and requests will also be deleted. This cannot be undone."}
+                      onClick={() => void deletePriceQuotation(quote)}
+                    >
+                      <Trash2 size={15} />
+                    </ActionIcon>
+                  )}
+                  {illustrationCount > 0 && <ActionIcon label="View quotation illustrations" confirm={false} onClick={() => setIllustrationQuote(quote)}><ImageIcon size={15} /></ActionIcon>}
+                  {text(quote.status) === "approved" && <ActionIcon label={isGeneralManager ? "View Internal Costing PDF" : "View Price Quotation PDF"} confirm={false} onClick={() => openPdf(quote)}><FileText size={15} /></ActionIcon>}
+                  {text(quote.status) === "approved" && <ActionIcon label={isGeneralManager ? "Print Internal Costing" : "Print Price Quotation"} confirm={false} onClick={() => openPdf(quote, true)}><Printer size={15} /></ActionIcon>}
+                </div></TableActions></td>
+              </tr>
+            );
+          })}
+        </Table>
+        </div>
+        <TablePagination
+          page={activeQuotationPage}
+          pageCount={quotationPageCount}
+          total={filteredQuotations.length}
+          onPageChange={setQuotationPage}
+          label="Price Quotations pagination"
+        />
+        </>
+      ) : <Empty>{quotations.length ? "No Price Quotations match the selected filters." : "No Price Quotations yet. Create one from a lead to begin."}</Empty>}
+      </div>
+    </Panel>
       )}
       {discardDialog}
       <NoteDialog
@@ -16805,8 +16967,7 @@ function PriceQuotationWorkspace({
         </div>
       )}
       {pdfQuote && <QuotationDocument quote={pdfQuote} store={store} close={() => { setPdfQuote(null); setPdfWindow(null); setPrintAfterOpen(false); }} onPdfError={(message) => { if (pdfWindow && !pdfWindow.closed) pdfWindow.close(); setPdfQuote(null); setPdfWindow(null); setPrintAfterOpen(false); notice(message); }} autoExportPdf pdfWindow={pdfWindow} printAfterOpen={printAfterOpen} hidden showInternalCosting={isGeneralManager} />}
-      {reviewing && <PriceQuotationReview quotation={reviewing} store={store} saving={saving} showInternalMarkups={isGeneralManager} allowPrintingComputations={role === "sales_pricing_officer"} close={() => setReviewing(null)} notice={notice} reload={reload} />}
-    </Panel>
+    </>
   );
 }
 
@@ -17782,7 +17943,7 @@ function PriceQuotationReviewContent({
       </section>
       {!finalApproval && <label className="block text-[12px] font-medium text-[#202938]">Note to General Manager (optional)<textarea rows={4} value={submissionNote} onChange={(event) => setSubmissionNote(event.target.value)} placeholder="Add explanations or exceptions. Enter prices in the Approved Selling Price / Unit fields above." className="input mt-1 min-h-[96px] resize-y" /></label>}
       </fieldset>
-      <div className="flex justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Close</Button>{!readOnly && !pricingRevision && <Button secondary loading={saving || working || costingsLoading} disabled={saving || working || costingsLoading} onClick={() => setRevisionDialogOpen(true)}><RotateCcw size={14} /> Request Revision</Button>}{!readOnly && <Button tone="green" loading={saving || working || costingsLoading} disabled={saving || working || costingsLoading} onClick={() => void review("approved")}><Check size={14} /> {pricingRevision ? `Resubmit ${documentLabel} to General Manager` : finalApproval ? `Approve ${documentLabel}` : `Submit ${documentLabel} to General Manager`}</Button>}</div>
+      {!readOnly && <div className="flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary disabled={saving || working} onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>{!pricingRevision && <Button secondary loading={saving || working || costingsLoading} disabled={saving || working || costingsLoading} onClick={() => setRevisionDialogOpen(true)}><RotateCcw size={14} /> Request Revision</Button>}<Button tone="green" loading={saving || working || costingsLoading} disabled={saving || working || costingsLoading} onClick={() => void review("approved")}><Check size={14} /> {pricingRevision ? `Resubmit ${documentLabel} to General Manager` : finalApproval ? `Approve ${documentLabel}` : `Submit ${documentLabel} to General Manager`}</Button></div>}
       <RevisionRequestDialog
         open={revisionDialogOpen}
         documentLabel={documentLabel}
@@ -17811,6 +17972,8 @@ function PriceQuotationReview({
   showInternalMarkups = finalApproval,
   allowPrintingComputations = false,
   readOnly = false,
+  recordPath,
+  backLabel,
 }: {
   quotation: Row;
   store: Store;
@@ -17822,7 +17985,16 @@ function PriceQuotationReview({
   showInternalMarkups?: boolean;
   allowPrintingComputations?: boolean;
   readOnly?: boolean;
+  recordPath: string | null;
+  backLabel: string;
 }) {
+  const { formRef, rememberStart, requestClose, forgetEntries, discardDialog } = useDiscardGuard<HTMLDivElement>(close, true);
+  /** Leaves the decided quotation, unless the user already went to another page. */
+  const leaveSaved = () => {
+    if (window.location.pathname !== recordPath) return;
+    forgetEntries();
+    close();
+  };
   const pricingRevision = !finalApproval && isPricingOfficerRevision(quotation);
   const documentLabel = text(quotation.quotation_source, "") === "lead_costing_printing" ? "Printing Quotation" : "Price Quotation";
   const commissionAssignmentVisible = Boolean(text(quotation.commission_handling_mode, ""));
@@ -17840,22 +18012,24 @@ function PriceQuotationReview({
     (setting) => text(setting.organization_id) === text(quotation.organization_id),
   );
   const [fetchedPricingDefaultSettings, setFetchedPricingDefaultSettings] = useState<Row | undefined>();
+  // The costing uses these settings, so it loads after them and only once.
+  const [settingsChecked, setSettingsChecked] = useState(!text(quotation.organization_id));
   const activePricingDefaultSettings = fetchedPricingDefaultSettings ?? pricingDefaultSettings;
   const defaultPricingDefaults = useMemo(
     () => pricingMarkupDefaults(activePricingDefaultSettings?.pricing_markup_defaults, activePricingDefaultSettings),
     [activePricingDefaultSettings],
   );
-  const lines = useMemo(
-    () => quotationItemsForQuote(store.quotation_items, quotation.id),
-    [quotation.id, store.quotation_items],
-  );
+  // Reading the same products again must not reload the costing over what is typed.
+  const linesText = JSON.stringify(quotationItemsForQuote(store.quotation_items, quotation.id));
+  const lines = useMemo(() => JSON.parse(linesText) as Row[], [linesText]);
   const configuredVatRate = text(
     defaultPricingDefaults.find((definition) => definition.purpose === "vat")?.value,
     "0",
   );
   const quotationVatSnapshot = quotation.vat_rate_snapshot;
+  const usesSavedVatRate = text(quotation.status, "") === "approved" || readOnly;
   const initialVatRate = () => {
-    if (text(quotation.status, "") === "approved" || readOnly) {
+    if (usesSavedVatRate) {
       return text(quotationVatSnapshot ?? quotationVatRate(quotation), "0");
     }
     return configuredVatRate;
@@ -18022,16 +18196,28 @@ function PriceQuotationReview({
     )
       .then(({ data, error }) => {
         if (!active || error) return;
-        setFetchedPricingDefaultSettings((data ?? {}) as Row);
+        const settings = (data ?? {}) as Row;
+        setFetchedPricingDefaultSettings(settings);
+        // Nothing can be typed yet, so the current rate replaces the first guess.
+        if (!usesSavedVatRate) {
+          setVatRate(text(
+            pricingMarkupDefaults(settings.pricing_markup_defaults, settings)
+              .find((definition) => definition.purpose === "vat")?.value,
+            "0",
+          ));
+        }
         if (useLatestBankDefault && !bankDetailsTouched.current && data?.default_bank_details !== undefined) {
           setBankDetails(quotationBankDetails(data.default_bank_details));
         }
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setSettingsChecked(true);
+      });
     return () => {
       active = false;
     };
-  }, [quotation.organization_id, useLatestBankDefault]);
+  }, [quotation.organization_id, useLatestBankDefault, usesSavedVatRate]);
   const [revisionNote, setRevisionNote] = useState("");
   const [submissionNote, setSubmissionNote] = useState(() => text(quotation.pricing_submission_note, ""));
   const [working, setWorking] = useState(false);
@@ -18088,6 +18274,7 @@ function PriceQuotationReview({
       : savedCostings;
   });
   useEffect(() => {
+    if (!settingsChecked) return;
     let active = true;
     setProductCostingsLoading(true);
     setProductCostingsError("");
@@ -18153,7 +18340,7 @@ function PriceQuotationReview({
     return () => {
       active = false;
     };
-  }, [defaultPricingDefaults, lines, productCostingsLoadAttempt, quotation.id, quotation.organization_id, useCurrentGmMarkups]);
+  }, [defaultPricingDefaults, lines, productCostingsLoadAttempt, quotation.id, quotation.organization_id, settingsChecked, useCurrentGmMarkups]);
   const [galleryIllustrations, setGalleryIllustrations] = useState<Row[]>(() =>
     store.price_quotation_illustrations.filter(
       (illustration) => illustration.quotation_id === illustrationQuotationId,
@@ -18429,7 +18616,7 @@ function PriceQuotationReview({
       notice(error.message);
       return false;
     }
-    close();
+    leaveSaved();
     notice(decision === "approved" ? (finalApproval ? `${documentLabel} approved.` : pricingRevision ? `${documentLabel} resubmitted to the General Manager.` : `${documentLabel} submitted to the General Manager.`) : `${documentLabel} returned for revision.`);
     await reload();
     return true;
@@ -18440,19 +18627,14 @@ function PriceQuotationReview({
       setWorking(false);
     }
   };
-  /*
-  return <div className="fixed inset-0 z-50 overflow-y-auto bg-[#151922]/35 p-4"><section className="mx-auto my-4 w-full max-w-4xl rounded-[14px] border border-[#d9e0e9] bg-white p-5 shadow-xl"><div className="flex items-start justify-between gap-4 border-b border-[#edf0f5] pb-4"><div><h2 className="text-[17px] font-semibold text-[#202938]">Review Price Quotation</h2><p className="mt-1 text-[12px] text-[#687386]">{text(quotation.quotation_no)} - {text(quotation.client_name)} - Enter selling prices before approval.</p></div><button type="button" onClick={close} aria-label="Close review" className="grid size-8 place-items-center rounded-md text-[#8a95a6] hover:bg-[#f0f3f7]"><X size={18} /></button></div><PriceQuotationReviewContent lines={lines} prices={prices} setPrices={setPrices} subtotal={subtotal} vatRate={vatRate} setVatRate={setVatRate} tax={tax} shipping={shipping} setShipping={setShipping} total={total} terms={terms} setTerms={setTerms} bankDetails={bankDetails} setBankDetails={setBankDetails} revisionNote={revisionNote} setRevisionNote={setRevisionNote} close={close} saving={saving} working={working} review={review} /></section></div>;
-  return <div className="fixed inset-0 z-50 overflow-y-auto bg-[#151922]/35 p-4"><section className="mx-auto my-4 w-full max-w-6xl rounded-[14px] border border-[#d9e0e9] bg-white p-5 shadow-xl"><div className="flex items-start justify-between gap-4 border-b border-[#edf0f5] pb-4"><div><h2 className="text-[17px] font-semibold text-[#202938]">Review Price Quotation</h2><p className="mt-1 text-[12px] text-[#687386]">{text(quotation.quotation_no)} · {text(quotation.client_name)} · Enter selling prices before approval.</p></div><button type="button" onClick={close} aria-label="Close review" className="grid size-8 place-items-center rounded-md text-[#8a95a6] hover:bg-[#f0f3f7]"><X size={18} /></button></div><div className="mt-5 grid gap-5 lg:grid-cols-[1.45fr_.75fr]"><div><Table labels={["Item", "Description", "Quantity", "Selling Price / Unit", "Amount"]}>{lines.map((line, index) => { const price = n(prices[text(line.id)]); return <tr key={text(line.id)}><td className="px-4 py-3 text-center">{index + 1}</td><td className="px-4 py-3 font-medium">{text(line.description)}</td><td className="px-4 py-3 text-center">{n(line.quantity)}</td><td className="px-4 py-2"><input aria-label={`Selling price for ${text(line.description)}`} type="number" min="0" step="any" value={prices[text(line.id)] ?? ""} onChange={(event) => setPrices((current) => ({ ...current, [text(line.id)]: event.target.value }))} className="input mt-0 text-right" /></td><td className="px-4 py-3 text-right font-semibold">{peso.format(n(line.quantity) * price)}</td></tr>; })}</Table><section className="mt-5 rounded-xl border border-[#e1e6ee] p-4"><div className="flex items-center justify-between"><h3 className="text-[14px] font-semibold">Terms and Conditions</h3><Button secondary onClick={() => setTerms((current) => [...current, ""])}><Plus size={13} /> Add term</Button></div><div className="mt-3 space-y-2">{terms.map((term, index) => <div key={`${index}-${term}`} className="flex gap-2"><span className="pt-2 text-[12px] text-[#7d8797]">{index + 1}.</span><input value={term} onChange={(event) => setTerms((current) => current.map((value, itemIndex) => itemIndex === index ? titleCaseEntry(event.target.value, "term") : value))} className="input mt-0 flex-1" /><button type="button" aria-label={`Remove term ${index + 1}`} onClick={() => setTerms((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="grid size-9 place-items-center rounded text-[#8a95a6] hover:bg-[#fff1f1] hover:text-[#b42318]"><Trash2 size={15} /></button></div>)}</div></section><section className="mt-4 rounded-xl border border-[#e1e6ee] p-4"><div className="flex items-center justify-between"><h3 className="text-[14px] font-semibold">Bank Details</h3><Button secondary onClick={() => setBankDetails((current) => [...current, { bank_name: "", account_name: "", account_number: "" }])}><Plus size={13} /> Add bank</Button></div><div className="mt-3 space-y-2">{bankDetails.map((bank, index) => <div key={index} className="grid gap-2 sm:grid-cols-[.8fr_1fr_1fr_auto]"><input aria-label={`Bank ${index + 1} name`} value={bank.bank_name} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, bank_name: event.target.value } : value))} placeholder="Bank" className="input mt-0" /><input aria-label={`Bank ${index + 1} account name`} value={bank.account_name} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, account_name: event.target.value } : value))} placeholder="Account name" className="input mt-0" /><input aria-label={`Bank ${index + 1} account number`} value={bank.account_number} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, account_number: event.target.value } : value))} placeholder="Account number" className="input mt-0" /><button type="button" aria-label={`Remove bank ${index + 1}`} onClick={() => setBankDetails((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="grid size-9 place-items-center rounded text-[#8a95a6] hover:bg-[#fff1f1] hover:text-[#b42318]"><Trash2 size={15} /></button></div>)}</div></section><label className="mt-4 block text-[12px] font-medium text-[#202938]">Revision note<textarea rows={3} value={revisionNote} onChange={(event) => setRevisionNote(titleCaseEntry(event.target.value, "revision_note"))} placeholder="Required only when returning for revision" className="input mt-1 min-h-[78px] resize-y" /></label></div><aside><section className="overflow-hidden rounded-xl border border-[#e1e6ee]"><div className="border-b border-[#edf0f5] px-4 py-3"><h3 className="text-[14px] font-semibold">Quotation Total</h3></div><Table labels={["Category", "Amount"]} minWidth={0}><tr><td className="px-4 py-3">Subtotal</td><td className="px-4 py-3 text-right font-medium">{peso.format(subtotal)}</td></tr><tr><td className="px-4 py-2">Tax <input aria-label="Tax percentage" type="number" min="0" step="any" value={vatRate} onChange={(event) => setVatRate(event.target.value)} className="input ml-2 mt-0 w-20 px-2 py-1 text-right" />%</td><td className="px-4 py-3 text-right">{peso.format(tax)}</td></tr><tr><td className="px-4 py-2">Shipping / Handling</td><td className="px-4 py-2"><input aria-label="Shipping and handling" type="number" min="0" step="any" value={shipping} onChange={(event) => setShipping(event.target.value)} className="input mt-0 text-right" /></td></tr><tr className="bg-[#eff7f1] text-[15px] font-bold text-[#176b40]"><td className="px-4 py-3">Total</td><td className="px-4 py-3 text-right">{peso.format(total)}</td></tr></Table></section></aside></div><div className="mt-6 flex justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary onClick={close}>Close</Button><Button secondary loading={saving || working} disabled={saving || working} onClick={() => void review("needs_revision")}><RotateCcw size={14} /> Return for revision</Button><Button tone="green" loading={saving || working} disabled={saving || working} onClick={() => void review("approved")}><Check size={14} /> Approve Price Quotation</Button></div></section></div>;
-  */
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden bg-[#151922]/35 p-4">
-      <section className="mx-auto my-4 modal-size-data w-full rounded-[14px] border border-[#d9e0e9] bg-white p-5 shadow-xl">
+    <RecordPage backLabel={backLabel} onBack={requestClose}>
+      <section className="p-4 sm:p-5">
         <div className="flex items-start justify-between gap-4 border-b border-[#edf0f5] pb-4">
           <div>
             <h2 className="text-[17px] font-semibold text-[#202938]">{readOnly ? "View" : "Review"} {documentLabel}</h2>
             <p className="mt-1 text-[12px] text-[#687386]">{text(quotation.quotation_no)} - {text(quotation.client_name)} - {readOnly ? "Read-only costing computation." : pricingRevision ? "Address the General Manager's instructions and resubmit." : finalApproval ? "Finalize approval." : `Complete pricing and submit ${documentLabel} to the General Manager.`}</p>
           </div>
-          <button type="button" onClick={close} aria-label="Close review" className="grid size-8 shrink-0 place-items-center rounded-md text-[#8a95a6] hover:bg-[#f0f3f7]"><X size={18} /></button>
         </div>
         {productCostingsLoading ? (
           <LoadingState variant="section" label="Loading quotation costing data..." className="mt-5" />
@@ -18463,7 +18645,7 @@ function PriceQuotationReview({
               <Button secondary onClick={() => setProductCostingsLoadAttempt((current) => current + 1)}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry loading</Button>
             </div>
           </div>
-        ) : <PriceQuotationReviewContent
+        ) : <div ref={formRef} onPointerDownCapture={rememberStart} onKeyDownCapture={rememberStart} onClickCapture={rememberStart}><PriceQuotationReviewContent
           lines={lines}
           projectName={text(quotation.project_name, "")}
           projectType={text(quotation.project_types, "")}
@@ -18497,7 +18679,7 @@ function PriceQuotationReview({
           setRevisionNote={setRevisionNote}
           submissionNote={submissionNote}
           setSubmissionNote={setSubmissionNote}
-          close={close}
+          close={requestClose}
           saving={saving}
           working={working}
           costingsLoading={productCostingsLoading}
@@ -18526,9 +18708,10 @@ function PriceQuotationReview({
           onCommissionCoWorkerChange={setCommissionCoWorkerUserId}
           onCommissionSplitOptionChange={setCommissionSplitOption}
           readOnly={readOnly}
-        />}
+        /></div>}
       </section>
-    </div>
+      {discardDialog}
+    </RecordPage>
   );
 }
 
@@ -18539,6 +18722,7 @@ function GeneralManagerCostingReview({
   saving,
   close,
   decide,
+  recordPath,
 }: {
   quotation: Row;
   store: Store;
@@ -18549,8 +18733,17 @@ function GeneralManagerCostingReview({
     status: "approved" | "needs_revision",
     changes?: Record<string, unknown>,
     revisionNote?: string,
+    onSaved?: () => void,
   ) => void;
+  recordPath: string | null;
 }) {
+  const { formRef, rememberStart, requestClose, forgetEntries, discardDialog } = useDiscardGuard<HTMLDivElement>(close, true);
+  /** Leaves the decided costing, unless the user already went to another page. */
+  const leaveSaved = () => {
+    if (window.location.pathname !== recordPath) return;
+    forgetEntries();
+    close();
+  };
   const [rates, setRates] = useState({
     profit_margin_rate: text(quotation.profit_margin_rate, "75"),
     overhead_rate: text(quotation.overhead_rate, "0"),
@@ -18649,14 +18842,13 @@ function GeneralManagerCostingReview({
     { key: "vat_rate", label: "VAT", amount: vat },
   ];
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-[#151922]/35 p-4">
-      <section className="mx-auto my-4 w-full max-w-6xl rounded-[14px] border border-[#d9e0e9] bg-white p-5 shadow-xl">
+    <RecordPage backLabel="Approvals" onBack={requestClose}>
+      <div ref={formRef} onPointerDownCapture={rememberStart} onKeyDownCapture={rememberStart} onClickCapture={rememberStart} className="p-4 sm:p-5">
         <div className="flex items-start justify-between gap-4 border-b border-[#edf0f5] pb-4">
           <div>
             <h2 className="text-[17px] font-semibold text-[#202938]">Review Costing Breakdown</h2>
             <p className="mt-1 text-[12px] text-[#687386]">{text(quotation.quotation_no)} · {text(quotation.client_name, text(quotation.project_name))} · Submitted by {officer}</p>
           </div>
-          <button type="button" onClick={close} aria-label="Close review" className="grid size-8 place-items-center rounded-md text-[#8a95a6] transition-colors hover:bg-[#f0f3f7] hover:text-[#202938]"><X size={18} /></button>
         </div>
         {/* Keep the costing table and the editable GM markup table in one vertical review flow. */}
         <div className="mt-5 grid grid-cols-1 gap-0">
@@ -18792,12 +18984,13 @@ function GeneralManagerCostingReview({
           </aside>
         </div>
         <div className="mt-6 flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4">
-          <Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Close</Button>
-          <Button secondary loading={saving} disabled={saving} onClick={() => decide("needs_revision", changes, revisionNote)}><RotateCcw size={14} /> Return for revision</Button>
-          <Button tone="green" loading={saving} disabled={saving} onClick={() => decide("approved", changes)}><Check size={14} /> Approve & Create Price Quotation</Button>
+          <Button secondary disabled={saving} onClick={requestClose}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
+          <Button secondary loading={saving} disabled={saving} onClick={() => decide("needs_revision", changes, revisionNote, leaveSaved)}><RotateCcw size={14} /> Return for revision</Button>
+          <Button tone="green" loading={saving} disabled={saving} onClick={() => decide("approved", changes, "", leaveSaved)}><Check size={14} /> Approve & Create Price Quotation</Button>
         </div>
-      </section>
-    </div>
+      </div>
+      {discardDialog}
+    </RecordPage>
   );
 }
 
@@ -19462,6 +19655,11 @@ function Submissions({
   notice,
   productionOnly = false,
   canReviewProductionEdits = false,
+  recordPath,
+  openRecord,
+  closeRecord,
+  refreshing,
+  detailsLoaded,
 }: {
   store: Store;
   orgId: string;
@@ -19469,13 +19667,11 @@ function Submissions({
   notice: (message: string) => void;
   productionOnly?: boolean;
   canReviewProductionEdits?: boolean;
-}) {
+} & QuotationNavigation) {
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [selected, setSelected] = useState<Row | null>(null);
   const [tab, setTab] = useState<ApprovalCenterTab>("all");
   const [selectedProjectEdit, setSelectedProjectEdit] = useState<Row | null>(null);
   const [selectedLeadChange, setSelectedLeadChange] = useState<Row | null>(null);
-  const [selectedPriceQuotation, setSelectedPriceQuotation] = useState<Row | null>(null);
   const [submissionNoteQuotation, setSubmissionNoteQuotation] = useState<Row | null>(null);
   const [pdfQuote, setPdfQuote] = useState<Row | null>(null);
   const [pdfWindow, setPdfWindow] = useState<Window | null>(null);
@@ -19561,6 +19757,14 @@ function Submissions({
       text(quotation.status) === "pending" &&
       text(quotation.document_type) === "costing_breakdown",
   ).sort(newestActivityFirst);
+  const reviewId = quotationRecord(recordPath)?.quotationId ?? null;
+  const reviewedQuotation = useOpenedQuotation(
+    reviewId,
+    productionOnly || !detailsLoaded
+      ? undefined
+      : [...pendingPriceQuotations, ...pendingCostings].find((quotation) => quotation.id === reviewId),
+    refreshing,
+  );
   const pendingApprovalRequests = store.approval_requests.filter(
     (request) =>
       text(request.status) === "pending" &&
@@ -19577,6 +19781,7 @@ function Submissions({
     status: "approved" | "needs_revision",
     reviewChanges: Record<string, unknown> = {},
     revisionNote = "",
+    onSaved?: () => void,
   ) => {
     if (!quotation.id) return;
     setSavingId(quotation.id);
@@ -19619,7 +19824,7 @@ function Submissions({
         p_pdc_term_days: pdcTermDays,
       });
       if (error) return notice(error.message);
-      setSelected(null);
+      onSaved?.();
       const hasLinkedPriceQuotation = store.quotations.some(
         (item) =>
           item.costing_source_id === quotation.id &&
@@ -20151,7 +20356,7 @@ function Submissions({
           p_quotation_id: text(quotation.id),
         });
       },
-      review: () => setSelectedPriceQuotation(quotation),
+      review: () => openRecord(quotationReviewPath("Approvals", text(quotation.id))),
     })),
     ...visiblePendingPriceQuotationRevisions.map((request): ApprovalQueueItem => {
       const quotation = store.quotations.find((item) => item.id === request.quotation_id);
@@ -20192,7 +20397,7 @@ function Submissions({
       requester: officerName(quotation),
       submittedAt: quotation.submitted_at,
       selectable: false,
-      review: () => setSelected(quotation),
+      review: () => openRecord(quotationReviewPath("Approvals", text(quotation.id))),
     })),
     ...visiblePendingQuotationRevisions.map((request): ApprovalQueueItem => {
       const costing = store.quotations.find((item) => item.id === request.costing_id);
@@ -20563,6 +20768,8 @@ function Submissions({
     </div>
   );
   return (
+    <>
+    <div hidden={Boolean(reviewId)}>
     <Panel
       title={productionOnly ? "Production Approval Center" : "Management Approval Center"}
       detail={
@@ -20726,27 +20933,6 @@ function Submissions({
           }}
         />
       )}
-      {selected && (
-        <GeneralManagerCostingReview
-          quotation={selected}
-          store={store}
-          officer={officerName(selected)}
-          saving={savingId === selected.id}
-          close={() => setSelected(null)}
-          decide={(status, changes, revisionNote) => void decide(selected, status, changes, revisionNote)}
-        />
-      )}
-      {selectedPriceQuotation && (
-        <PriceQuotationReview
-          quotation={selectedPriceQuotation}
-          store={store}
-          saving={savingId === selectedPriceQuotation.id}
-          finalApproval
-          close={() => setSelectedPriceQuotation(null)}
-          notice={notice}
-          reload={reload}
-        />
-      )}
       {selectedProjectEdit && (
         <ProjectEditRequestReview
           request={selectedProjectEdit}
@@ -20775,6 +20961,35 @@ function Submissions({
       )}
       {pdfQuote && <QuotationDocument quote={pdfQuote} store={store} close={() => { setPdfQuote(null); setPdfWindow(null); setPrintAfterOpen(false); }} onPdfError={(message) => { if (pdfWindow && !pdfWindow.closed) pdfWindow.close(); setPdfQuote(null); setPdfWindow(null); setPrintAfterOpen(false); notice(message); }} autoExportPdf pdfWindow={pdfWindow} printAfterOpen={printAfterOpen} hidden showInternalCosting={!productionOnly} />}
     </Panel>
+    </div>
+    {reviewId && (!reviewedQuotation ? (
+      <QuotationUnavailable backLabel="Approvals" close={() => closeRecord(APPROVALS_PATH)} loading={refreshing} />
+    ) : text(reviewedQuotation.document_type) === "costing_breakdown" ? (
+      <GeneralManagerCostingReview
+        key={reviewId}
+        quotation={reviewedQuotation}
+        store={store}
+        officer={officerName(reviewedQuotation)}
+        saving={savingId === reviewId}
+        recordPath={recordPath}
+        close={() => closeRecord(APPROVALS_PATH)}
+        decide={(status, changes, revisionNote, onSaved) => void decide(reviewedQuotation, status, changes, revisionNote, onSaved)}
+      />
+    ) : (
+      <PriceQuotationReview
+        key={reviewId}
+        quotation={reviewedQuotation}
+        store={store}
+        saving={savingId === reviewId}
+        finalApproval
+        recordPath={recordPath}
+        backLabel="Approvals"
+        close={() => closeRecord(APPROVALS_PATH)}
+        notice={notice}
+        reload={reload}
+      />
+    ))}
+    </>
   );
 }
 
@@ -29368,6 +29583,8 @@ export function HuswellWorkspace({
   const tableRequestIds = useRef(new Map<TableName, number>());
   const loadingRequestVersion = useRef(0);
   const loadedTables = useRef(new Set<TableName>());
+  // Quotation rows can arrive before their products and pictures.
+  const [quotationDetailsLoaded, setQuotationDetailsLoaded] = useState(false);
   const initialViewLoaded = useRef(false);
   const pendingRealtimeTables = useRef(new Set<TableName>());
   const [sidebarQueueCounts, setSidebarQueueCounts] = useState<SidebarQueueCounts | null>(null);
@@ -29706,13 +29923,18 @@ export function HuswellWorkspace({
       if (freshResults.length) {
         const successfulResults = freshResults.filter((result) => !result.result.error);
         successfulResults.forEach((result) => loadedTables.current.add(result.table));
-        const updateStore = () => setStore((current) => {
-          const next = { ...current };
-          successfulResults.forEach((result) => {
-            next[result.table] = (result.result.data ?? []) as Row[];
+        const updateStore = () => {
+          setStore((current) => {
+            const next = { ...current };
+            successfulResults.forEach((result) => {
+              next[result.table] = (result.result.data ?? []) as Row[];
+            });
+            return next;
           });
-          return next;
-        });
+          setQuotationDetailsLoaded(
+            loadedTables.current.has("quotation_items") && loadedTables.current.has("price_quotation_illustrations"),
+          );
+        };
         if (hideLoading) updateStore();
         else startTransition(updateStore);
       }
@@ -29743,13 +29965,14 @@ export function HuswellWorkspace({
           applyResults(backgroundResults);
         } finally {
           backgroundActivityCount.current = Math.max(0, backgroundActivityCount.current - 1);
-          if (backgroundActivityCount.current === 0) setBackgroundLoading(false);
+          if (backgroundActivityCount.current === 0) startTransition(() => setBackgroundLoading(false));
         }
       }
     } finally {
       if (foregroundRefresh) {
         refreshActivityCount.current = Math.max(0, refreshActivityCount.current - 1);
-        if (refreshActivityCount.current === 0) setRefreshing(false);
+        // Ends together with the refreshed rows, which also show in a transition.
+        if (refreshActivityCount.current === 0) startTransition(() => setRefreshing(false));
       }
     }
   }, [fetchTable, productionApprovalEnabled, role]);
@@ -30456,6 +30679,12 @@ export function HuswellWorkspace({
         reload={reload}
         notice={setMessage}
         role={role}
+        recordView="Quotation Costing Overview"
+        recordPath={recordPath}
+        openRecord={openRecord}
+        closeRecord={closeRecord}
+        refreshing={refreshing || backgroundLoading}
+        detailsLoaded={quotationDetailsLoaded}
       />
     ) : active === "Letter Request" ? (
       <LetterRequestWorkspace
@@ -30488,6 +30717,11 @@ export function HuswellWorkspace({
         currentUserId={currentUserId}
         currentUserLoaded={currentUserLoaded}
         loadTables={loadTables}
+        recordPath={recordPath}
+        openRecord={openRecord}
+        closeRecord={closeRecord}
+        refreshing={refreshing || backgroundLoading}
+        detailsLoaded={quotationDetailsLoaded}
       />
     ) : active === "Price Quotations" ? (
         <PriceQuotationWorkspace
@@ -30497,6 +30731,11 @@ export function HuswellWorkspace({
           notice={setMessage}
           role={role}
           profileName={profileName}
+          recordPath={recordPath}
+          openRecord={openRecord}
+          closeRecord={closeRecord}
+          refreshing={refreshing || backgroundLoading}
+          detailsLoaded={quotationDetailsLoaded}
         />
     ) : active === "Leads" &&
       activeLeadWorkspaceMode === "endorsed_leads" &&
@@ -30700,6 +30939,11 @@ export function HuswellWorkspace({
         notice={setMessage}
         productionOnly={productionApprovalOnly}
         canReviewProductionEdits={role === "admin"}
+        recordPath={recordPath}
+        openRecord={openRecord}
+        closeRecord={closeRecord}
+        refreshing={refreshing || backgroundLoading}
+        detailsLoaded={quotationDetailsLoaded}
       />
     ) : active === "Payment Monitoring" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="projects" />
@@ -31093,7 +31337,7 @@ export function HuswellWorkspace({
             )}
           </div>
         </header>
-        <div className={`workspace-content ${(["Projects", "Price Quotations", "Price Quotation Review", "Approvals", "Payment Monitoring", "Payment Reviews", "Announcements", "Policy"].includes(active)) ? "p-0" : "p-2 sm:p-3 lg:p-4"}`}>
+        <div className={`workspace-content ${(["Projects", "Price Quotations", "Price Quotation Review", "Approvals", "Payment Monitoring", "Payment Reviews", "Announcements", "Policy"].includes(active)) && !recordPath ? "p-0" : "p-2 sm:p-3 lg:p-4"}`}>
           {message && <NotificationDialog message={message} close={() => setMessage(null)} />}
           {content}
         </div>

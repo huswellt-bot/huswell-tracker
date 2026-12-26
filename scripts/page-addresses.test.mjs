@@ -12,6 +12,10 @@ import {
   payrollRecordPath,
   productionRecord,
   productionRecordPath,
+  quotationCostingPath,
+  quotationFormPath,
+  quotationRecord,
+  quotationReviewPath,
   safeReturnPath,
   savedHistoryIndex,
   savedPreviousPath,
@@ -110,9 +114,13 @@ test("a malformed record address opens nothing", () => {
     `/bm-payroll/${job}/x`, `/leads/${job}`,
     "/project-monitoring/1", `/project-monitoring/${job}/x`, `/funds/${job}`, "/funds/nope",
     "/finance-requests/pay-box-maker", "/finance-approval/request-working-funds", "/funds/pay-box-maker/",
+    "/price-quotations/edit", `/price-quotations/${job}`, `/price-quotations/${job}/new`, "/price-quotations/new/edit",
+    "/quotation-review/1", `/quotation-review/${job}/edit`, `/quotation-costing/${job}/costing`,
+    "/approvals/quotation", `/approvals/${job}`, `/approvals/quotation/${job}/x`,
   ]) {
     assert.equal(workspacePageView(path), undefined, path);
     assert.equal(productionRecord(path), null, path);
+    assert.equal(quotationRecord(path), null, path);
     assert.equal(safeReturnPath(path), "/", path);
   }
 });
@@ -164,6 +172,59 @@ test("a Finance popup does not open another popup", () => {
   assert.doesNotMatch(finance, /categoryEditor \? <Modal/);
   const openReceiptForm = finance.slice(finance.indexOf("const openReceiptForm"), finance.indexOf("const cancelEntry"));
   assert.match(openReceiptForm, /setSelectedTransaction\(null\)/);
+});
+
+test("a quotation has its own address and returns to the page it was opened from", () => {
+  for (const [path, view, record] of [
+    [quotationFormPath(), "Price Quotations", { quotationId: null, mode: "new", parentPath: "/price-quotations" }],
+    [quotationFormPath(job), "Price Quotations", { quotationId: job, mode: "edit", parentPath: "/price-quotations" }],
+    [quotationReviewPath("Price Quotation Review", job), "Price Quotation Review", { quotationId: job, mode: "review", parentPath: "/quotation-review" }],
+    [quotationReviewPath("Approvals", job), "Approvals", { quotationId: job, mode: "review", parentPath: "/approvals" }],
+    [quotationCostingPath("Quotation Costing Overview", job), "Quotation Costing Overview", { quotationId: job, mode: "costing", parentPath: "/quotation-costing" }],
+    [quotationCostingPath("Price Quotation Review", job), "Price Quotation Review", { quotationId: job, mode: "costing", parentPath: "/quotation-review" }],
+  ]) {
+    assert.deepEqual(quotationRecord(path), record);
+    assert.equal(workspacePageView(path), view);
+    assert.equal(isRecordPath(path), true);
+    assert.equal(safeReturnPath(path), path);
+  }
+  for (const path of [null, "/price-quotations", "/approvals", "/quotation-review"]) assert.equal(quotationRecord(path), null);
+});
+
+const between = (start, end) => workspace.slice(workspace.indexOf(start), workspace.indexOf(end)).replace(/\/\*[\s\S]*?\*\//g, "");
+
+test("quotation screens are pages that warn before losing entries", () => {
+  const editorScreen = between("function PriceQuotationWorkspace(", "function PriceQuotationReviewContentLegacy(");
+  assert.match(editorScreen, /<RecordPage[\s\S]*ref=\{editorRef\}/);
+  assert.doesNotMatch(editorScreen, /overflow-y-auto bg-/);
+  const review = between("function PriceQuotationReview({", "function GeneralManagerCostingReview(");
+  const costing = between("function GeneralManagerCostingReview(", "function SubmissionReview(");
+  for (const screen of [review, costing]) {
+    assert.match(screen, /<RecordPage/);
+    assert.match(screen, /ref=\{formRef\}/);
+    assert.match(screen, /window\.location\.pathname !== recordPath/);
+    assert.doesNotMatch(screen, /fixed inset-0/);
+  }
+});
+
+test("a refresh in the background does not reload a costing that did not change", () => {
+  const review = between("function PriceQuotationReview({", "function GeneralManagerCostingReview(");
+  assert.match(review, /JSON\.stringify\(quotationItemsForQuote\(store\.quotation_items, quotation\.id\)\)/);
+});
+
+test("a costing under review loads once, after the settings it uses", () => {
+  const review = between("function PriceQuotationReview({", "function GeneralManagerCostingReview(");
+  assert.match(review, /if \(!settingsChecked\) return;\s*let active = true;\s*setProductCostingsLoading\(true\)/);
+});
+
+test("a quotation form is filled only after its products and pictures have loaded", () => {
+  assert.match(workspace, /record\?\.quotationId && detailsLoaded/);
+  assert.match(workspace, /loadedTables\.current\.has\("quotation_items"\) && loadedTables\.current\.has\("price_quotation_illustrations"\)/);
+});
+
+test("only the production approver's own queue is open to them in Approvals", () => {
+  const approvals = between("function Submissions({", "function Production({");
+  assert.match(approvals, /productionOnly \|\| !detailsLoaded\s*\? undefined/);
 });
 
 test("a history entry remembers where the user came from", () => {
