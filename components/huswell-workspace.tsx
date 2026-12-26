@@ -4,6 +4,7 @@
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { HEADER_ACTIONS_ID, HeaderActions, HeaderActionsPortal } from "@/components/ui/header-actions";
 import { RequiredMark } from "@/components/ui/required-mark";
+import { RecordPage, type RecordNavigation } from "@/components/ui/record-page";
 import { findUnsavedForm, useDiscardGuard } from "@/components/ui/use-discard-guard";
 import {
   isRecordPath,
@@ -21572,29 +21573,6 @@ function ProductionBoxMakerPicker({
   );
 }
 
-/** A page inside the workspace that shows one record: a Back button, then its content. */
-function RecordPage({ backLabel, onBack, children }: { backLabel: string; onBack: () => void; children: ReactNode }) {
-  return (
-    <div>
-      <div className="mb-3 flex min-w-0">
-        <Button secondary onClick={onBack}>
-          <ChevronLeft size={15} aria-hidden="true" />
-          <span className="max-w-[60vw] truncate sm:max-w-md">Back to {backLabel}</span>
-        </Button>
-      </div>
-      <div className="overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)]">
-        {children}
-      </div>
-    </div>
-  );
-}
-
-type RecordNavigation = {
-  recordPath: string | null;
-  openRecord: (path: string) => void;
-  closeRecord: (path: string) => void;
-};
-
 const PRODUCTION_LIST_PATH = "/production";
 const PAYROLL_LIST_PATH = "/bm-payroll";
 
@@ -30647,7 +30625,7 @@ export function HuswellWorkspace({
         role={role}
       />
     ) : active === "Finance Overview" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="funds" onShowRequests={() => navigate("Finance Requests")} />
+      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="funds" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} onShowRequests={() => navigate("Finance Requests")} />
     ) : active === "Finance Daily Fund" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="daily_fund" />
     ) : active === "Finance Foundation" ? (
@@ -30655,7 +30633,7 @@ export function HuswellWorkspace({
     ) : active === "Finance Reports" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="projects" />
     ) : active === "Finance Monitoring" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="projects" />
+      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="projects" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} />
     ) : active === "Finance Approvals" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="approvals" />
     ) : active === "Finance Accounts" ? (
@@ -30663,9 +30641,9 @@ export function HuswellWorkspace({
     ) : active === "Finance Budget" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="requests" />
     ) : active === "Finance Requests" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="requests" />
+      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="requests" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} />
     ) : active === "Finance Commissions" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="commissions" />
+      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="commissions" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} />
     ) : active === "Finance Transactions History" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="history" />
     ) : active === "Finance Supplier Costing" ? (

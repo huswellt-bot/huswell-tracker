@@ -36,13 +36,13 @@ test("Box Maker cashout is a Finance-only, multi-selection posting boundary", ()
   assert.match(migration, /transaction_date,\s*category,\s*reference_number,\s*note,\s*source_production_cash_advance_id/);
   assert.match(payrollMigration, /create or replace function public\.cashout_production_box_maker_payments\(/);
   assert.doesNotMatch(payrollMigration, /extract\(isodow/);
-  assert.match(financeWorkspace, /type CashOutSource = "project" \| "non_project" \| "box_maker"/);
+  assert.match(financeWorkspace, /type CashOutSource = "project" \| "non_project";/);
   assert.match(financeWorkspace, /cashout_production_box_maker_payments/);
   assert.match(financeWorkspace, /Each form is paid in full/);
   assert.match(financeWorkspace, /confirmLabel: "Cash out",\s*run: \(\) => void postBoxMakerCashout/);
   assert.doesNotMatch(financeWorkspace, /Tuesdays and Fridays/);
-  const boxMakerBranch = financeWorkspace.match(/cashOut\.source === "box_maker" \? \(([\s\S]*?)\) : \(/)?.[1] ?? "";
-  assert.ok(boxMakerBranch, "the Finance modal should have a dedicated Box Maker branch");
+  const boxMakerBranch = financeWorkspace.match(/const renderPayBoxMaker = \(\) => \(([\s\S]*?)\n {2}\);/)?.[1] ?? "";
+  assert.ok(boxMakerBranch, "Pay Box Maker should have its own page");
   assert.match(boxMakerBranch, /receipt/i);
   assert.match(financeWorkspace, /Cashout receipt image/);
   assert.match(paymentFormMigration, /receipt_storage_path/);

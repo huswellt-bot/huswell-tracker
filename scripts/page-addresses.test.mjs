@@ -4,6 +4,9 @@ import test from "node:test";
 
 import {
   WORKSPACE_PAGES,
+  financeFormPath,
+  financeProjectPath,
+  financeRecord,
   isRecordPath,
   payrollRecordJobId,
   payrollRecordPath,
@@ -105,6 +108,8 @@ test("a malformed record address opens nothing", () => {
     `/production/${job}/box-makers`, `/production/${job}/box-makers/${maker}/record-delivery`,
     `/production/${job}/../../x`, `/production/${job}?x=1`, `//production/${job}`,
     `/bm-payroll/${job}/x`, `/leads/${job}`,
+    "/project-monitoring/1", `/project-monitoring/${job}/x`, `/funds/${job}`, "/funds/nope",
+    "/finance-requests/pay-box-maker", "/finance-approval/request-working-funds", "/funds/pay-box-maker/",
   ]) {
     assert.equal(workspacePageView(path), undefined, path);
     assert.equal(productionRecord(path), null, path);
@@ -121,6 +126,44 @@ test("Production and BM Payroll records open as pages, not popups", () => {
     assert.doesNotMatch(form, /shadow-xl/, submit);
   }
   assert.doesNotMatch(screens, /production-details-title|box-maker-detail-title|modal-size-data/);
+});
+
+test("a Finance project or long form has its own address and returns to its page", () => {
+  for (const [path, view, record] of [
+    [financeProjectPath(job), "Finance Monitoring", { projectFundId: job, form: null, parentPath: "/project-monitoring", parentTitle: "Projects" }],
+    [financeFormPath("Finance Overview", "pay-box-maker"), "Finance Overview", { projectFundId: null, form: "pay-box-maker", parentPath: "/funds", parentTitle: "Funds" }],
+    [financeFormPath("Finance Overview", "request-working-funds"), "Finance Overview", { projectFundId: null, form: "request-working-funds", parentPath: "/funds", parentTitle: "Funds" }],
+    [financeFormPath("Finance Requests", "request-working-funds"), "Finance Requests", { projectFundId: null, form: "request-working-funds", parentPath: "/finance-requests", parentTitle: "Requests" }],
+    [financeFormPath("Finance Commissions", "request-working-funds"), "Finance Commissions", { projectFundId: null, form: "request-working-funds", parentPath: "/commission-payables", parentTitle: "Commissions" }],
+  ]) {
+    assert.deepEqual(financeRecord(path), record);
+    assert.equal(workspacePageView(path), view);
+    assert.equal(isRecordPath(path), true);
+    assert.equal(safeReturnPath(path), path);
+  }
+  for (const path of [null, "/funds", "/project-monitoring"]) assert.equal(financeRecord(path), null);
+});
+
+const finance = read("../components/finance-revised-workspace.tsx");
+
+test("Finance pages warn before losing entries and only Accounting can use the forms", () => {
+  for (const form of ["renderPayBoxMaker", "renderWorkingFundRequest"]) {
+    assert.match(finance, new RegExp(`const ${form} = \\(\\) => \\(\\s*<form \\{\\.\\.\\.pageFormProps\\}`));
+  }
+  assert.match(finance, /record\.form \? requestClose : /);
+  assert.match(finance, /!canOperate \? <EmptyState>Only Accounting can use this form\.<\/EmptyState>\s*: record\.form === "pay-box-maker"/);
+});
+
+test("a payment form that is no longer listed is not paid", () => {
+  const pay = finance.slice(finance.indexOf("const postBoxMakerCashout"), finance.indexOf("const submitBoxMakerCashout"));
+  assert.match(pay, /p_request_ids: selectedBoxMakerCashoutRequests\.map/);
+  assert.match(finance, /disabled=\{saving \|\| !selectedBoxMakerCashoutRequests\.length\}/);
+});
+
+test("a Finance popup does not open another popup", () => {
+  assert.doesNotMatch(finance, /categoryEditor \? <Modal/);
+  const openReceiptForm = finance.slice(finance.indexOf("const openReceiptForm"), finance.indexOf("const cancelEntry"));
+  assert.match(openReceiptForm, /setSelectedTransaction\(null\)/);
 });
 
 test("a history entry remembers where the user came from", () => {

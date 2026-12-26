@@ -48,6 +48,9 @@ const PRODUCTION_RECORD = new RegExp(
   `^/production/(${RECORD_ID})(?:/(record-delivery|request-payment)|/box-makers/(${RECORD_ID})(?:/(add-boxes))?)?$`,
 );
 const PAYROLL_RECORD = new RegExp(`^/bm-payroll/(${RECORD_ID})$`);
+const FINANCE_RECORD = new RegExp(
+  `^/(?:(project-monitoring)/(${RECORD_ID})|(funds)/(pay-box-maker)|(funds|finance-requests|commission-payables)/(request-working-funds))$`,
+);
 
 export type ProductionRecordForm = "record-delivery" | "request-payment" | "add-boxes";
 
@@ -69,13 +72,36 @@ export const productionRecord = (path: string | null) => {
 
 export const payrollRecordJobId = (path: string | null) => path?.match(PAYROLL_RECORD)?.[1] ?? null;
 
+export type FinanceRecordForm = "pay-box-maker" | "request-working-funds";
+
+export const financeProjectPath = (projectFundId: string) => `/project-monitoring/${projectFundId}`;
+
+/** A Finance form opens inside the page it was started from. */
+export const financeFormPath = (view: WorkspacePageView, form: FinanceRecordForm) =>
+  `${workspacePagePath(view)}/${form}`;
+
+/** Reads the project or form, and the page it returns to, from a Finance address. */
+export const financeRecord = (path: string | null) => {
+  const match = path?.match(FINANCE_RECORD);
+  if (!match) return null;
+  const parentPath = `/${match[1] ?? match[3] ?? match[5]}`;
+  return {
+    projectFundId: match[2] ?? null,
+    form: (match[4] ?? match[6] ?? null) as FinanceRecordForm | null,
+    parentPath,
+    parentTitle: WORKSPACE_PAGES.find((item) => `/${item.slug}` === parentPath)?.title ?? "Finance",
+  };
+};
+
 /** True for an address that opens one record inside a page. */
-export const isRecordPath = (path: string) => PRODUCTION_RECORD.test(path) || PAYROLL_RECORD.test(path);
+export const isRecordPath = (path: string) =>
+  PRODUCTION_RECORD.test(path) || PAYROLL_RECORD.test(path) || FINANCE_RECORD.test(path);
 
 export const workspacePageView = (path: string): WorkspacePageView | undefined => {
   if (PRODUCTION_RECORD.test(path)) return "Production";
   if (PAYROLL_RECORD.test(path)) return "BM Payroll";
-  return WORKSPACE_PAGES.find((item) => `/${item.slug}` === path)?.view ?? MOVED_ADDRESSES.get(path);
+  const page = financeRecord(path)?.parentPath ?? path;
+  return WORKSPACE_PAGES.find((item) => `/${item.slug}` === page)?.view ?? MOVED_ADDRESSES.get(page);
 };
 
 export const workspacePageTitle = (view: string) =>

@@ -72,8 +72,8 @@ test("Incomplete PDF drafts are cleaned up on failure and legacy requests stay o
 
 test("Finance Box Maker cashout stores the private receipt, or a note when it comes later", () => {
   assert.match(financeWorkspace, /Cashout receipt image/);
-  assert.match(financeWorkspace, /callReceiptRpc\(receipt, "cashout_production_box_maker_payments"/);
-  assert.match(financeWorkspace, /!cashOut\.receiptFile && !cashOut\.note\.trim\(\)/);
+  assert.match(financeWorkspace, /callReceiptRpc\(boxMakerCashout\.receiptFile, "cashout_production_box_maker_payments"/);
+  assert.match(financeWorkspace, /!boxMakerCashout\.receiptFile && !boxMakerCashout\.note\.trim\(\)/);
   assert.match(migration, /receipt_storage_path/);
   assert.match(migration, /finance_revised_validate_receipt/);
   assert.doesNotMatch(payrollMigration, /extract\(isodow/);

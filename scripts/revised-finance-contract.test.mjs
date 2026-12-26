@@ -278,10 +278,10 @@ test("the visible Finance flow is project-ledger based", () => {
   assert.doesNotMatch(workspace, /finance_account_id|finance_accounts/);
 });
 
-test("Cash In and Cash Out forms remain modal-only", () => {
+test("short money forms stay popups and paying a Box Maker opens its page", () => {
   assert.match(workspace, /label: "Client paid us"[^\n]*setDialog\("cash_in"\)/);
-  assert.match(workspace, /label: "We paid an expense"[^\n]*openCashOut\("project"\)/);
-  assert.match(workspace, /label: "We paid a Box Maker"[^\n]*openCashOut\("box_maker"\)/);
+  assert.match(workspace, /label: "We paid an expense"[^\n]*onClick: openCashOut \}/);
+  assert.match(workspace, /label: "We paid a Box Maker"[^\n]*openForm\("pay-box-maker"\)/);
   assert.match(workspace, /dialog === "cash_in"/);
   assert.match(workspace, /dialog === "cash_out"/);
   assert.match(workspace, /detail \? <p className=/);
@@ -555,7 +555,7 @@ test("Finance Monitoring uses a project table and the shared blue table treatmen
   for (const label of ["Quotation total", "Cash In", "Still to collect", "Cash Out", "Project balance", "Working Fund due"]) {
     assert.match(projectsRenderer, new RegExp(`label: "${label}", align: "right"`));
   }
-  assert.match(projectsRenderer, /openProject\(project\)/);
+  assert.match(projectsRenderer, /openRecord\(financeProjectPath\(textValue\(project, "project_fund_id"\)\)\)/);
   assert.doesNotMatch(projectsRenderer, /<article /);
   assert.doesNotMatch(projectsRenderer, /grid gap-4 sm:grid-cols-2/);
   assert.match(globalStyles, /\.finance-revised-workspace table thead/);

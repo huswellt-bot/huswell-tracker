@@ -40,6 +40,7 @@ import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { FileUploadControl } from "@/components/ui/file-upload-control";
 import { LoadingState } from "@/components/ui/loading-state";
 import { NotificationDialog } from "@/components/ui/notification-dialog";
+import { RecordPage, type RecordNavigation } from "@/components/ui/record-page";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import {
   belongsToView,
@@ -57,6 +58,7 @@ import {
 } from "@/lib/finance-ledger";
 import { formatProjectOptionLabel } from "@/lib/project-option-label";
 import { createClient } from "@/lib/supabase/client";
+import { financeFormPath, financeProjectPath, financeRecord, type FinanceRecordForm } from "@/lib/workspace-pages";
 
 type Row = Record<string, unknown>;
 type RevisedTab = "funds" | "daily_fund" | "requests" | "approvals" | "projects" | "commissions" | "history";
@@ -64,7 +66,7 @@ type DialogKind = "capital" | "add_working" | "transfer" | "return_capital" | "d
 type CategoryDirection = "income" | "expense";
 type FinanceDataPeriod = "month" | "all";
 type CategoryEditor = { direction: CategoryDirection; id: string | null; name: string };
-type CashOutSource = "project" | "non_project" | "box_maker";
+type CashOutSource = "project" | "non_project";
 type ApprovalTab = "all" | "cash_in" | "cash_out" | "working_funds" | "daily_fund";
 type ApprovalItemKind = "transaction" | "working_request" | "daily_request";
 type HistoryItemKind = "transaction" | "working_request" | "daily_request";
@@ -602,17 +604,12 @@ function Modal({
   detail,
   close,
   children,
-  wide = false,
-  dataSize = false,
   dismissible = false,
 }: {
   title: string;
   detail?: string;
   close: () => void;
   children: ReactNode;
-  wide?: boolean;
-  /** Wider size for modals that show a wide table. */
-  dataSize?: boolean;
   /** View-only windows close on an outside click; forms do not, so entries are not lost. */
   dismissible?: boolean;
 }) {
@@ -621,7 +618,7 @@ function Modal({
     <div className="fixed inset-0 z-50 grid place-items-center bg-[#151922]/45 p-4" onMouseDown={(event) => {
       if (dismissible && event.target === event.currentTarget) requestClose();
     }}>
-      <div ref={formRef} onPointerDownCapture={rememberStart} onKeyDownCapture={rememberStart} onClickCapture={rememberStart} role="dialog" aria-modal="true" aria-label={title} className={"max-h-[calc(100dvh-2rem)] w-full overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-5 " + (dataSize ? "modal-size-data" : wide ? "max-w-5xl" : "max-w-2xl")}>
+      <div ref={formRef} onPointerDownCapture={rememberStart} onKeyDownCapture={rememberStart} onClickCapture={rememberStart} role="dialog" aria-modal="true" aria-label={title} className="max-h-[calc(100dvh-2rem)] w-full max-w-2xl overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-5">
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="text-[17px] font-semibold text-[var(--color-text-primary)]">{title}</h2>
@@ -648,6 +645,9 @@ function FinanceCategoryPicker({
   onAdd,
   onEdit,
   onDelete,
+  editor,
+  onEditorChange,
+  onEditorSave,
 }: {
   direction: CategoryDirection;
   value: string;
@@ -660,6 +660,10 @@ function FinanceCategoryPicker({
   onAdd: () => void;
   onEdit: (category: Row) => void;
   onDelete: (category: Row) => void;
+  /** The category being added or renamed, shown in place of the list. */
+  editor: CategoryEditor | null;
+  onEditorChange: (editor: CategoryEditor | null) => void;
+  onEditorSave: () => void;
 }) {
   const directionLabel = direction === "income" ? "Cash In" : "Cash Out";
   const [search, setSearch] = useState("");
@@ -680,7 +684,8 @@ function FinanceCategoryPicker({
         type="button"
         aria-haspopup="listbox"
         data-form-value={value}
-        aria-expanded={open}
+        aria-expanded={open || Boolean(editor)}
+        disabled={Boolean(editor)}
         onClick={() => {
           if (open) setSearch("");
           onToggle();
@@ -692,7 +697,32 @@ function FinanceCategoryPicker({
         </span>
         <ChevronDown size={14} className="shrink-0 text-[var(--color-text-tertiary)]" />
       </button>
-      {open ? (
+      {editor ? (
+        <div className="mt-2 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3">
+          <div className="text-[11px] font-medium text-[var(--color-text-primary)]">
+            {editor.id ? "Edit category name" : "New category name"}
+            <input
+              autoFocus
+              aria-label={editor.id ? "Edit category name" : "New category name"}
+              maxLength={100}
+              className="input mt-1 w-full"
+              value={editor.name}
+              onChange={(event) => onEditorChange({ ...editor, name: event.target.value })}
+              onKeyDown={(event) => {
+                // Enter saves the category, not the form around it.
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                if (!saving && editor.name.trim()) onEditorSave();
+              }}
+              placeholder={direction === "income" ? "Downpayment, progress payment..." : "Materials, payroll, rent..."}
+            />
+          </div>
+          <div className="mt-2 flex justify-end gap-2">
+            <button type="button" className="button-secondary text-[11px]" disabled={saving} onClick={() => onEditorChange(null)}><X size={14} className="button-icon" aria-hidden="true" />Cancel</button>
+            <button type="button" className="button-primary text-[11px]" disabled={saving || !editor.name.trim()} onClick={onEditorSave}><Save size={14} className="button-icon" aria-hidden="true" />{editor.id ? "Save name" : "Add category"}</button>
+          </div>
+        </div>
+      ) : open ? (
         <div
           role="listbox"
           aria-label={`${directionLabel} categories`}
@@ -840,6 +870,39 @@ function EmptyState({ children }: { children: ReactNode }) {
   return <div className="px-5 py-10 text-center text-[12px] text-[var(--color-text-secondary)]">{children}</div>;
 }
 
+function LoadFailed({ retry }: { retry: () => void }) {
+  return (
+    <div className="space-y-3 text-[12px]">
+      <p className="text-[var(--color-text-secondary)]">Nothing was changed. Try again to see the latest numbers.</p>
+      <button type="button" className="button-secondary inline-flex items-center gap-2" onClick={retry}><RefreshCw size={14} /> Try again</button>
+    </div>
+  );
+}
+
+function PageFormHeading({ title, detail }: { title: string; detail: string }) {
+  return (
+    <div>
+      <h2 className="text-[17px] font-semibold text-[var(--color-text-primary)]">{title}</h2>
+      <p className="mt-1 text-[12px] leading-5 text-[var(--color-text-secondary)]">{detail}</p>
+    </div>
+  );
+}
+
+const emptyBoxMakerCashout = {
+  projectId: "",
+  requestIds: [] as string[],
+  reference: "",
+  note: "",
+  receiptFile: null as File | null,
+};
+
+const emptyRequestForm = {
+  projectId: "",
+  purpose: "",
+  note: "",
+  lines: [{ description: "", category: "", amount: "" }] as RequestLine[],
+};
+
 export function FinanceRevisedWorkspace({
   organizationId,
   role,
@@ -847,6 +910,9 @@ export function FinanceRevisedWorkspace({
   internalFinanceEnabled,
   initialTab,
   onShowRequests,
+  recordPath = null,
+  openRecord = () => {},
+  closeRecord = () => {},
 }: {
   organizationId: string;
   role: string;
@@ -855,7 +921,7 @@ export function FinanceRevisedWorkspace({
   initialTab?: RevisedTab | "overview" | "cash_on_hand" | "accounts" | "budget" | "activity_history" | "supplier_costing" | "payables";
   /** Opens the Requests page, where Accounting follows what it sent. */
   onShowRequests?: () => void;
-}) {
+} & Partial<RecordNavigation>) {
   const client = useMemo(() => createClient(), []);
   const gm = isGm ?? ["super_admin", "owner", "admin"].includes(role);
   // GM reviews and posts submitted Finance activity; Accounting & Finance
@@ -908,18 +974,18 @@ export function FinanceRevisedWorkspace({
   const [selectedFund, setSelectedFund] = useState<FundKey>("daily");
   const activityRef = useRef<HTMLDivElement>(null);
   const [repayableRequests, setRepayableRequests] = useState<Row[] | null>(null);
-  const [selectedProjectRow, setSelectedProject] = useState<Row | null>(null);
-  // Balances in the window follow each refresh.
-  const selectedProject = selectedProjectRow
-    ? projects.find((project) => textValue(project, "project_fund_id") === textValue(selectedProjectRow, "project_fund_id")) ?? selectedProjectRow
-    : null;
+  const record = financeRecord(recordPath);
+  const recordProjectId = record?.projectFundId ?? "";
+  // Balances on the page follow each refresh.
+  const selectedProject = projects.find((project) => textValue(project, "project_fund_id") === recordProjectId && recordProjectId !== "") ?? null;
   const [projectTab, setProjectTab] = useState<"transactions" | "costing">("transactions");
   const [projectEntries, setProjectEntries] = useState<Row[] | null>(null);
   const [entriesError, setEntriesError] = useState<string | null>(null);
-  const costingProjectId = useRef("");
-  const [costingLines, setCostingLines] = useState<Row[]>([]);
+  const [loadedCostingLines, setCostingLines] = useState<Row[] | null>(null);
+  const costingLines = loadedCostingLines ?? [];
   const [costingError, setCostingError] = useState<string | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
+  const [costingAttempt, setCostingAttempt] = useState(0);
+  const detailLoading = loadedCostingLines === null && !costingError;
   const [selectedTransaction, setSelectedTransaction] = useState<Row | null>(null);
   const [selectedDailyHistoryRequest, setSelectedDailyHistoryRequest] = useState<Row | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<Row | null>(null);
@@ -997,21 +1063,34 @@ export function FinanceRevisedWorkspace({
     reference: "",
     note: "",
     receiptFile: null as File | null,
-    boxMakerRequestIds: [] as string[],
   });
-  const [boxMakerCashoutProjectId, setBoxMakerCashoutProjectId] = useState("");
+  const [boxMakerCashout, setBoxMakerCashout] = useState(emptyBoxMakerCashout);
   const [fundForm, setFundForm] = useState({ amount: "", reference: "", note: "" });
-  const [requestForm, setRequestForm] = useState<{
-    projectId: string;
-    purpose: string;
-    note: string;
-    lines: RequestLine[];
-  }>({
-    projectId: "",
-    purpose: "",
-    note: "",
-    lines: [{ description: "", category: "", amount: "" }],
-  });
+  const [requestForm, setRequestForm] = useState(emptyRequestForm);
+  // The forms that are pages of their own. Cancel and Back ask before losing entries.
+  const { formRef, rememberStart, requestClose, forgetEntries, discardDialog } = useDiscardGuard<HTMLFormElement>(
+    () => closeRecord(record?.parentPath ?? ""),
+    true,
+  );
+  const pageFormProps = {
+    ref: formRef,
+    onPointerDownCapture: rememberStart,
+    onKeyDownCapture: rememberStart,
+    onClickCapture: rememberStart,
+  };
+  /** Leaves a saved form, unless the user already went to another page. */
+  const leaveSavedForm = () => {
+    if (!record || window.location.pathname !== recordPath) return;
+    forgetEntries();
+    closeRecord(record.parentPath);
+  };
+  const openForm = (form: FinanceRecordForm) => {
+    setDialog(null);
+    openRecord(financeFormPath(
+      form === "pay-box-maker" ? "Finance Overview" : tab === "requests" ? "Finance Requests" : tab === "commissions" ? "Finance Commissions" : "Finance Overview",
+      form,
+    ));
+  };
 
   const cashInProjects = projects.filter((project) => ["open", "on_hold", "closed"].includes(textValue(project, "project_status")));
   const openProjects = projects.filter((project) => ["open", "on_hold"].includes(textValue(project, "project_status")));
@@ -1252,17 +1331,71 @@ export function FinanceRevisedWorkspace({
     return () => { current = false; };
   }, [client]);
 
-  // Runs again after every refresh, so the entries always match the balance.
-  const selectedProjectFundId = textValue(selectedProjectRow, "project_fund_id");
+  // Popups belong to the page they were opened on.
+  useEffect(() => () => {
+    setDialog(null);
+    setRevisionSource(null);
+    setCategoryDropdownDirection(null);
+    setCategoryEditor(null);
+    setDeleteCategoryTarget(null);
+    setConfirmAction(null);
+    setSelectedTransaction(null);
+    setSelectedRequest(null);
+    setSelectedDailyHistoryRequest(null);
+    setReceiptTarget(null);
+    setReviewTransaction(null);
+    setVoidTransaction(null);
+    setPaymentFormToReturn(null);
+    setPaymentFormReturnNote("");
+  }, [recordPath]);
+
+  // A form that was left starts empty next time.
+  const recordForm = record?.form;
   useEffect(() => {
-    if (!selectedProjectFundId) return;
+    if (!recordForm) return;
+    return () => {
+      forgetEntries();
+      if (recordForm === "pay-box-maker") setBoxMakerCashout(emptyBoxMakerCashout);
+      else setRequestForm(emptyRequestForm);
+    };
+  }, [forgetEntries, recordForm]);
+
+  // Another project starts from an empty page.
+  useEffect(() => () => {
+    setProjectTab("transactions");
+    setProjectEntries(null);
+    setEntriesError(null);
+  }, [recordProjectId]);
+
+  useEffect(() => {
+    if (!recordProjectId) return;
+    let current = true;
+    void (async () => {
+      const { data, error: loadError } = await client.rpc("list_finance_revised_costing_breakdown", {
+        p_organization_id: organizationId,
+        p_project_fund_id: recordProjectId,
+      });
+      if (!current) return;
+      setCostingError(loadError?.message ?? null);
+      if (!loadError) setCostingLines((data as Row[] | null) ?? []);
+    })();
+    return () => {
+      current = false;
+      setCostingLines(null);
+      setCostingError(null);
+    };
+  }, [client, costingAttempt, organizationId, recordProjectId]);
+
+  // Runs again after every refresh, so the entries always match the balance.
+  useEffect(() => {
+    if (!recordProjectId) return;
     let current = true;
     void (async () => {
       const loaded = await fetchAllRows((from, to) => client
         .from("finance_revised_transaction_feed")
         .select("*")
         .eq("organization_id", organizationId)
-        .eq("project_fund_id", selectedProjectFundId)
+        .eq("project_fund_id", recordProjectId)
         .order("transaction_date", { ascending: false })
         .order("created_at", { ascending: false })
         .order("id", { ascending: false })
@@ -1275,7 +1408,7 @@ export function FinanceRevisedWorkspace({
       if (current) setEntriesError(caught instanceof Error ? caught.message : "The transactions could not be loaded.");
     });
     return () => { current = false; };
-  }, [client, enrichTransactions, organizationId, projects, selectedProjectFundId]);
+  }, [client, enrichTransactions, organizationId, projects, recordProjectId]);
 
   useEffect(() => {
     const refreshWhenVisible = () => {
@@ -1455,7 +1588,7 @@ export function FinanceRevisedWorkspace({
   const finish = (message: string) => {
     setNotice(message);
     setError(null);
-    void load();
+    return load();
   };
 
   const showError = (value: unknown) => {
@@ -1563,6 +1696,7 @@ export function FinanceRevisedWorkspace({
 
   const openReceiptForm = (transaction: Row) => {
     setReceiptFile(null);
+    setSelectedTransaction(null);
     setReceiptTarget(transaction);
   };
 
@@ -1600,8 +1734,7 @@ export function FinanceRevisedWorkspace({
     setCategoryEditor(null);
     setDeleteCategoryTarget(null);
     setCashIn((current) => ({ ...current, receiptFile: null }));
-    setCashOut((current) => ({ ...current, receiptFile: null, boxMakerRequestIds: [] }));
-    setBoxMakerCashoutProjectId("");
+    setCashOut((current) => ({ ...current, receiptFile: null }));
   };
 
   const beginTransactionRevision = (transaction: Row) => {
@@ -1631,9 +1764,7 @@ export function FinanceRevisedWorkspace({
       reference: textValue(transaction, "reference_number"),
       note: textValue(transaction, "note"),
       receiptFile: null,
-      boxMakerRequestIds: [],
     });
-    setBoxMakerCashoutProjectId("");
     setDialog("cash_out");
   };
 
@@ -1720,9 +1851,9 @@ export function FinanceRevisedWorkspace({
       if (returnError) throw new Error(returnError.message);
       setPaymentFormToReturn(null);
       setPaymentFormReturnNote("");
-      setCashOut((current) => ({
+      setBoxMakerCashout((current) => ({
         ...current,
-        boxMakerRequestIds: current.boxMakerRequestIds.filter(
+        requestIds: current.requestIds.filter(
           (requestId) => textValue(boxMakerCashoutRequests.find((request) => textValue(request, "id") === requestId), "payment_form_id") !== formId,
         ),
       }));
@@ -1734,25 +1865,51 @@ export function FinanceRevisedWorkspace({
     }
   };
 
-  const postBoxMakerCashout = async (receipt: File | null) => {
+  const postBoxMakerCashout = async () => {
     setSaving(true);
     try {
-      await callReceiptRpc(receipt, "cashout_production_box_maker_payments", {
+      await callReceiptRpc(boxMakerCashout.receiptFile, "cashout_production_box_maker_payments", {
         p_organization_id: organizationId,
-        p_request_ids: cashOut.boxMakerRequestIds,
-        p_reference_number: cashOut.reference.trim() || null,
-        p_note: cashOut.note.trim() || null,
+        // A form another person paid or returned is no longer listed, so it is not sent.
+        p_request_ids: selectedBoxMakerCashoutRequests.map((request) => textValue(request, "id")),
+        p_reference_number: boxMakerCashout.reference.trim() || null,
+        p_note: boxMakerCashout.note.trim() || null,
       });
       const formCount = selectedBoxMakerCashoutForms.length;
-      closeTransactionDialog();
-      setCashOut({ source: "project", projectId: "", categoryId: "", amount: "", date: localDate(), reference: "", note: "", receiptFile: null, boxMakerRequestIds: [] });
-      setBoxMakerCashoutProjectId("");
-      finish(`${formCount} payment form${formCount === 1 ? "" : "s"} cashed out. Daily Fund updated.`);
+      leaveSavedForm();
+      await finish(`${formCount} payment form${formCount === 1 ? "" : "s"} cashed out. Daily Fund updated.`);
     } catch (caught) {
       showError(caught);
     } finally {
       setSaving(false);
     }
+  };
+
+  const submitBoxMakerCashout = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!validBoxMakerCashoutProjectId) {
+      showError("Select a project with submitted payment forms before cashing out.");
+      return;
+    }
+    if (!selectedBoxMakerCashoutRequests.length) {
+      showError("Select at least one approved Box Maker payment.");
+      return;
+    }
+    if (!boxMakerCashout.reference.trim() && !boxMakerCashout.note.trim()) {
+      showError("Enter a reference or note for this Box Maker cashout.");
+      return;
+    }
+    if (!boxMakerCashout.receiptFile && !boxMakerCashout.note.trim()) {
+      showError("Add the receipt image, or a note saying why there is no receipt yet.");
+      return;
+    }
+    const dailyFund = numberValue(dailySnapshot, "daily_fund_balance");
+    setConfirmAction({
+      title: "Cash out these payment forms?",
+      description: `${selectedBoxMakerCashoutForms.length} form${selectedBoxMakerCashoutForms.length === 1 ? "" : "s"}, total ${amount(selectedBoxMakerCashoutTotal)}. Daily Fund: ${amount(dailyFund)} to ${amount(dailyFund - selectedBoxMakerCashoutTotal)}. This posts right away.`,
+      confirmLabel: "Cash out",
+      run: () => void postBoxMakerCashout(),
+    });
   };
 
   // A correction without a new image keeps the receipt already on file.
@@ -1761,32 +1918,6 @@ export function FinanceRevisedWorkspace({
 
   const handleCashOut = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (cashOut.source === "box_maker") {
-      if (!validBoxMakerCashoutProjectId) {
-        showError("Select a project with submitted payment forms before cashing out.");
-        return;
-      }
-      if (!cashOut.boxMakerRequestIds.length) {
-        showError("Select at least one approved Box Maker payment.");
-        return;
-      }
-      if (!cashOut.reference.trim() && !cashOut.note.trim()) {
-        showError("Enter a reference or note for this Box Maker cashout.");
-        return;
-      }
-      if (!cashOut.receiptFile && !cashOut.note.trim()) {
-        showError("Add the receipt image, or a note saying why there is no receipt yet.");
-        return;
-      }
-      const dailyFund = numberValue(dailySnapshot, "daily_fund_balance");
-      setConfirmAction({
-        title: "Cash out these payment forms?",
-        description: `${selectedBoxMakerCashoutForms.length} form${selectedBoxMakerCashoutForms.length === 1 ? "" : "s"}, total ${amount(selectedBoxMakerCashoutTotal)}. Daily Fund: ${amount(dailyFund)} to ${amount(dailyFund - selectedBoxMakerCashoutTotal)}. This posts right away.`,
-        confirmLabel: "Cash out",
-        run: () => void postBoxMakerCashout(cashOut.receiptFile),
-      });
-      return;
-    }
     const commissionRevision = revisionSource && textValue(revisionSource, "transaction_kind") === "commission_payout";
     const isProjectCashOut = cashOut.source === "project";
     const missing = [isProjectCashOut && !cashOut.projectId && "project", !cashOut.categoryId && !commissionRevision && "category", !(Number(cashOut.amount) > 0) && "amount", cashOutNoteRequired && !cashOut.note.trim() && "receipt image or a note saying why there is none yet"].filter(Boolean);
@@ -1821,8 +1952,7 @@ export function FinanceRevisedWorkspace({
       );
       const wasRevision = Boolean(revisionSource);
       closeTransactionDialog();
-      setCashOut({ source: "project", projectId: "", categoryId: "", amount: "", date: localDate(), reference: "", note: "", receiptFile: null, boxMakerRequestIds: [] });
-      setBoxMakerCashoutProjectId("");
+      setCashOut({ source: "project", projectId: "", categoryId: "", amount: "", date: localDate(), reference: "", note: "", receiptFile: null });
       finish(wasRevision ? "Corrected Cash Out was resubmitted for GM approval." : "Cash Out was submitted for GM approval.");
     } catch (caught) {
       showError(caught);
@@ -2036,7 +2166,7 @@ export function FinanceRevisedWorkspace({
         amount: String(numberValue(commission, "commission_amount")),
       }],
     });
-    setSelectedRequest({ new: true });
+    openForm("request-working-funds");
   };
 
   const openFundDialog = (kind: "capital" | "add_working" | "transfer" | "return_capital") => {
@@ -2148,14 +2278,8 @@ export function FinanceRevisedWorkspace({
         p_lines: lines,
       });
       if (requestError) throw new Error(requestError.message);
-      setRequestForm({
-        projectId: "",
-        purpose: "",
-        note: "",
-        lines: [{ description: "", category: "", amount: "" }],
-      });
-      setSelectedRequest(null);
-      finish("Working Fund request was submitted to the GM.");
+      leaveSavedForm();
+      await finish("Working Fund request was submitted to the GM.");
     } catch (caught) {
       showError(caught);
     } finally {
@@ -2286,30 +2410,6 @@ export function FinanceRevisedWorkspace({
     else setSelectedDailyHistoryRequest(request);
   };
 
-  const loadCosting = async (project: Row) => {
-    const projectFundId = textValue(project, "project_fund_id");
-    costingProjectId.current = projectFundId;
-    setCostingLines([]);
-    setCostingError(null);
-    setDetailLoading(true);
-    const { data, error: loadError } = await client.rpc("list_finance_revised_costing_breakdown", {
-      p_organization_id: organizationId,
-      p_project_fund_id: projectFundId,
-    });
-    if (costingProjectId.current !== projectFundId) return;
-    setCostingError(loadError?.message ?? null);
-    setCostingLines((data as Row[] | null) ?? []);
-    setDetailLoading(false);
-  };
-
-  const openProject = async (project: Row) => {
-    setSelectedProject(project);
-    setProjectTab("transactions");
-    setProjectEntries(null);
-    setEntriesError(null);
-    await loadCosting(project);
-  };
-
   /** The balance an entry changes once it is approved. */
   const transactionImpact = (transaction: Row) => {
     const usesProject = belongsToView(transaction, "project");
@@ -2345,8 +2445,8 @@ export function FinanceRevisedWorkspace({
     setRepayableRequests(loaded.data.map((request) => withProjectContext(request, projectById)).filter(canRepay));
   };
 
-  const openCashOut = (source: CashOutSource) => {
-    setCashOut((current) => ({ ...current, source, projectId: source === "project" ? current.projectId : "", categoryId: source === "box_maker" ? "" : current.categoryId, amount: source === "box_maker" ? "" : current.amount, boxMakerRequestIds: [] }));
+  const openCashOut = () => {
+    setCashOut((current) => ({ ...current, source: "project" }));
     setDialog("cash_out");
   };
 
@@ -2601,7 +2701,7 @@ export function FinanceRevisedWorkspace({
                     : missingReceipt(transaction) ? <FinanceStatus status="pending" label="No receipt yet" /> : <FinanceStatus status={transaction.status} /> },
                   { label: "Amount", align: "right", cell: ({ transaction }) => <strong>{amount(transaction ? transaction.amount : boxMakerPaymentFormGroups.reduce((total, form) => total + form.totalRequested, 0))}</strong> },
                 ]}
-                actions={({ transaction }) => !transaction ? <RowButton primary label="Pay" onClick={() => openCashOut("box_maker")} /> : (
+                actions={({ transaction }) => !transaction ? <RowButton primary label="Pay" onClick={() => openForm("pay-box-maker")} /> : (
                   <>
                     <RowButton label="Open" onClick={() => setSelectedTransaction(transaction)} />
                     {missingReceipt(transaction) ? <RowButton primary label="Add receipt" onClick={() => openReceiptForm(transaction)} /> : <RowButton primary label="Correct & resubmit" onClick={() => beginTransactionRevision(transaction)} />}
@@ -2849,7 +2949,7 @@ export function FinanceRevisedWorkspace({
             { label: "Project balance", align: "right", cell: (project) => <strong className={numberValue(project, "available_balance") < 0 ? "text-[var(--color-danger-text)]" : undefined}>{amount(project.available_balance)}</strong> },
             { label: "Working Fund due", align: "right", cell: (project) => numberValue(project, "outstanding_working_fund") ? <span className="text-[var(--color-warning-text)]">{amount(project.outstanding_working_fund)}</span> : null },
           ]}
-          actions={(project) => <RowButton label="Open" onClick={() => void openProject(project)} />}
+          actions={(project) => <RowButton label="Open" onClick={() => openRecord(financeProjectPath(textValue(project, "project_fund_id")))} />}
         />
       ) : <EmptyState>{projectSearch.trim() ? "No projects match your search." : "No projects to show."}</EmptyState>}
     </Panel>
@@ -3011,18 +3111,18 @@ export function FinanceRevisedWorkspace({
     ? numberValue(selectedCashOutProject, "available_balance")
     : numberValue(dailySnapshot, "daily_fund_balance");
   const cashOutAfterBalance = cashOutCurrentBalance - (Number(cashOut.amount) || 0);
-  const validBoxMakerCashoutProjectId = boxMakerCashoutProjectOptions.some((option) => option.value === boxMakerCashoutProjectId)
-    ? boxMakerCashoutProjectId
+  const validBoxMakerCashoutProjectId = boxMakerCashoutProjectOptions.some((option) => option.value === boxMakerCashout.projectId)
+    ? boxMakerCashout.projectId
     : "";
   const visibleBoxMakerPaymentFormGroups = validBoxMakerCashoutProjectId
     ? boxMakerPaymentFormGroups.filter((form) => form.productionJobId === validBoxMakerCashoutProjectId)
     : [];
   const selectedBoxMakerCashoutRequests = boxMakerCashoutRequests.filter((request) =>
-    cashOut.boxMakerRequestIds.includes(textValue(request, "id"))
+    boxMakerCashout.requestIds.includes(textValue(request, "id"))
     && (!validBoxMakerCashoutProjectId || textValue(request, "production_job_id") === validBoxMakerCashoutProjectId),
   );
   const selectedBoxMakerCashoutForms = visibleBoxMakerPaymentFormGroups.filter((form) =>
-    form.requestIds.some((requestId) => cashOut.boxMakerRequestIds.includes(requestId)),
+    form.requestIds.some((requestId) => boxMakerCashout.requestIds.includes(requestId)),
   );
   const selectedBoxMakerCashoutTotal = selectedBoxMakerCashoutRequests.reduce(
     (total, request) => total + numberValue(request, "payment_amount"),
@@ -3039,16 +3139,16 @@ export function FinanceRevisedWorkspace({
     ? textValue(selectedBoxMakerCashoutRequests[0], "production_job_id")
     : "";
   const toggleBoxMakerCashoutForm = (form: ProductionPaymentFormGroup) => {
-    const selected = form.requestIds.every((requestId) => cashOut.boxMakerRequestIds.includes(requestId));
+    const selected = form.requestIds.every((requestId) => boxMakerCashout.requestIds.includes(requestId));
     if (!selected && selectedBoxMakerCashoutJobId && selectedBoxMakerCashoutJobId !== form.productionJobId) {
       showError("Select Box Maker payments from one project at a time.");
       return;
     }
-    setCashOut((current) => ({
+    setBoxMakerCashout((current) => ({
       ...current,
-      boxMakerRequestIds: selected
-        ? current.boxMakerRequestIds.filter((id) => !form.requestIds.includes(id))
-        : [...new Set([...current.boxMakerRequestIds, ...form.requestIds])],
+      requestIds: selected
+        ? current.requestIds.filter((id) => !form.requestIds.includes(id))
+        : [...new Set([...current.requestIds, ...form.requestIds])],
     }));
   };
   const selectedMovement = historyTransactionMovement(selectedTransaction ?? {}, textValue(selectedTransaction, "project_name", "Project"));
@@ -3075,6 +3175,136 @@ export function FinanceRevisedWorkspace({
         ? "Reverse transfer"
       : "Reverse transaction";
 
+  const renderProjectRecord = () => selectedProject ? (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <h2 className="break-words text-[17px] font-semibold text-[var(--color-text-primary)]">{textValue(selectedProject, "project_name", "Project")}</h2>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--color-text-secondary)]">
+            <FinanceStatus status={selectedProject.project_status} />
+            <span>{compactDescription(selectedProject.quotation_number, selectedProject.client_name, selectedProject.company_name)}</span>
+          </div>
+        </div>
+        <button type="button" className="button-secondary inline-flex items-center gap-2 text-[11px]" onClick={() => void generateProjectPdf()} disabled={saving || detailLoading || Boolean(costingError) || !projectEntries || Boolean(entriesError)}><Download size={14} /> Generate PDF</button>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <MetricCard><Metric label="Still to collect" value={amount(projectMoney(selectedProject).toCollect)} detail={projectMoney(selectedProject).overpaid ? `Client paid ${amount(projectMoney(selectedProject).overpaid)} more than the quotation.` : `Quotation ${amount(selectedProject.total_quotation)} less Cash In ${amount(selectedProject.client_cash_in)}.`} /></MetricCard>
+        <MetricCard><Metric label="Project balance" value={amount(selectedProject.available_balance)} detail="All money in, less all money out." tone={numberValue(selectedProject, "available_balance") < 0 ? "negative" : "positive"} /></MetricCard>
+      </div>
+      {numberValue(selectedProject, "working_fund_support") || numberValue(selectedProject, "outstanding_working_fund") ? (
+        <p className="text-[12px] text-[var(--color-text-secondary)]">
+          Working Funds received <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.working_fund_support)}</strong>
+          <span className="mx-2" aria-hidden="true">·</span>
+          Repaid <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.working_fund_repaid)}</strong>
+          <span className="mx-2" aria-hidden="true">·</span>
+          Still due <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.outstanding_working_fund)}</strong>
+        </p>
+      ) : null}
+      <div>
+        <nav role="tablist" aria-label="Project details" className="app-tabs overflow-x-auto border-b border-[var(--color-border)]">
+          {([["transactions", "Transactions"], ["costing", "Costing"]] as const).map(([key, label]) => (
+            <button key={key} type="button" role="tab" aria-selected={projectTab === key} onClick={() => setProjectTab(key)} className="app-tab whitespace-nowrap">{label}</button>
+          ))}
+        </nav>
+        <div className="overflow-hidden rounded-b-lg border border-t-0 border-[var(--color-border)]">
+          {projectTab === "transactions" ? (
+            entriesError ? <div className="space-y-3 p-4 text-[12px]"><p className="text-[var(--color-danger-text)]">The transactions could not be loaded.</p><p className="text-[var(--color-text-secondary)]">{friendlyMessage(entriesError)}</p><button type="button" className="button-secondary" onClick={() => void load()} disabled={loading}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Try again</button></div>
+              : projectEntries ? <ActivityTable transactions={projectEntries} view="project" {...activityTableProps} />
+                : <LoadingState variant="section" label="Loading transactions..." />
+          ) : detailLoading ? <LoadingState variant="section" label="Loading submitted costing..." />
+            : costingError ? <div className="space-y-3 p-4 text-[12px]"><p className="text-[var(--color-danger-text)]">The costing breakdown could not be loaded, so PDF export is disabled.</p><p className="text-[var(--color-text-secondary)]">{friendlyMessage(costingError)}</p><button type="button" className="button-secondary" onClick={() => setCostingAttempt((attempt) => attempt + 1)}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry costing</button></div>
+              : costingLines.length ? <CostingTable groups={selectedCostingGroups} total={selectedCostingTotal} />
+                : <EmptyState>No submitted direct-cost lines are available for this quotation.</EmptyState>}
+        </div>
+      </div>
+    </div>
+  ) : <EmptyState>This project was not found. It may have been removed.</EmptyState>;
+
+  const renderPayBoxMaker = () => (
+    <form {...pageFormProps} className="space-y-3" onSubmit={submitBoxMakerCashout}>
+      <PageFormHeading title="Pay Box Maker" detail="Select complete submitted payment forms from one project. The transaction date is always today." />
+      <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
+        <span>Project<RequiredMark /></span>
+        <SearchableSelect
+          options={boxMakerCashoutProjectOptions}
+          value={validBoxMakerCashoutProjectId}
+          onChange={(value) => {
+            setBoxMakerCashout((current) => ({ ...current, projectId: value, requestIds: [] }));
+          }}
+          placeholder={boxMakerCashoutProjectOptions.length ? "Select project" : "No projects with payment forms"}
+          searchPlaceholder="Search project, client, or quotation"
+          noResultsLabel="No project has submitted payment forms for cashout."
+          ariaLabel="Box Maker cashout project"
+          required
+          clearable={false}
+          disabled={saving || !boxMakerCashoutProjectOptions.length}
+          className="mt-1"
+        />
+      </label>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-[11px]">
+        <span className="text-[var(--color-text-secondary)]">Submitted payment forms awaiting cashout</span>
+        <span className="font-semibold text-[var(--color-text-primary)]">
+          {selectedBoxMakerCashoutForms.length
+            ? `${selectedBoxMakerCashoutForms.length} form${selectedBoxMakerCashoutForms.length === 1 ? "" : "s"} · ${selectedBoxMakerCashoutBoxMakers} Box Maker${selectedBoxMakerCashoutBoxMakers === 1 ? "" : "s"} · ${selectedBoxMakerCashoutBoxCount} box${selectedBoxMakerCashoutBoxCount === 1 ? "" : "es"} · ${amount(selectedBoxMakerCashoutTotal)}`
+            : "No forms selected"}
+        </span>
+      </div>
+      <BalancePreview currentLabel="Daily Fund now" current={numberValue(dailySnapshot, "daily_fund_balance")} afterLabel="After cashout" after={numberValue(dailySnapshot, "daily_fund_balance") - selectedBoxMakerCashoutTotal} />
+      <LaterReceiptField label="Cashout receipt image" ariaLabel="Choose Box Maker cashout receipt image" file={boxMakerCashout.receiptFile} onChange={(file) => setBoxMakerCashout((current) => ({ ...current, receiptFile: file }))} onProblem={showError} />
+      {visibleBoxMakerPaymentFormGroups.length ? (
+        <div className="table-shell">
+          <FinanceTable
+            label="Payment forms awaiting cashout"
+            rows={visibleBoxMakerPaymentFormGroups}
+            rowKey={(form) => form.key}
+            minWidth={820}
+            columns={[
+              { label: "Select", card: "status", cell: (form) => <input type="checkbox" className="size-4" checked={form.requestIds.every((requestId) => boxMakerCashout.requestIds.includes(requestId))} onChange={() => toggleBoxMakerCashoutForm(form)} aria-label={`Select ${form.controlNumber || "Box Maker payment form"}`} /> },
+              { label: "Payment form", card: "title", cell: (form) => <EntryDescription title={form.controlNumber || "Payment form"} lines={[dateLabel(form.requestedAt)]} /> },
+              { label: "Box Makers", cell: (form) => [...new Set(form.lines.map((line) => textValue(line, "box_maker_name")))].filter(Boolean).join(", ") || null },
+              { label: "Boxes", cell: (form) => <>{[...new Set(form.lines.map((line) => textValue(line, "box_name")))].filter(Boolean).join(", ") || "—"}<span className="block text-[11px] text-[var(--color-text-secondary)]">Boxes finished: {form.lines.reduce((total, line) => total + numberValue(line, "completed_quantity"), 0).toLocaleString()} of {form.lines.reduce((total, line) => total + numberValue(line, "planned_quantity"), 0).toLocaleString()}</span><span className="block text-[11px] text-[var(--color-text-secondary)]">{form.itemCount} box line{form.itemCount === 1 ? "" : "s"}</span></> },
+              { label: "Total", align: "right", cell: (form) => <strong>{amount(form.totalRequested)}</strong> },
+            ]}
+            actions={(form) => (
+              <TableActions>
+                <ActionIcon label="Open" confirm={false} disabled={!form.pdfStoragePath || paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(form.lines[0])}><Eye size={15} aria-hidden="true" /></ActionIcon>
+                <ActionIcon label="Download" confirm={false} disabled={!form.pdfStoragePath || paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(form.lines[0], { download: true })}><Download size={15} aria-hidden="true" /></ActionIcon>
+                <ActionIcon label="Print" confirm={false} disabled={!form.pdfStoragePath || paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(form.lines[0], { print: true })}><Printer size={15} aria-hidden="true" /></ActionIcon>
+                <ActionIcon label="Return for revision" confirm={false} disabled={saving || !form.paymentFormId} onClick={() => { setPaymentFormToReturn(form.lines[0]); setPaymentFormReturnNote(""); }}><RotateCcw size={15} aria-hidden="true" /></ActionIcon>
+              </TableActions>
+            )}
+          />
+        </div>
+      ) : (
+        <EmptyState>
+          {validBoxMakerCashoutProjectId
+            ? "No submitted Box Maker payment forms are awaiting Finance cashout for this project."
+            : "Select a project to view its submitted payment forms."}
+        </EmptyState>
+      )}
+      <p className="text-[11px] text-[var(--color-text-secondary)]">Cashout date: <span className="font-medium text-[var(--color-text-primary)]">{dateLabel(localDate())}</span>. Each form is paid in full.</p>
+      <Field label="Reference" value={boxMakerCashout.reference} onChange={(value) => setBoxMakerCashout((current) => ({ ...current, reference: value }))} placeholder="Cashout reference (optional if note is filled)" />
+      <TextArea label="Note" value={boxMakerCashout.note} onChange={(value) => setBoxMakerCashout((current) => ({ ...current, note: value }))} required={!boxMakerCashout.receiptFile} placeholder="Required when there is no reference or receipt" />
+      <div className="flex justify-end gap-2"><ModalCancel /><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={saving || !selectedBoxMakerCashoutRequests.length}><ArrowUpFromLine size={15} /> Cash out selected forms</button></div>
+    </form>
+  );
+
+  const renderWorkingFundRequest = () => (
+    <form {...pageFormProps} className="space-y-4" onSubmit={handleRequest}>
+      <PageFormHeading title="Request Working Funds" detail="Select one project and provide the exact breakdown the GM will review." />
+      <div className="grid gap-3 sm:grid-cols-2"><label className="block text-[11px] font-medium text-[var(--color-text-primary)]"><span>Project<RequiredMark /></span><SearchableSelect options={openProjectOptions} value={requestForm.projectId} onChange={(value) => setRequestForm((current) => ({ ...current, projectId: value }))} placeholder={openProjectOptions.length ? "Select project" : "No open projects available"} searchPlaceholder="Search project, client, or quotation" noResultsLabel="No matching project found." ariaLabel="Working Funds project" required clearable={false} disabled={!openProjectOptions.length} className="mt-1" /></label><Field label="Purpose" value={requestForm.purpose} onChange={(value) => setRequestForm((current) => ({ ...current, purpose: value }))} placeholder="Materials needed to continue..." required /></div>
+      <TextArea label="Request note" value={requestForm.note} onChange={(value) => setRequestForm((current) => ({ ...current, note: value }))} placeholder="Optional context for the GM" />
+      <div className="rounded-lg border border-[var(--color-border)]">
+        <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2"><p className="text-[11px] font-semibold text-[var(--color-text-primary)]">Expense breakdown</p><button type="button" className="button-secondary inline-flex items-center gap-1 text-[10px]" onClick={() => setRequestForm((current) => ({ ...current, lines: [...current.lines, { description: "", category: "", amount: "" }] }))}><Plus size={13} /> Add line</button></div>
+        <div className="space-y-2 p-3">
+          {requestForm.lines.map((line, index) => <div key={index} className="grid gap-2 sm:grid-cols-[1fr_170px_140px_auto]"><input className="input" value={line.description} onChange={(event) => setRequestForm((current) => ({ ...current, lines: current.lines.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item) }))} placeholder="Expense description" required /><select className="input" aria-label="Expense category" value={line.category} required onChange={(event) => setRequestForm((current) => ({ ...current, lines: current.lines.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item) }))}><option value="">Select category</option>{[...new Set([line.category, ...expenseCategoryNames])].filter(Boolean).map((name) => <option key={name} value={name}>{name}</option>)}</select><input className="input" type="number" min="0.01" step="0.01" value={line.amount} onChange={(event) => setRequestForm((current) => ({ ...current, lines: current.lines.map((item, itemIndex) => itemIndex === index ? { ...item, amount: event.target.value } : item) }))} placeholder="Amount" required /><button type="button" className="button-secondary px-2" aria-label="Remove line" onClick={() => setRequestForm((current) => ({ ...current, lines: current.lines.length === 1 ? current.lines : current.lines.filter((_, itemIndex) => itemIndex !== index) }))}><X size={14} /></button></div>)}
+        </div>
+        <div className="flex justify-end border-t border-[var(--color-border)] px-3 py-3 text-[12px] font-semibold text-[var(--color-text-primary)]">Total: {amount(requestForm.lines.reduce((total, line) => total + (Number(line.amount) || 0), 0))}</div>
+      </div>
+      <div className="flex justify-end gap-2"><ModalCancel /><button type="submit" className="button-primary" disabled={saving}><Send size={14} className="button-icon" aria-hidden="true" />Submit request</button></div>
+    </form>
+  );
+
   if (loading && !loadedPeriod) {
     return <LoadingState variant="section" label="Loading Accounting & Finance..." />;
   }
@@ -3094,56 +3324,25 @@ export function FinanceRevisedWorkspace({
         onConfirm={() => { const action = confirmAction; setConfirmAction(null); action?.run(); }}
       />
 
-      {!periodLoaded && !loading ? (
+      {record ? (
+        <RecordPage backLabel={record.parentTitle} onBack={record.form ? requestClose : () => closeRecord(record.parentPath)}>
+          <ModalCloseContext.Provider value={requestClose}>
+            <div className="p-4 sm:p-5">
+              {!loadedPeriod ? <><h2 className="mb-3 text-[17px] font-semibold text-[var(--color-text-primary)]">Finance data could not be loaded</h2><LoadFailed retry={() => void load()} /></>
+                : !record.form ? renderProjectRecord()
+                : !canOperate ? <EmptyState>Only Accounting can use this form.</EmptyState>
+                : record.form === "pay-box-maker" ? renderPayBoxMaker()
+                : renderWorkingFundRequest()}
+            </div>
+          </ModalCloseContext.Provider>
+        </RecordPage>
+      ) : !periodLoaded && !loading ? (
         <Panel title="Finance data could not be loaded">
-          <div className="space-y-3 p-4 text-[12px] sm:p-5">
-            <p className="text-[var(--color-text-secondary)]">Nothing was changed. Try again to see the latest numbers.</p>
-            <button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => void load()}><RefreshCw size={14} /> Try again</button>
-          </div>
+          <div className="p-4 sm:p-5"><LoadFailed retry={() => void load()} /></div>
         </Panel>
       ) : tab === "funds" ? renderFunds() : tab === "daily_fund" ? renderDailyFund() : tab === "requests" ? renderRequests() : tab === "approvals" ? renderApprovals() : tab === "projects" ? renderProjects() : tab === "commissions" ? renderCommissions() : renderHistory()}
 
-      {selectedProject ? <Modal title={textValue(selectedProject, "project_name", "Project")} close={() => setSelectedProject(null)} wide dismissible>
-        <div className="space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--color-text-secondary)]">
-              <FinanceStatus status={selectedProject.project_status} />
-              <span>{compactDescription(selectedProject.quotation_number, selectedProject.client_name, selectedProject.company_name)}</span>
-            </div>
-            <button type="button" className="button-secondary inline-flex items-center gap-2 text-[11px]" onClick={() => void generateProjectPdf()} disabled={saving || detailLoading || Boolean(costingError) || !projectEntries || Boolean(entriesError)}><Download size={14} /> Generate PDF</button>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <MetricCard><Metric label="Still to collect" value={amount(projectMoney(selectedProject).toCollect)} detail={projectMoney(selectedProject).overpaid ? `Client paid ${amount(projectMoney(selectedProject).overpaid)} more than the quotation.` : `Quotation ${amount(selectedProject.total_quotation)} less Cash In ${amount(selectedProject.client_cash_in)}.`} /></MetricCard>
-            <MetricCard><Metric label="Project balance" value={amount(selectedProject.available_balance)} detail="All money in, less all money out." tone={numberValue(selectedProject, "available_balance") < 0 ? "negative" : "positive"} /></MetricCard>
-          </div>
-          {numberValue(selectedProject, "working_fund_support") || numberValue(selectedProject, "outstanding_working_fund") ? (
-            <p className="text-[12px] text-[var(--color-text-secondary)]">
-              Working Funds received <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.working_fund_support)}</strong>
-              <span className="mx-2" aria-hidden="true">·</span>
-              Repaid <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.working_fund_repaid)}</strong>
-              <span className="mx-2" aria-hidden="true">·</span>
-              Still due <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.outstanding_working_fund)}</strong>
-            </p>
-          ) : null}
-          <div>
-            <nav role="tablist" aria-label="Project details" className="app-tabs overflow-x-auto border-b border-[var(--color-border)]">
-              {([["transactions", "Transactions"], ["costing", "Costing"]] as const).map(([key, label]) => (
-                <button key={key} type="button" role="tab" aria-selected={projectTab === key} onClick={() => setProjectTab(key)} className="app-tab whitespace-nowrap">{label}</button>
-              ))}
-            </nav>
-            <div className="overflow-hidden rounded-b-lg border border-t-0 border-[var(--color-border)]">
-              {projectTab === "transactions" ? (
-                entriesError ? <div className="space-y-3 p-4 text-[12px]"><p className="text-[var(--color-danger-text)]">The transactions could not be loaded.</p><p className="text-[var(--color-text-secondary)]">{friendlyMessage(entriesError)}</p><button type="button" className="button-secondary" onClick={() => void load()} disabled={loading}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Try again</button></div>
-                  : projectEntries ? <ActivityTable transactions={projectEntries} view="project" {...activityTableProps} />
-                    : <LoadingState variant="section" label="Loading transactions..." />
-              ) : detailLoading ? <LoadingState variant="section" label="Loading submitted costing..." />
-                : costingError ? <div className="space-y-3 p-4 text-[12px]"><p className="text-[var(--color-danger-text)]">The costing breakdown could not be loaded, so PDF export is disabled.</p><p className="text-[var(--color-text-secondary)]">{friendlyMessage(costingError)}</p><button type="button" className="button-secondary" onClick={() => void loadCosting(selectedProject)}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Retry costing</button></div>
-                  : costingLines.length ? <CostingTable groups={selectedCostingGroups} total={selectedCostingTotal} />
-                    : <EmptyState>No submitted direct-cost lines are available for this quotation.</EmptyState>}
-            </div>
-          </div>
-        </div>
-      </Modal> : null}
+      {discardDialog}
 
       {dialog === "cash_in" ? <Modal title={revisionSource ? "Correct and resubmit client payment" : "Record client payment"} close={closeTransactionDialog}>
         <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={handleCashIn}>
@@ -3162,6 +3361,12 @@ export function FinanceRevisedWorkspace({
               onSelect={(value) => selectCategory("income", value)}
               onAdd={() => openCategoryEditor("income")}
               onEdit={(category) => openCategoryEditor("income", category)}
+              editor={categoryEditor?.direction === "income" ? categoryEditor : null}
+              onEditorChange={(editor) => {
+                setCategoryEditor(editor);
+                if (!editor) setCategoryDropdownDirection("income");
+              }}
+              onEditorSave={() => void saveCategory()}
               onDelete={(category) => {
                 setCategoryDropdownDirection(null);
                 setDeleteCategoryTarget(category);
@@ -3178,13 +3383,13 @@ export function FinanceRevisedWorkspace({
         </form>
       </Modal> : null}
 
-      {dialog === "cash_out" && !commissionRevisionSource ? <Modal dataSize={cashOut.source === "box_maker"} title={cashOut.source === "box_maker" ? "Pay Box Maker" : revisionSource ? "Correct and resubmit expense" : "Record expense"} detail={cashOut.source === "box_maker" ? "Select complete submitted payment forms from one project. The transaction date is always today." : undefined} close={closeTransactionDialog}>
+      {dialog === "cash_out" && !commissionRevisionSource ? <Modal title={revisionSource ? "Correct and resubmit expense" : "Record expense"} close={closeTransactionDialog}>
         <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={handleCashOut}>
           {revisionSource && textValue(revisionSource, "decision_note") ? <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px] sm:col-span-2"><p className="font-semibold text-[var(--color-warning-text)]">GM revision note</p><p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--color-text-primary)]">{textValue(revisionSource, "decision_note")}</p></div> : null}
           <div className="sm:col-span-2">
             <span className="block text-[11px] font-medium text-[var(--color-text-primary)]">Paid from</span>
-            <div className="mt-1 grid grid-cols-3 gap-2" role="group" aria-label="Cash Out source">
-              {(["project", "non_project", "box_maker"] as CashOutSource[]).map((source) => (
+            <div className="mt-1 grid grid-cols-2 gap-2" role="group" aria-label="Cash Out source">
+              {(["project", "non_project"] as CashOutSource[]).map((source) => (
                 <button
                   key={source}
                   type="button"
@@ -3193,114 +3398,49 @@ export function FinanceRevisedWorkspace({
                     ...current,
                     source,
                     projectId: source === "project" ? current.projectId : "",
-                    categoryId: source === "box_maker" ? "" : current.categoryId,
-                    amount: source === "box_maker" ? "" : current.amount,
-                    boxMakerRequestIds: source === "box_maker" ? current.boxMakerRequestIds : [],
                   }))}
-                  disabled={Boolean(revisionSource) || (source === "box_maker" && !canOperate)}
+                  disabled={Boolean(revisionSource)}
                   aria-pressed={cashOut.source === source}
                 >
-                  {source === "project" ? "Project money" : source === "non_project" ? "Daily Fund" : `Box Maker${boxMakerPaymentFormGroups.length ? ` (${boxMakerPaymentFormGroups.length})` : ""}`}
+                  {source === "project" ? "Project money" : "Daily Fund"}
                 </button>
               ))}
             </div>
           </div>
-          {cashOut.source === "box_maker" ? (
-            <div className="space-y-3 sm:col-span-2">
-              <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
-                <span>Project<RequiredMark /></span>
-                <SearchableSelect
-                  options={boxMakerCashoutProjectOptions}
-                  value={validBoxMakerCashoutProjectId}
-                  onChange={(value) => {
-                    setBoxMakerCashoutProjectId(value);
-                    setCashOut((current) => ({ ...current, boxMakerRequestIds: [] }));
-                  }}
-                  placeholder={boxMakerCashoutProjectOptions.length ? "Select project" : "No projects with payment forms"}
-                  searchPlaceholder="Search project, client, or quotation"
-                  noResultsLabel="No project has submitted payment forms for cashout."
-                  ariaLabel="Box Maker cashout project"
-                  required
-                  clearable={false}
-                  disabled={saving || !boxMakerCashoutProjectOptions.length}
-                  className="mt-1"
-                />
-              </label>
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-[11px]">
-                <span className="text-[var(--color-text-secondary)]">Submitted payment forms awaiting cashout</span>
-                <span className="font-semibold text-[var(--color-text-primary)]">
-                  {selectedBoxMakerCashoutForms.length
-                    ? `${selectedBoxMakerCashoutForms.length} form${selectedBoxMakerCashoutForms.length === 1 ? "" : "s"} · ${selectedBoxMakerCashoutBoxMakers} Box Maker${selectedBoxMakerCashoutBoxMakers === 1 ? "" : "s"} · ${selectedBoxMakerCashoutBoxCount} box${selectedBoxMakerCashoutBoxCount === 1 ? "" : "es"} · ${amount(selectedBoxMakerCashoutTotal)}`
-                    : "No forms selected"}
-                </span>
-              </div>
-              <BalancePreview currentLabel="Daily Fund now" current={numberValue(dailySnapshot, "daily_fund_balance")} afterLabel="After cashout" after={numberValue(dailySnapshot, "daily_fund_balance") - selectedBoxMakerCashoutTotal} />
-              <LaterReceiptField label="Cashout receipt image" ariaLabel="Choose Box Maker cashout receipt image" file={cashOut.receiptFile} onChange={(file) => setCashOut((current) => ({ ...current, receiptFile: file }))} onProblem={showError} />
-              {visibleBoxMakerPaymentFormGroups.length ? (
-                <div className="table-shell max-h-[390px] overflow-auto">
-                  <FinanceTable
-                    label="Payment forms awaiting cashout"
-                    rows={visibleBoxMakerPaymentFormGroups}
-                    rowKey={(form) => form.key}
-                    minWidth={820}
-                    columns={[
-                      { label: "Select", card: "status", cell: (form) => <input type="checkbox" className="size-4" checked={form.requestIds.every((requestId) => cashOut.boxMakerRequestIds.includes(requestId))} onChange={() => toggleBoxMakerCashoutForm(form)} aria-label={`Select ${form.controlNumber || "Box Maker payment form"}`} /> },
-                      { label: "Payment form", card: "title", cell: (form) => <EntryDescription title={form.controlNumber || "Payment form"} lines={[dateLabel(form.requestedAt)]} /> },
-                      { label: "Box Makers", cell: (form) => [...new Set(form.lines.map((line) => textValue(line, "box_maker_name")))].filter(Boolean).join(", ") || null },
-                      { label: "Boxes", cell: (form) => <>{[...new Set(form.lines.map((line) => textValue(line, "box_name")))].filter(Boolean).join(", ") || "—"}<span className="block text-[11px] text-[var(--color-text-secondary)]">Boxes finished: {form.lines.reduce((total, line) => total + numberValue(line, "completed_quantity"), 0).toLocaleString()} of {form.lines.reduce((total, line) => total + numberValue(line, "planned_quantity"), 0).toLocaleString()}</span><span className="block text-[11px] text-[var(--color-text-secondary)]">{form.itemCount} box line{form.itemCount === 1 ? "" : "s"}</span></> },
-                      { label: "Total", align: "right", cell: (form) => <strong>{amount(form.totalRequested)}</strong> },
-                    ]}
-                    actions={(form) => (
-                      <TableActions>
-                        <ActionIcon label="Open" confirm={false} disabled={!form.pdfStoragePath || paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(form.lines[0])}><Eye size={15} aria-hidden="true" /></ActionIcon>
-                        <ActionIcon label="Download" confirm={false} disabled={!form.pdfStoragePath || paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(form.lines[0], { download: true })}><Download size={15} aria-hidden="true" /></ActionIcon>
-                        <ActionIcon label="Print" confirm={false} disabled={!form.pdfStoragePath || paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(form.lines[0], { print: true })}><Printer size={15} aria-hidden="true" /></ActionIcon>
-                        <ActionIcon label="Return for revision" confirm={false} disabled={saving || !form.paymentFormId} onClick={() => { setPaymentFormToReturn(form.lines[0]); setPaymentFormReturnNote(""); }}><RotateCcw size={15} aria-hidden="true" /></ActionIcon>
-                      </TableActions>
-                    )}
-                  />
-                </div>
-              ) : (
-                <EmptyState>
-                  {validBoxMakerCashoutProjectId
-                    ? "No submitted Box Maker payment forms are awaiting Finance cashout for this project."
-                    : "Select a project to view its submitted payment forms."}
-                </EmptyState>
-              )}
-              <p className="text-[11px] text-[var(--color-text-secondary)]">Cashout date: <span className="font-medium text-[var(--color-text-primary)]">{dateLabel(localDate())}</span>. Each form is paid in full.</p>
-            </div>
-          ) : (
-            <>
-              {cashOut.source === "project" ? <label className="block text-[11px] font-medium text-[var(--color-text-primary)] sm:col-span-2"><span>Project<RequiredMark /></span><SearchableSelect options={openProjectOptions} value={cashOut.projectId} onChange={(value) => setCashOut((current) => ({ ...current, projectId: value }))} placeholder={openProjectOptions.length ? "Select project" : "No open projects available"} searchPlaceholder="Search project, client, or quotation" noResultsLabel="No matching project found." ariaLabel="Cash Out project" required clearable={false} disabled={Boolean(revisionSource) || !openProjectOptions.length} className="mt-1" /></label> : null}
-              <label className="block text-[11px] font-medium text-[var(--color-text-primary)] sm:col-span-2">
-                <span>Cash Out category<RequiredMark /></span>
-                <FinanceCategoryPicker
-                  direction="expense"
-                  value={cashOut.categoryId}
-                  categories={categories}
-                  canManage={canOperate}
-                  open={categoryDropdownDirection === "expense"}
-                  saving={saving}
-                  onToggle={() => setCategoryDropdownDirection((current) => current === "expense" ? null : "expense")}
-                  onSelect={(value) => selectCategory("expense", value)}
-                  onAdd={() => openCategoryEditor("expense")}
-                  onEdit={(category) => openCategoryEditor("expense", category)}
-                  onDelete={(category) => {
-                    setCategoryDropdownDirection(null);
-                    setDeleteCategoryTarget(category);
-                  }}
-                />
-              </label>
-              <Field label="Amount" value={cashOut.amount} onChange={(value) => setCashOut((current) => ({ ...current, amount: value }))} type="number" min="0.01" step="0.01" required />
-              <Field label="Cash Out date" value={cashOut.date} onChange={(value) => setCashOut((current) => ({ ...current, date: value }))} type="date" required />
-              {cashOut.source === "project" && cashOut.projectId ? <BalancePreview currentLabel="Current project balance" current={cashOutCurrentBalance} afterLabel="Balance after Cash Out" after={cashOutAfterBalance} /> : null}
-              {cashOut.source === "non_project" ? <BalancePreview currentLabel="Current Daily Fund balance" current={cashOutCurrentBalance} afterLabel="Balance after Cash Out" after={cashOutAfterBalance} /> : null}
-              <LaterReceiptField label="Receipt image" ariaLabel="Choose Cash Out receipt image" file={cashOut.receiptFile} keepsReceipt={cashOutKeepsReceipt} onChange={(file) => setCashOut((current) => ({ ...current, receiptFile: file }))} onProblem={showError} />
-            </>
-          )}
-          <Field label="Reference" value={cashOut.reference} onChange={(value) => setCashOut((current) => ({ ...current, reference: value }))} placeholder={cashOut.source === "box_maker" ? "Cashout reference (optional if note is filled)" : "Voucher or receipt reference"} />
-          <div className="sm:col-span-2"><TextArea label="Note" value={cashOut.note} onChange={(value) => setCashOut((current) => ({ ...current, note: value }))} required={cashOutNoteRequired} placeholder={cashOut.source === "box_maker" ? "Required when there is no reference or receipt" : "What is this Cash Out for?"} /></div>
-          <div className="flex justify-end gap-2 sm:col-span-2"><ModalCancel /><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving || (cashOut.source === "box_maker" && !cashOut.boxMakerRequestIds.length)}><ArrowUpFromLine size={15} /> {cashOut.source === "box_maker" ? "Cash out selected forms" : revisionSource ? "Resubmit Cash Out" : "Submit for GM approval"}</button></div>
+          {cashOut.source === "project" ? <label className="block text-[11px] font-medium text-[var(--color-text-primary)] sm:col-span-2"><span>Project<RequiredMark /></span><SearchableSelect options={openProjectOptions} value={cashOut.projectId} onChange={(value) => setCashOut((current) => ({ ...current, projectId: value }))} placeholder={openProjectOptions.length ? "Select project" : "No open projects available"} searchPlaceholder="Search project, client, or quotation" noResultsLabel="No matching project found." ariaLabel="Cash Out project" required clearable={false} disabled={Boolean(revisionSource) || !openProjectOptions.length} className="mt-1" /></label> : null}
+          <label className="block text-[11px] font-medium text-[var(--color-text-primary)] sm:col-span-2">
+            <span>Cash Out category<RequiredMark /></span>
+            <FinanceCategoryPicker
+              direction="expense"
+              value={cashOut.categoryId}
+              categories={categories}
+              canManage={canOperate}
+              open={categoryDropdownDirection === "expense"}
+              saving={saving}
+              onToggle={() => setCategoryDropdownDirection((current) => current === "expense" ? null : "expense")}
+              onSelect={(value) => selectCategory("expense", value)}
+              onAdd={() => openCategoryEditor("expense")}
+              onEdit={(category) => openCategoryEditor("expense", category)}
+              editor={categoryEditor?.direction === "expense" ? categoryEditor : null}
+              onEditorChange={(editor) => {
+                setCategoryEditor(editor);
+                if (!editor) setCategoryDropdownDirection("expense");
+              }}
+              onEditorSave={() => void saveCategory()}
+              onDelete={(category) => {
+                setCategoryDropdownDirection(null);
+                setDeleteCategoryTarget(category);
+              }}
+            />
+          </label>
+          <Field label="Amount" value={cashOut.amount} onChange={(value) => setCashOut((current) => ({ ...current, amount: value }))} type="number" min="0.01" step="0.01" required />
+          <Field label="Cash Out date" value={cashOut.date} onChange={(value) => setCashOut((current) => ({ ...current, date: value }))} type="date" required />
+          {cashOut.source === "project" && cashOut.projectId ? <BalancePreview currentLabel="Current project balance" current={cashOutCurrentBalance} afterLabel="Balance after Cash Out" after={cashOutAfterBalance} /> : null}
+          {cashOut.source === "non_project" ? <BalancePreview currentLabel="Current Daily Fund balance" current={cashOutCurrentBalance} afterLabel="Balance after Cash Out" after={cashOutAfterBalance} /> : null}
+          <LaterReceiptField label="Receipt image" ariaLabel="Choose Cash Out receipt image" file={cashOut.receiptFile} keepsReceipt={cashOutKeepsReceipt} onChange={(file) => setCashOut((current) => ({ ...current, receiptFile: file }))} onProblem={showError} />
+          <Field label="Reference" value={cashOut.reference} onChange={(value) => setCashOut((current) => ({ ...current, reference: value }))} placeholder="Voucher or receipt reference" />
+          <div className="sm:col-span-2"><TextArea label="Note" value={cashOut.note} onChange={(value) => setCashOut((current) => ({ ...current, note: value }))} required={cashOutNoteRequired} placeholder="What is this Cash Out for?" /></div>
+          <div className="flex justify-end gap-2 sm:col-span-2"><ModalCancel /><button type="submit" className="button-primary inline-flex items-center gap-2" disabled={!canOperate || saving}><ArrowUpFromLine size={15} /> {revisionSource ? "Resubmit Cash Out" : "Submit for GM approval"}</button></div>
         </form>
       </Modal> : null}
 
@@ -3340,49 +3480,6 @@ export function FinanceRevisedWorkspace({
         </form>
       </Modal> : null}
 
-      {categoryEditor ? <Modal title={categoryEditor.id ? "Edit category" : "Add category"} close={() => {
-        const direction = categoryEditor.direction;
-        setCategoryEditor(null);
-        setCategoryDropdownDirection(direction);
-      }}>
-        <form className="grid gap-4" onSubmit={(event) => {
-          event.preventDefault();
-          void saveCategory();
-        }}>
-          <p className="text-[11px] text-[var(--color-text-secondary)]">
-            {categoryEditor.direction === "income" ? "Cash In category" : "Cash Out category"}
-          </p>
-          <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
-            Category name
-            <input
-              autoFocus
-              required
-              maxLength={100}
-              className="input mt-1 w-full"
-              value={categoryEditor.name}
-              onChange={(event) => setCategoryEditor((current) => current ? { ...current, name: event.target.value } : current)}
-              placeholder={categoryEditor.direction === "income" ? "Downpayment, progress payment..." : "Materials, payroll, rent..."}
-            />
-          </label>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              className="button-secondary"
-              onClick={() => {
-                const direction = categoryEditor.direction;
-                setCategoryEditor(null);
-                setCategoryDropdownDirection(direction);
-              }}
-            ><X size={14} className="button-icon" aria-hidden="true" />
-              Cancel
-            </button>
-            <button type="submit" className="button-primary" disabled={saving || !categoryEditor.name.trim()}><Save size={14} className="button-icon" aria-hidden="true" />
-              {categoryEditor.id ? "Save name" : "Add category"}
-            </button>
-          </div>
-        </form>
-      </Modal> : null}
-
       {deleteCategoryTarget ? <Modal title={`Remove ${textValue(deleteCategoryTarget, "name", "category")}?`} close={() => setDeleteCategoryTarget(null)}>
         <div className="space-y-4">
           <p className="text-[12px] text-[var(--color-text-primary)]">Remove this category? Historical transactions will keep their category reference. Categories already in use are archived safely.</p>
@@ -3414,8 +3511,8 @@ export function FinanceRevisedWorkspace({
       {dialog === "record" ? <Modal title="What happened?" close={() => setDialog(null)} dismissible>
         <ChoiceList choices={[
           { label: "Client paid us", detail: "Add a client payment to its project", onClick: () => setDialog("cash_in") },
-          { label: "We paid an expense", detail: "From project money or the Daily Fund", onClick: () => openCashOut("project") },
-          { label: "We paid a Box Maker", detail: boxMakerPaymentFormGroups.length ? `${boxMakerPaymentFormGroups.length} payment ${boxMakerPaymentFormGroups.length === 1 ? "form is" : "forms are"} ready to pay` : "No payment forms are waiting", onClick: () => openCashOut("box_maker") },
+          { label: "We paid an expense", detail: "From project money or the Daily Fund", onClick: openCashOut },
+          { label: "We paid a Box Maker", detail: boxMakerPaymentFormGroups.length ? `${boxMakerPaymentFormGroups.length} payment ${boxMakerPaymentFormGroups.length === 1 ? "form is" : "forms are"} ready to pay` : "No payment forms are waiting", onClick: () => openForm("pay-box-maker") },
           { label: "Return project support", detail: "A finished project gives money back to Working", onClick: () => void openReturnSupport() },
           { label: "Return Daily Fund", detail: "Send unused daily money back to Working", disabled: numberValue(dailySnapshot, "daily_fund_balance") <= 0, onClick: () => { setDialog(null); setDailyFundReturnRequest({}); setDailyFundReturnAmount(String(numberValue(dailySnapshot, "daily_fund_balance"))); } },
         ]} />
@@ -3424,7 +3521,7 @@ export function FinanceRevisedWorkspace({
       {dialog === "request" ? <Modal title="What do you need?" close={() => setDialog(null)} dismissible>
         <ChoiceList choices={[
           { label: "Daily Fund refill", detail: "For everyday expenses and Box Makers", onClick: () => setDialog("daily_request") },
-          { label: "Project support", detail: "A project is short of money", onClick: () => { setDialog(null); setSelectedRequest({ new: true }); } },
+          { label: "Project support", detail: "A project is short of money", onClick: () => openForm("request-working-funds") },
         ]} />
       </Modal> : null}
 
@@ -3474,22 +3571,7 @@ export function FinanceRevisedWorkspace({
         </form>
       </Modal> : null}
 
-      {selectedRequest?.new ? <Modal title="Request Working Funds" detail="Select one project and provide the exact breakdown the GM will review." close={() => setSelectedRequest(null)} wide>
-        <form className="space-y-4" onSubmit={handleRequest}>
-          <div className="grid gap-3 sm:grid-cols-2"><label className="block text-[11px] font-medium text-[var(--color-text-primary)]"><span>Project<RequiredMark /></span><SearchableSelect options={openProjectOptions} value={requestForm.projectId} onChange={(value) => setRequestForm((current) => ({ ...current, projectId: value }))} placeholder={openProjectOptions.length ? "Select project" : "No open projects available"} searchPlaceholder="Search project, client, or quotation" noResultsLabel="No matching project found." ariaLabel="Working Funds project" required clearable={false} disabled={!openProjectOptions.length} className="mt-1" /></label><Field label="Purpose" value={requestForm.purpose} onChange={(value) => setRequestForm((current) => ({ ...current, purpose: value }))} placeholder="Materials needed to continue..." required /></div>
-          <TextArea label="Request note" value={requestForm.note} onChange={(value) => setRequestForm((current) => ({ ...current, note: value }))} placeholder="Optional context for the GM" />
-          <div className="rounded-lg border border-[var(--color-border)]">
-            <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2"><p className="text-[11px] font-semibold text-[var(--color-text-primary)]">Expense breakdown</p><button type="button" className="button-secondary inline-flex items-center gap-1 text-[10px]" onClick={() => setRequestForm((current) => ({ ...current, lines: [...current.lines, { description: "", category: "", amount: "" }] }))}><Plus size={13} /> Add line</button></div>
-            <div className="space-y-2 p-3">
-              {requestForm.lines.map((line, index) => <div key={index} className="grid gap-2 sm:grid-cols-[1fr_170px_140px_auto]"><input className="input" value={line.description} onChange={(event) => setRequestForm((current) => ({ ...current, lines: current.lines.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item) }))} placeholder="Expense description" required /><select className="input" aria-label="Expense category" value={line.category} required onChange={(event) => setRequestForm((current) => ({ ...current, lines: current.lines.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item) }))}><option value="">Select category</option>{[...new Set([line.category, ...expenseCategoryNames])].filter(Boolean).map((name) => <option key={name} value={name}>{name}</option>)}</select><input className="input" type="number" min="0.01" step="0.01" value={line.amount} onChange={(event) => setRequestForm((current) => ({ ...current, lines: current.lines.map((item, itemIndex) => itemIndex === index ? { ...item, amount: event.target.value } : item) }))} placeholder="Amount" required /><button type="button" className="button-secondary px-2" aria-label="Remove line" onClick={() => setRequestForm((current) => ({ ...current, lines: current.lines.length === 1 ? current.lines : current.lines.filter((_, itemIndex) => itemIndex !== index) }))}><X size={14} /></button></div>)}
-            </div>
-            <div className="flex justify-end border-t border-[var(--color-border)] px-3 py-3 text-[12px] font-semibold text-[var(--color-text-primary)]">Total: {amount(requestForm.lines.reduce((total, line) => total + (Number(line.amount) || 0), 0))}</div>
-          </div>
-          <div className="flex justify-end gap-2"><ModalCancel /><button type="submit" className="button-primary" disabled={saving}><Send size={14} className="button-icon" aria-hidden="true" />Submit request</button></div>
-        </form>
-      </Modal> : null}
-
-      {selectedRequest && !selectedRequest.new ? (
+      {selectedRequest ? (
         <Modal title="Working Fund request" close={() => setSelectedRequest(null)} dismissible>
           <div className="space-y-4">
             <FinanceFacts items={[
