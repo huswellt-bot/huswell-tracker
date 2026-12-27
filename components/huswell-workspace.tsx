@@ -32,7 +32,7 @@ import {
   type ProductionProjectContext,
 } from "@/lib/production-monitoring";
 import { LongText } from "@/components/ui/long-text";
-import { TableActions, ActionIcon } from "@/components/ui/table-actions";
+import { TableActions, ActionIcon, confirmationFor } from "@/components/ui/table-actions";
 import { friendlyMessage } from "@/lib/friendly-message";
 import {
   Dispatch,
@@ -550,7 +550,7 @@ function SegmentedToggle({
   disabled?: boolean;
 }) {
   const sizing = size === "compact"
-    ? "min-h-6 px-1 text-[10px] font-semibold"
+    ? "min-h-6 px-2.5 text-[10px] font-semibold"
     : "min-h-8 px-3 text-[12px] font-medium";
 
   return (
@@ -612,7 +612,7 @@ const pricingMarkupDefinitions: Array<{
   { key: "sales_commission", label: "Sales Executive Commission", fallback: "0", legacyKeys: ["production_commission", "commission_default_rate"] },
   { key: "incentives", label: "Incentives", fallback: "0", legacyKeys: [] },
   { key: "discounts", label: "Discounts", fallback: "0", legacyKeys: [] },
-  { key: "third_party_markup", label: "Third Party Mark Up", fallback: "15", legacyKeys: ["default_additional_markup"] },
+  { key: "third_party_markup", label: "Third Party Markup", fallback: "15", legacyKeys: ["default_additional_markup"] },
   { key: "vat", label: "VAT", fallback: "12", legacyKeys: ["vat_rate"] },
 ];
 const pricingMarkupDefaultDefinitions = pricingMarkupDefinitions;
@@ -1169,7 +1169,7 @@ const normalizeDisplayText = (value: string) =>
     .replaceAll("â€œ", "\"")
     .replaceAll("â€", "\"")
     .replaceAll("â€¦", "...");
-const text = (value: unknown, fallback = "-") =>
+const text = (value: unknown, fallback = "—") =>
   normalizeDisplayText(
     value === null || value === undefined || value === ""
       ? fallback
@@ -1384,7 +1384,7 @@ function WorkspaceListFilters({
   hasFilters: boolean;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-[#edf0f5] py-3">
+    <div className="filter-bar flex flex-wrap items-center gap-2 py-3">
       <label className="relative min-w-0 flex-1 sm:min-w-56 sm:max-w-sm" htmlFor={`${monthLabel.toLowerCase().replaceAll(" ", "-")}-list-search`}>
         <Search className="search-icon pointer-events-none absolute left-3 text-[#8b92a1]" size={15} />
         <span className="sr-only">Search records</span>
@@ -1398,7 +1398,7 @@ function WorkspaceListFilters({
         />
       </label>
       <label className="flex items-center gap-2 text-[12px] text-[#687386]">
-        <span className="whitespace-nowrap">{monthLabel}</span>
+        <span className="whitespace-nowrap">{monthLabel}{!month && " (all)"}</span>
         <input
           type="month"
           value={month}
@@ -1423,7 +1423,6 @@ function WorkspaceListFilters({
           ))}
         </select>
       )}
-      {!month && <span className="text-[11px] text-[#8b92a1]">All months</span>}
       {hasFilters && (
         <Button secondary onClick={onClear}><Eraser size={14} className="button-icon" aria-hidden="true" />
           Clear filters
@@ -1437,6 +1436,14 @@ const titleCase = (value: string) =>
     /(^|[^A-Za-z'])([a-z])/g,
     (_, prefix: string, letter: string) => `${prefix}${letter.toUpperCase()}`,
   );
+/** A stored code such as "quality_check" as words: "Quality check". */
+const sentenceLabel = (value: string) => {
+  const words = value.replaceAll("_", " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+/** The form label of a changed field, so requests read like the form. */
+const approvalChangeLabel = (key: string) =>
+  leads.fields.find((field) => field.key === key)?.label ?? sentenceLabel(key);
 const titleCaseEntry = (value: string, key = "") =>
   key === "term" || /(?:email|url|phone|tin|sku|(?:^|_)no$|number|password|id)/i.test(key)
     ? value
@@ -1453,11 +1460,11 @@ const quotationParty = (quote: Row, store: Store) => {
   return {
     clientName: text(
       quote.client_contact_name,
-      text(lead?.contact_name, text(customer?.contact_name, "-")),
+      text(lead?.contact_name, text(customer?.contact_name, "—")),
     ),
     companyName: text(
       quote.client_name,
-      text(lead?.client_name, text(customer?.company_name, "-")),
+      text(lead?.client_name, text(customer?.company_name, "—")),
     ),
   };
 };
@@ -2546,7 +2553,7 @@ const leads: Module = {
   add: "Add lead",
   fields: [
     { key: "date_sent", label: leadRecordedDateLabel, type: "date" },
-    { key: "contact_name", label: "Contact Person's Fullname", required: true },
+    { key: "contact_name", label: "Contact Person's Full Name", required: true },
     { key: "client_name", label: "Company Name" },
     { key: "address", label: "Company Address", type: "textarea" },
     { key: "email", label: "Email" },
@@ -2597,7 +2604,7 @@ const leads: Module = {
       value: (r, s) => {
         const name = text(
           s.profiles.find((profile) => profile.id === r.endorsed_by)?.full_name,
-          "-",
+          "—",
         );
         return name.includes("@") ? name.split("@")[0] : name;
       },
@@ -2607,7 +2614,7 @@ const leads: Module = {
       value: (r, s) => {
         const name = text(
           s.profiles.find((profile) => profile.id === r.endorsed_to)?.full_name,
-          "-",
+          "—",
         );
         return name.includes("@") ? name.split("@")[0] : name;
       },
@@ -4164,7 +4171,7 @@ function LeadCoordinatorTransferredLeads({
   );
 
   return (
-    <div className="-m-3 min-h-[calc(100vh-76px)] bg-white sm:-m-4 sm:min-h-[calc(100vh-84px)] lg:-m-5">
+    <div className="-m-2 min-h-[calc(100vh-76px)] bg-white sm:-m-3 sm:min-h-[calc(100vh-84px)] lg:-m-4">
       <Panel
         title="Leads"
         detail="Review leads transferred to Sales & Pricing Officers."
@@ -4174,10 +4181,10 @@ function LeadCoordinatorTransferredLeads({
         <LeadWorkspaceTabs
           active="transferred_leads"
           onChange={onLeadModeChange}
-          className="px-4 sm:px-6 lg:px-7"
+          className="px-4 sm:px-5"
           showTransferredLeads
         />
-        <header className="border-t border-[#edf0f5] px-4 py-4 sm:px-6 lg:px-7">
+        <header className="border-t border-[#edf0f5] px-4 py-4 sm:px-5">
           <h2 className="text-[15px] font-semibold text-[#202938]">
             Transferred Leads
           </h2>
@@ -4185,7 +4192,7 @@ function LeadCoordinatorTransferredLeads({
             These leads have left your active Leads list because ownership moved to the selected Sales &amp; Pricing Officer.
           </p>
         </header>
-        <div className="flex flex-wrap gap-2 border-t border-[#edf0f5] px-4 py-2 sm:px-6 lg:px-7">
+        <div className="filter-bar flex flex-wrap gap-2 border-t border-[#edf0f5] px-4 py-2 sm:px-5">
           <label className="relative min-w-0 flex-1 sm:min-w-56">
             <Search
               className="search-icon pointer-events-none absolute left-3 text-[#8b92a1]"
@@ -4242,7 +4249,7 @@ function LeadCoordinatorTransferredLeads({
                       <ClientCompanyNames clientName={row.contact_name} companyName={row.client_name} />
                     </td>
                     <td className="px-5 py-3 align-middle">
-                      {text(row.project_name, "-")}
+                      {text(row.project_name, "—")}
                     </td>
                     <td className="px-5 py-3 align-middle">
                       {text(row.transferred_to_name, "Sales & Pricing Officer")}
@@ -4254,7 +4261,7 @@ function LeadCoordinatorTransferredLeads({
                 ))}
               </Table>
             </div>
-            <div className="border-t border-[#edf0f5] px-4 py-3 text-[12px] text-[#626b7a] sm:px-6 lg:px-7">
+            <div className="border-t border-[#edf0f5] px-4 py-3 text-[12px] text-[#626b7a] sm:px-5">
               {filteredRows.length} record{filteredRows.length === 1 ? "" : "s"}
             </div>
           </>
@@ -4347,7 +4354,7 @@ function PricingOfficerActiveEndorsements({
   );
 
   return (
-    <div className="-m-3 min-h-[calc(100vh-76px)] bg-white sm:-m-4 sm:min-h-[calc(100vh-84px)] lg:-m-5">
+    <div className="-m-2 min-h-[calc(100vh-76px)] bg-white sm:-m-3 sm:min-h-[calc(100vh-84px)] lg:-m-4">
       <Panel
         title="Leads"
         detail="Review the leads you endorsed to another Sales & Pricing Officer."
@@ -4357,17 +4364,17 @@ function PricingOfficerActiveEndorsements({
         <LeadWorkspaceTabs
           active="endorsed_leads"
           onChange={onLeadModeChange}
-          className="px-4 sm:px-6 lg:px-7"
+          className="px-4 sm:px-5"
           showLeadChangeRequests
           showEndorsedLeads
         />
-        <header className="border-t border-[#edf0f5] px-4 py-4 sm:px-6 lg:px-7">
+        <header className="border-t border-[#edf0f5] px-4 py-4 sm:px-5">
           <h2 className="text-[15px] font-semibold text-[#202938]">My Endorsements</h2>
           <p className="mt-1 text-[12px] text-[#8b92a1]">
             These are active endorsements made by you. Ownership and quotation work now belong to the selected officer.
           </p>
         </header>
-        <div className="flex flex-wrap gap-2 border-t border-[#edf0f5] px-4 py-2 sm:px-6 lg:px-7">
+        <div className="filter-bar flex flex-wrap gap-2 border-t border-[#edf0f5] px-4 py-2 sm:px-5">
           <label className="relative min-w-0 flex-1 sm:min-w-56">
             <Search
               className="search-icon pointer-events-none absolute left-3 text-[#8b92a1]"
@@ -4424,7 +4431,7 @@ function PricingOfficerActiveEndorsements({
                       <ClientCompanyNames clientName={row.contact_name} companyName={row.client_name} />
                     </td>
                     <td className="px-5 py-3 align-middle">
-                      {text(row.project_name, "-")}
+                      {text(row.project_name, "—")}
                     </td>
                     <td className="px-5 py-3 align-middle">
                       {text(row.endorsed_to_name, "Sales & Pricing Officer")}
@@ -4436,7 +4443,7 @@ function PricingOfficerActiveEndorsements({
                 ))}
               </Table>
             </div>
-            <div className="border-t border-[#edf0f5] px-4 py-3 text-[12px] text-[#626b7a] sm:px-6 lg:px-7">
+            <div className="border-t border-[#edf0f5] px-4 py-3 text-[12px] text-[#626b7a] sm:px-5">
               {filteredRows.length} record{filteredRows.length === 1 ? "" : "s"}
             </div>
           </>
@@ -5472,7 +5479,7 @@ function Dialog({
       <ConfirmationDialog
         open={confirmOpen}
         title="Confirm save"
-        description={`Are you sure you want to ${saveLabel.toLowerCase()}?`}
+        description={confirmationFor(saveLabel)}
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => {
           setConfirmOpen(false);
@@ -6505,7 +6512,7 @@ function Records({
   const save = async (nextValues = values) => {
     if (module.table === "leads" && !editing) {
       const missingFields = [
-        ["contact_name", "Contact Person's Fullname"],
+        ["contact_name", "Contact Person's Full Name"],
         ["address", "Company Address"],
         ["phone", "Contact Number"],
       ]
@@ -7147,7 +7154,7 @@ function Records({
     !text(row.date_contacted, "").trim() &&
     (memberRole(role) || (isProjectOfficerRole(role) && canActOnLead(row)));
   const isPageLayout = module.table === "leads";
-  const contentPadding = isPageLayout ? "px-4 sm:px-6 lg:px-7" : "px-4 sm:px-5";
+  const contentPadding = isPageLayout ? "px-4 sm:px-5" : "px-4 sm:px-5";
   const leadActionsAtEnd = leadRemarksEnabled;
   const rowActions = (row: Row) => {
     const unendorsementRequest = pendingLeadUnendorsement(row);
@@ -7326,7 +7333,7 @@ function Records({
   };
   if (isLeadChangeRequestsPage && onLeadModeChange) {
     return (
-      <div className="-m-3 min-h-[calc(100vh-76px)] bg-white sm:-m-4 sm:min-h-[calc(100vh-84px)] lg:-m-5">
+      <div className="-m-2 min-h-[calc(100vh-76px)] bg-white sm:-m-3 sm:min-h-[calc(100vh-84px)] lg:-m-4">
         <Panel
           title={module.title}
           detail={module.detail}
@@ -7349,7 +7356,7 @@ function Records({
           </header>
           {ownLeadChangeRequests.length ? (
             <>
-              <div className="flex flex-wrap gap-2 border-t border-[#edf0f5] px-4 py-2 sm:px-6 lg:px-7">
+              <div className="filter-bar flex flex-wrap gap-2 border-t border-[#edf0f5] px-4 py-2 sm:px-5">
                 <label className="relative min-w-0 flex-1 sm:min-w-56">
                   <Search
                     className="search-icon pointer-events-none absolute left-3 text-[#8b92a1]"
@@ -7413,7 +7420,7 @@ function Records({
                           <td className="px-5 py-3">
                             <ClientCompanyNames clientName={clientName} companyName={display.clientName} emptyLabel="Lead record unavailable" />
                           </td>
-                          <td className="px-5 py-3"><LongText text={changeSummary || "-"} /></td>
+                          <td className="px-5 py-3"><LongText text={changeSummary || "—"} /></td>
                           <td className="whitespace-nowrap px-5 py-3">{day(request.submitted_at)}</td>
                           <td className="px-5 py-3"><Status value={request.status} /></td>
                           <td className="px-5 py-3">{renderRecordNote("Your note", display.projectName, request.request_note)}</td>
@@ -7470,7 +7477,7 @@ function Records({
     <div
       className={
         isPageLayout
-          ? "-m-3 min-h-[calc(100vh-76px)] bg-white sm:-m-4 sm:min-h-[calc(100vh-84px)] lg:-m-5"
+          ? "-m-2 min-h-[calc(100vh-76px)] bg-white sm:-m-3 sm:min-h-[calc(100vh-84px)] lg:-m-4"
           : "space-y-5"
       }
     >
@@ -7620,7 +7627,7 @@ function Records({
           </div>
         )}
         <div
-          className={`flex flex-wrap gap-2 border-t border-[#edf0f5] ${contentPadding} py-2`}
+          className={`filter-bar flex flex-wrap gap-2 border-t border-[#edf0f5] ${contentPadding} py-2`}
         >
           <label className="relative min-w-0 flex-1 sm:min-w-56">
             <Search
@@ -7668,7 +7675,7 @@ function Records({
                   }}
                   className={`lead-filter-select min-h-9 rounded-lg border border-[#d9e0e9] bg-white px-3 text-[12px] font-medium outline-none focus:border-[#c43b43] ${evaluationFilter === "all" ? "text-[#8b92a1]" : "text-[#202938]"}`}
                 >
-                  <option value="all">Filter By Lead Status</option>
+                  <option value="all">All lead statuses</option>
                   {isGeneralManager && (
                     <option value="unassigned">Unassigned</option>
                   )}
@@ -7690,7 +7697,7 @@ function Records({
                   }}
                   className={`lead-filter-select min-h-9 rounded-lg border border-[#d9e0e9] bg-white px-3 text-[12px] font-medium outline-none focus:border-[#c43b43] ${doneDealStatusFilter === "all" ? "text-[#8b92a1]" : "text-[#202938]"}`}
                 >
-                  <option value="all">Filter By Done Deal Status</option>
+                  <option value="all">All done deal statuses</option>
                   {doneDealStatuses.map((status) => (
                     <option key={status} value={status.split("|")[0]}>
                       {status.split("|")[1]}
@@ -7711,7 +7718,7 @@ function Records({
                   className="min-h-9 rounded-lg border border-[#d9e0e9] bg-white px-2 text-[12px] text-[#202938] outline-none focus:border-[#c43b43]"
                 />
               </label>
-              <Button
+              {monthFilter && <Button
                 secondary
                 onClick={() => {
                   setMonthFilter("");
@@ -7719,7 +7726,7 @@ function Records({
                 }}
               ><CalendarDays size={14} className="button-icon" aria-hidden="true" />
                 All months
-              </Button>
+              </Button>}
               {leadOfficerDistribution.length > 0 && (
                 <Button
                   secondary
@@ -7955,7 +7962,7 @@ function Records({
                             className="text-[11px] text-[#8b92a1]"
                             title="This lead is not eligible for bulk endorsement"
                           >
-                            -
+                            —
                           </span>
                         )}
                       </td>
@@ -7974,7 +7981,7 @@ function Records({
                             className="text-[11px] text-[#8b92a1]"
                             title="This lead is not eligible for bulk transfer"
                           >
-                            -
+                            —
                           </span>
                         )}
                       </td>
@@ -8569,11 +8576,7 @@ function PolicyView({
       )}
 
       {section === "policy" && (
-        <section className="border-t border-[#edf0f5]">
-        <div className="border-b border-[#edf0f5] px-4 py-3 sm:px-5">
-          <p className="text-[13px] font-semibold text-[#202938]">Policy Documents</p>
-          <p className="mt-0.5 text-[11px] text-[#8b92a1]">Company policy PDFs available to view.</p>
-        </div>
+        <section>
       {policies.length ? (
         <div className="divide-y divide-[#edf0f5]">
           <div className="hidden grid-cols-[minmax(0,1fr)_auto] gap-3 bg-[#fafbfc] px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.06em] text-[#687386] sm:grid sm:px-5">
@@ -8630,9 +8633,7 @@ function PolicyView({
           ))}
         </div>
       ) : (
-        <div className="px-4 py-8 text-center">
-          <Empty>No company policies have been uploaded yet.</Empty>
-        </div>
+        <p className="px-4 py-10 text-center text-[12px] text-[#687386]">No company policies have been uploaded yet.</p>
       )}
         </section>
       )}
@@ -9324,7 +9325,7 @@ function QuotationPaymentDialog({
                         {paymentNotes(payment).length ? (
                           <NoteAction label="View payment notes" onClick={() => setNotePayment(payment)} />
                         ) : (
-                          <span className="text-[11px] text-[#8b92a1]">-</span>
+                          <span className="text-[11px] text-[#8b92a1]">—</span>
                         )}
                       </td>
                       <td className="min-w-44 px-3 py-2.5"><TableActions>
@@ -9338,7 +9339,7 @@ function QuotationPaymentDialog({
                         ) : isInternalFinanceRole(role) && status === "verified" ? (
                           <ActionIcon label="Undo verification" confirm={false} disabled={working} onClick={() => openNoteRequest(payment, "reverse")}><RotateCcw size={15} aria-hidden="true" /></ActionIcon>
                         ) : (
-                          <span className="text-[11px] text-[#8b92a1]">{status === "pending" ? (!allowReview && isInternalFinanceRole(role) ? "Review in Finance > Pending approvals" : "Awaiting Internal Finance confirmation") : status === "revision_requested" ? "Awaiting External Finance correction" : text(payment.verified_at ?? payment.reversed_at, "-")}</span>
+                          <span className="text-[11px] text-[#8b92a1]">{status === "pending" ? (!allowReview && isInternalFinanceRole(role) ? "Review in Finance > Pending approvals" : "Awaiting Internal Finance confirmation") : status === "revision_requested" ? "Awaiting External Finance correction" : text(payment.verified_at ?? payment.reversed_at, "—")}</span>
                         )}
                       </TableActions></td>
                     </tr>;
@@ -9590,7 +9591,7 @@ function PaymentMonitoring({
       variant="page"
       hideHeading
     >
-      <div className="px-4 py-4 sm:px-5 lg:px-6">
+      <div className="list-page-body px-4 pb-4 sm:px-5">
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="rounded-lg border border-[#e1e6ee] bg-[#fafbfc] p-3"><p className="text-[11px] uppercase tracking-wide text-[#7b8494]">{assignedOnly ? "Receipts assigned to me" : isInternalFinance ? "Pending in Finance queue" : "Pending receipts"}</p><p className="mt-1 text-[16px] font-semibold text-[#a76605]">{pendingCount}</p><p className="mt-1 text-[11px] text-[#687386]">{needsCorrectionCount ? `${needsCorrectionCount} need${needsCorrectionCount === 1 ? "s" : ""} correction` : `${peso.format(pendingAmount)} awaiting review`}</p></div>
           <div className="rounded-lg border border-[#e1e6ee] bg-[#fafbfc] p-3"><p className="text-[11px] uppercase tracking-wide text-[#7b8494]">Verified paid</p><p className="mt-1 text-[16px] font-semibold text-[#218b55]">{peso.format(verifiedAmount)}</p><p className="mt-1 text-[11px] text-[#687386]">Approved receipt total</p></div>
@@ -9637,7 +9638,7 @@ function PaymentMonitoring({
                 <td className="whitespace-nowrap px-5 py-3 font-medium text-[#a76605]">{peso.format(pendingAmountForRow)}</td>
                 <td className="whitespace-nowrap px-5 py-3">{peso.format(summary.verified)}</td>
                 <td className="whitespace-nowrap px-5 py-3">{peso.format(summary.total)}</td>
-                <td className="px-5 py-3">{allRecords[0] ? day(allRecords[0].paid_at ?? allRecords[0].submitted_at ?? allRecords[0].created_at) : "-"}</td>
+                <td className="px-5 py-3">{allRecords[0] ? day(allRecords[0].paid_at ?? allRecords[0].submitted_at ?? allRecords[0].created_at) : "—"}</td>
                 <td className="px-5 py-3"><TableActions><ActionIcon label={paymentActionLabel} confirm={false} onClick={() => setPaymentQuote(quote)}><ReceiptText size={15} /></ActionIcon></TableActions></td>
               </tr>;
             })}
@@ -9854,8 +9855,8 @@ function QuotationCostingOverview({
       variant="page"
       hideHeading
     >
-      <div className="px-4 py-4 sm:px-5 lg:px-6">
-        <div className="flex flex-wrap items-center gap-2 border-b border-[#edf0f5] py-3">
+      <div className="list-page-body px-4 pb-4 sm:px-5">
+        <div className="filter-bar flex flex-wrap items-center gap-2 py-3">
           <label className="relative min-w-0 flex-1 sm:min-w-56 sm:max-w-sm" htmlFor="costed-quotation-search">
             <Search className="search-icon pointer-events-none absolute left-3 text-[#8b92a1]" size={15} />
             <span className="sr-only">Search costed quotations</span>
@@ -11576,10 +11577,10 @@ function SuppliersList({
   });
   const toDraft = (supplier: Row): SupplierDraft => ({
     company_name: text(supplier.company_name),
-    contact_name: text(supplier.contact_name),
-    address: text(supplier.address),
-    email: text(supplier.email),
-    phone: text(supplier.phone),
+    contact_name: text(supplier.contact_name, ""),
+    address: text(supplier.address, ""),
+    email: text(supplier.email, ""),
+    phone: text(supplier.phone, ""),
     products_services: text(supplier.products_services, ""),
     country: text(supplier.country, ""),
   });
@@ -12152,7 +12153,7 @@ function SupplierDetailPage({
   };
 
   return (
-    <div className="-m-3 min-h-[calc(100vh-76px)] bg-white p-3 sm:-m-4 sm:p-4 lg:-m-5 lg:p-5">
+    <div className="-m-2 min-h-[calc(100vh-76px)] bg-white p-3 sm:-m-3 sm:p-4 lg:-m-4 lg:p-5">
       <div className="mb-3">
         <Button secondary onClick={onBack}>
           <ChevronLeft size={15} /> Back to Supplier&apos;s List
@@ -12610,7 +12611,7 @@ function SupplierList({
   }
 
   return (
-    <div className="-m-3 min-h-[calc(100vh-76px)] bg-white sm:-m-4 sm:min-h-[calc(100vh-84px)] lg:-m-5">
+    <div className="-m-2 min-h-[calc(100vh-76px)] bg-white sm:-m-3 sm:min-h-[calc(100vh-84px)] lg:-m-4">
       <Panel
         title="Suppliers"
         detail="Maintain supplier contacts, product/service coverage, project types, countries, and social links."
@@ -12634,7 +12635,7 @@ function SupplierList({
           ) : undefined
         }
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#edf0f5] px-4 py-3 sm:px-6 lg:px-7">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#edf0f5] px-4 py-3 sm:px-5">
           <span className="inline-flex items-center gap-2 rounded-md border border-[#d9e0e9] bg-[#f8faff] px-3 py-1.5 text-[12px] font-medium text-[#344054]">
             Total Suppliers
             <b className="text-[15px] text-[#151922]">{filteredSuppliers.length}</b>
@@ -12647,7 +12648,7 @@ function SupplierList({
               : "Everyone can view supplier records; assigned managers can make changes."}
           </span>
         </div>
-        <div className="flex flex-wrap gap-2 border-t border-[#edf0f5] px-4 py-2 sm:px-6 lg:px-7">
+        <div className="filter-bar flex flex-wrap gap-2 border-t border-[#edf0f5] px-4 py-2 sm:px-5">
           <label className="relative min-w-0 flex-1 sm:min-w-56">
             <Search className="search-icon pointer-events-none absolute left-3 text-[#8b92a1]" size={15} />
             <input
@@ -14574,7 +14575,7 @@ function Quotations({
     <div
       className={
         pageLayout
-          ? "-m-4 min-h-[calc(100vh-84px)] bg-white lg:-m-5"
+          ? "-m-4 min-h-[calc(100vh-84px)] bg-white lg:-m-4"
           : "space-y-5"
       }
     >
@@ -14658,7 +14659,7 @@ function Quotations({
             className="px-4 sm:px-5"
           />
         )}
-        <div className="flex flex-wrap gap-2 border-t border-[#edf0f5] px-4 py-2.5 sm:px-5">
+        <div className="filter-bar flex flex-wrap gap-2 border-t border-[#edf0f5] px-4 py-2.5 sm:px-5">
           <label className="relative min-w-0 flex-1 sm:min-w-56 sm:max-w-md">
             <Search className="search-icon pointer-events-none absolute left-3 text-[#8b92a1]" size={15} />
             <input
@@ -15940,10 +15941,10 @@ function PriceQuotationSubmissions({
         )
       ) : (
         <>
-      <div className="flex flex-wrap items-end gap-2 border-b border-[#edf0f5] px-4 py-3 sm:px-5">
-        <label className="min-w-[190px] flex-1 text-[11px] font-medium text-[#687386]">Search<span className="relative mt-1 block"><Search className="search-icon pointer-events-none absolute left-3 text-[#8b92a1]" size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Quotation, client, or project" className="input mt-0 w-full search-input" /></span></label>
-        <label className="text-[11px] font-medium text-[#687386]">Month<input type="month" value={month} onClick={(event) => event.currentTarget.showPicker?.()} onChange={(event) => setMonth(event.target.value)} className="input mt-1 w-[155px]" /></label>
-        <label className="text-[11px] font-medium text-[#687386]">Submission<select value={submissionType} onChange={(event) => setSubmissionType(event.target.value as "all" | "new" | "revised")} className="input mt-1 w-[130px]"><option value="all">All</option><option value="new">New</option><option value="revised">Revised</option></select></label>
+      <div className="filter-bar flex flex-wrap items-end gap-2 px-4 py-3 sm:px-5">
+        <label className="grid min-w-[190px] flex-1 gap-1 text-[11px] font-medium text-[#687386]">Search<span className="relative block"><Search className="search-icon pointer-events-none absolute left-3 text-[#8b92a1]" size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Quotation, client, or project" className="input mt-0 w-full search-input" /></span></label>
+        <label className="grid gap-1 text-[11px] font-medium text-[#687386]">Month<input type="month" value={month} onClick={(event) => event.currentTarget.showPicker?.()} onChange={(event) => setMonth(event.target.value)} className="input mt-0 w-full sm:w-[155px]" /></label>
+        <label className="grid gap-1 text-[11px] font-medium text-[#687386]">Submission<select value={submissionType} onChange={(event) => setSubmissionType(event.target.value as "all" | "new" | "revised")} className="input mt-0 w-full sm:w-[130px]"><option value="all">All</option><option value="new">New</option><option value="revised">Revised</option></select></label>
         {(search || month || submissionType !== "all") && <Button secondary onClick={() => { setSearch(""); setMonth(""); setSubmissionType("all"); }}><Eraser size={14} className="button-icon" aria-hidden="true" />Clear filters</Button>}
       </div>
       {queueIdentityLoading ? (
@@ -16841,19 +16842,18 @@ function PriceQuotationWorkspace({
         ) : undefined
       }
     >
-      <div className="px-4 py-4 sm:px-5 lg:px-6">
-      <div className="mb-4">
+      <div className="list-page-body px-4 pb-4 sm:px-5">
+      <div>
         <nav aria-label="Price quotation sections" className="app-tabs">
           {quotationSectionTabs.map((tab) => {
             const labels = { draft: "Draft", pending: "Pending Review", needs_revision: "Needs Revision", approved: "Approved" };
             return <button key={tab} type="button" onClick={() => setQuotationTab(tab)} aria-current={quotationTab === tab ? "page" : undefined} className="app-tab">{labels[tab]} ({quotations.filter((quote) => text(quote.status) === tab).length})</button>;
           })}
         </nav>
-        <div className="flex flex-wrap items-center gap-2 border-b border-[#edf0f5] py-3">
+        <div className="filter-bar flex flex-wrap items-center gap-2 py-3">
           <label className="relative min-w-0 flex-1 sm:min-w-56 sm:max-w-sm" htmlFor="price-quotation-search"><Search className="search-icon pointer-events-none absolute left-3 text-[#8b92a1]" size={15} /><span className="sr-only">Search quotations</span><input id="price-quotation-search" type="search" value={quotationQuery} onChange={(event) => setQuotationQuery(event.target.value)} placeholder="Search quotations" className="search-input w-full rounded-lg border border-[#d9e0e9] py-2 pl-9 pr-3 text-[12px] outline-none focus:border-[#c43b43]" /></label>
-          <label className="flex items-center gap-2 text-[12px] text-[#687386]"><span className="whitespace-nowrap">Month</span><input type="month" value={quotationMonth} onClick={(event) => event.currentTarget.showPicker?.()} onChange={(event) => setQuotationMonth(event.target.value)} className="min-h-9 rounded-lg border border-[#d9e0e9] bg-white px-2 text-[12px] text-[#202938] outline-none focus:border-[#c43b43]" /></label>
+          <label className="flex items-center gap-2 text-[12px] text-[#687386]"><span className="whitespace-nowrap">Month{!quotationMonth && " (all)"}</span><input type="month" value={quotationMonth} onClick={(event) => event.currentTarget.showPicker?.()} onChange={(event) => setQuotationMonth(event.target.value)} className="min-h-9 rounded-lg border border-[#d9e0e9] bg-white px-2 text-[12px] text-[#202938] outline-none focus:border-[#c43b43]" /></label>
           {!isProjectOfficerRole(role) && <><label className="sr-only" htmlFor="price-quotation-officer">Sales Officer</label><select id="price-quotation-officer" value={preparedByFilter} onChange={(event) => setPreparedByFilter(event.target.value)} className={`min-h-9 rounded-lg border border-[#d9e0e9] bg-white px-3 text-[12px] font-medium outline-none focus:border-[#c43b43] ${preparedByFilter === "all" ? "text-[#8b92a1]" : "text-[#202938]"}`}><option value="all">All Sales Officers</option>{quotationPreparers.map((officer) => <option key={officer.id} value={officer.id}>{officer.name}</option>)}</select></>}
-          {!quotationMonth && <span className="text-[11px] text-[#8b92a1]">All months</span>}
           {(quotationQuery || quotationMonth !== quotationDefaultMonth || preparedByFilter !== "all") && <Button secondary onClick={() => { setQuotationQuery(""); setQuotationMonth(quotationDefaultMonth); setPreparedByFilter("all"); }}><Eraser size={14} className="button-icon" aria-hidden="true" />Clear filters</Button>}
         </div>
       </div>
@@ -17752,7 +17752,7 @@ function QuotationVatControl({
           size="compact"
         />
       </div>
-      <div className="mt-3 grid gap-3 sm:grid-cols-[auto_auto_auto_minmax(0,1fr)] sm:items-center">
+      <div className="mt-3 flex flex-wrap items-center gap-3">
         <span className="text-[11px] font-medium text-[#344054]">VAT rate</span>
         <div className="flex items-center gap-1">
           {editableRate && !readOnly ? <input aria-label="VAT rate for this quotation" type="number" min="0" max="100" step="any" value={vatValue} onChange={(event) => setVatValue(event.target.value)} className="input mt-0 w-28 px-2 py-1.5 text-center tabular-nums" /> : <output aria-label="VAT percentage from GM Settings" className="flex min-h-9 w-28 items-center justify-center rounded-md border border-[#d9e0e9] bg-white px-2 py-1.5 tabular-nums">{n(vatValue)}</output>}
@@ -17769,7 +17769,7 @@ function QuotationVatControl({
         >
           {vatLockState === null ? <span className="text-[9px] font-semibold">Mix</span> : vatLockState ? <Lock size={13} /> : <Unlock size={13} />}
         </button>
-        <output aria-label="VAT total" className="min-w-20 text-left text-[12px] font-semibold text-[#344054] sm:text-right">{peso.format(vatTotal)}</output>
+        <output aria-label="VAT total" className="ml-auto min-w-20 text-right text-[12px] font-semibold text-[#344054]">{peso.format(vatTotal)}</output>
       </div>
       <p className="mt-2 text-[10px] leading-4 text-[#687386]">{vatInclusive ? "VAT will be added to the VAT-exclusive selling price." : "No VAT will be added to this quotation."} {editableRate ? "The rate starts from GM Settings and may be adjusted for this quotation." : "The rate comes from the single VAT purpose in GM Settings."}</p>
     </section>
@@ -17938,7 +17938,7 @@ function PriceQuotationReviewContent({
               <td className="px-3 py-2 font-medium"><LongText text={text(line.description, "Finished product")} /></td>
               <td className="px-3 py-2 text-center">{n(line.quantity)}</td>
               <td className="px-3 py-2">
-                {editableApprovedSellingPrices ? <div className="flex items-center justify-end gap-1"><span className="text-[12px] text-[#687386]">₱</span><input aria-label={`Approved selling price per unit for ${text(line.description, "finished product")}`} type="number" min="0" step="0.01" value={approvedSellingPrices[text(line.id)] ?? ""} onChange={(event) => setApprovedSellingPrices((current) => ({ ...current, [text(line.id)]: event.target.value }))} className="input mt-0 w-40 px-2 py-1.5 text-right tabular-nums" /></div> : <output className="block text-right font-semibold tabular-nums text-[#1769e8]">{approvedSellingPrices[text(line.id)]?.trim() ? peso.format(n(approvedSellingPrices[text(line.id)])) : "Not provided"}</output>}
+                {editableApprovedSellingPrices ? <div className="flex items-center justify-end gap-1"><span className="text-[12px] text-[#687386]">₱</span><input aria-label={`Approved selling price per unit for ${text(line.description, "finished product")}`} type="number" min="0" step="0.01" value={approvedSellingPrices[text(line.id)] ?? ""} onChange={(event) => setApprovedSellingPrices((current) => ({ ...current, [text(line.id)]: event.target.value }))} className="input mt-0 w-40 px-2 py-1.5 text-right tabular-nums" /></div> : <output className="block font-semibold tabular-nums text-[#1769e8]">{approvedSellingPrices[text(line.id)]?.trim() ? peso.format(n(approvedSellingPrices[text(line.id)])) : "Not provided"}</output>}
               </td>
             </tr>)}
           </Table>
@@ -19451,8 +19451,8 @@ function ProductionCashAdvanceReview({
         </div>
         <Table labels={["Project", "Box Maker", "Labor Cost", "Paid", "Requested", "After GM approval"]} minWidth={860}>
           <tr>
-            <td className="px-4 py-3">{text(request.project_name, "-")}</td>
-            <td className="px-4 py-3 font-medium">{text(request.box_maker_name, "-")}</td>
+            <td className="px-4 py-3">{text(request.project_name, "—")}</td>
+            <td className="px-4 py-3 font-medium">{text(request.box_maker_name, "—")}</td>
             <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{peso.format(n(request.labor_cost))}</td>
             <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{peso.format(n(request.approved_cash_advance))}</td>
             <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums">{peso.format(n(request.requested_amount))}</td>
@@ -19559,18 +19559,18 @@ function ProductionBoxEditReview({
         <Table labels={["Field", "Current", "Requested"]} minWidth={680}>
           <tr>
             <td className="px-4 py-3 font-medium">Box Maker</td>
-            <td className="px-4 py-3">{text(request.current_box_maker_name, "-")}</td>
-            <td className="px-4 py-3 font-medium">{text(request.proposed_box_maker_name, "-")}</td>
+            <td className="px-4 py-3">{text(request.current_box_maker_name, "—")}</td>
+            <td className="px-4 py-3 font-medium">{text(request.proposed_box_maker_name, "—")}</td>
           </tr>
           <tr>
             <td className="px-4 py-3 font-medium">Box name</td>
-            <td className="px-4 py-3"><LongText text={text(request.box_name, "-")} /></td>
-            <td className="px-4 py-3 font-medium"><LongText text={isTransferRequest ? "Same box; new successor segment" : text(request.proposed_box_name, "-")} /></td>
+            <td className="px-4 py-3"><LongText text={text(request.box_name, "—")} /></td>
+            <td className="px-4 py-3 font-medium"><LongText text={isTransferRequest ? "Same box; new successor segment" : text(request.proposed_box_name, "—")} /></td>
           </tr>
           <tr>
             <td className="px-4 py-3 font-medium">{isTransferRequest ? "Quantity to transfer" : "Planned quantity"}</td>
-            <td className="px-4 py-3 tabular-nums">{text(request.quantity, "-")}</td>
-            <td className="px-4 py-3 font-medium tabular-nums">{text(isTransferRequest ? request.transfer_quantity : request.proposed_quantity, "-")}</td>
+            <td className="px-4 py-3 tabular-nums">{text(request.quantity, "—")}</td>
+            <td className="px-4 py-3 font-medium tabular-nums">{text(isTransferRequest ? request.transfer_quantity : request.proposed_quantity, "—")}</td>
           </tr>
           <tr>
             <td className="px-4 py-3 font-medium">Labor cost / box</td>
@@ -20581,7 +20581,7 @@ function Submissions({
         key: `project-edit-${text(request.id)}`,
         tab: "projects" as const,
         category: "Project change",
-        title: Object.keys((request.proposed_changes ?? {}) as Record<string, unknown>).map((change) => change.replaceAll("_", " ")).join(", ") || "Project edit",
+        title: Object.keys((request.proposed_changes ?? {}) as Record<string, unknown>).map(approvalChangeLabel).join(", ") || "Project edit",
         detail: text(project?.project_name, "Project"),
         party: partyLabel(project?.contact_name, project?.client_name),
         requester: projectOfficerName(request),
@@ -20598,7 +20598,7 @@ function Submissions({
         category: "Lead change",
         title: text(request.change_type, "") === "delete"
           ? "Deletion request"
-          : Object.keys((request.proposed_changes ?? {}) as Record<string, unknown>).map((change) => change.replaceAll("_", " ")).join(", ") || "Lead change",
+          : Object.keys((request.proposed_changes ?? {}) as Record<string, unknown>).map(approvalChangeLabel).join(", ") || "Lead change",
         detail: text(lead?.project_name, "Lead"),
         party: partyLabel(lead?.contact_name, lead?.client_name),
         requester: projectOfficerName(request),
@@ -20641,7 +20641,7 @@ function Submissions({
       category: request.request_kind === "transfer" ? "Production Box Maker transfer" : "Production box edit",
       title: text(request.quotation_no, "Project") + " · " + text(request.box_name, "Box"),
       detail: text(request.project_name, "Project"),
-      party: text(request.current_box_maker_name, "Box Maker") + " → " + text(request.proposed_box_maker_name, "Box Maker") + (request.request_kind === "transfer" ? ` · ${text(request.transfer_quantity, "0")} unit(s)` : ""),
+      party: text(request.current_box_maker_name, "Box Maker") + " → " + text(request.proposed_box_maker_name, "Box Maker") + (request.request_kind === "transfer" ? ` · ${text(request.transfer_quantity, "0")} ${n(request.transfer_quantity) === 1 ? "unit" : "units"}` : ""),
       requester: text(request.requester_name, "Team member"),
       submittedAt: request.requested_at,
       selectable: false,
@@ -20651,8 +20651,8 @@ function Submissions({
       key: `approval-${text(request.id)}`,
       tab: "other" as const,
       category: "Other approval",
-      title: text(request.resource_type, "Approval request").replaceAll("_", " "),
-      detail: text(request.resource_id),
+      title: sentenceLabel(text(request.resource_type, "Approval request")),
+      detail: "",
       requester: text(store.profiles.find((profile) => profile.id === request.submitted_by)?.full_name, "Team member"),
       submittedAt: request.submitted_at,
       selectable: true,
@@ -20834,7 +20834,7 @@ function Submissions({
       hideHeading
     >
       {!productionOnly && (
-        <div className="app-tabs px-5">
+        <div className="app-tabs px-4 sm:px-5">
           {approvalTabs.map(({ key, label }) => (
             <button key={key} type="button" onClick={() => setTab(key)} aria-current={tab === key ? "page" : undefined} className="app-tab">
               {label} ({tabItems(key).length})
@@ -20842,8 +20842,8 @@ function Submissions({
           ))}
         </div>
       )}
-      <div className="border-b border-[var(--color-border)] px-5 py-3">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="border-b border-[var(--color-border)] px-4 py-3 sm:px-5">
+        <div className="filter-bar flex flex-wrap items-center gap-2">
           <label className="relative min-w-0 flex-1 sm:max-w-sm">
             <Search className="search-icon pointer-events-none absolute left-3 text-[#8b92a1]" size={15} />
             <span className="sr-only">Search approvals</span>
@@ -20883,7 +20883,7 @@ function Submissions({
         )}
       </div>
       {selectedCurrentApprovalItems.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-4 py-2.5 sm:px-5">
           <div className="flex items-center gap-2 text-[12px] text-[var(--color-text-secondary)]">
             <SelectionCheckbox
               checked={allCurrentItemsSelected}
@@ -21186,7 +21186,7 @@ function Production({
                   <td className="px-5 py-3">
                     <Status value={job.status} />
                   </td>
-                  <td className="px-5 py-3">{paymentSummary ? <PaymentStatusBadge status={paymentSummary.status} /> : "-"}</td>
+                  <td className="px-5 py-3">{paymentSummary ? <PaymentStatusBadge status={paymentSummary.status} /> : "—"}</td>
                   <td className="px-5 py-3">{paymentSummary ? peso.format(paymentSummary.verified) : "—"}</td>
                   <td className="px-5 py-3">{paymentSummary ? peso.format(paymentSummary.total) : "—"}</td>
                   <td className="px-5 py-3">
@@ -21209,7 +21209,7 @@ function Production({
                           "delivered",
                           "cancelled",
                         ].map((v) => (
-                          <option key={v}>{v.replaceAll("_", " ")}</option>
+                          <option key={v} value={v}>{sentenceLabel(v)}</option>
                         ))}
                       </select>
                     ) : (
@@ -21246,7 +21246,7 @@ function Production({
                   </b>
                 </td>
                 <td className="px-5 py-3">
-                  {text(activity.action).replaceAll("_", " ")}
+                  {sentenceLabel(text(activity.action))}
                 </td>
                 <td className="px-5 py-3">
                   {text(activity.note, "").trim() ? (
@@ -23671,7 +23671,7 @@ function ProductionOperator({
                                   <span className="self-center text-[10px] text-[var(--color-warning-text)]">Transfer pending</span>
                                 )}
                               </>
-                            ) : "-"}
+                            ) : "—"}
                           </div>
                         </td>
                       </tr>
@@ -23756,7 +23756,7 @@ function ProductionOperator({
                           <td className="px-4 py-3"><LongText text={decision.box_name} /></td>
                           <td className="px-4 py-3">{decision.request_type === "edit" ? "Box edit" : "Transfer"}</td>
                           <td className="px-4 py-3"><Status value={productionOperatorStatusLabel(decision.status)} /></td>
-                          <td className="max-w-[320px] whitespace-normal px-4 py-3 text-[var(--color-text-secondary)]"><LongText text={text(decision.decision_note, "-")} /></td>
+                          <td className="max-w-[320px] whitespace-normal px-4 py-3 text-[var(--color-text-secondary)]"><LongText text={text(decision.decision_note, "—")} /></td>
                         </tr>
                       ))}
                     </Table>
@@ -23772,7 +23772,7 @@ function ProductionOperator({
                     {detailsProjectName}
                   </h2>
                   <p className="mt-1 truncate text-[12px] text-[var(--color-text-secondary)]">
-                    {[text(detailsProject.quotation_no, ""), text(detailsProject.client_name, "")].filter(Boolean).join(" · ") || "-"}
+                    {[text(detailsProject.quotation_no, ""), text(detailsProject.client_name, "")].filter(Boolean).join(" · ") || "—"}
                   </p>
                   <p className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-[var(--color-text-secondary)]">
                     Due {detailsProject.due_date ? day(detailsProject.due_date) : "date not set"}
@@ -23955,7 +23955,7 @@ function ProductionOperator({
                         ))
                       ) : (
                         <tr>
-                          <td colSpan={productionDetailsTableLabels.length} className="px-4 py-10 text-center text-[var(--color-text-secondary)]">
+                          <td colSpan={productionDetailsTableLabels.length} className="px-4 py-10 !text-left sm:!text-center text-[var(--color-text-secondary)]">
                             No Box Makers have been assigned to this project yet.
                           </td>
                         </tr>
@@ -24072,8 +24072,8 @@ function ProductionOperator({
             ? "Projects added to Production. Track project dates, box makers, and box progress."
             : "View-only access. Review production projects, remarks, details, and quotation PDFs."}
           action={(
-            <div className="flex flex-wrap justify-end gap-2">
-              <label className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-[11px] font-medium text-[var(--color-text-secondary)] sm:w-64">
+            <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto">
+              <label className="flex min-h-8 min-w-0 flex-1 max-sm:basis-full items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-[11px] font-medium text-[var(--color-text-secondary)] sm:w-64">
                 <Search size={13} aria-hidden="true" />
                 <span className="sr-only">Search Production projects</span>
                 <input
@@ -24289,7 +24289,7 @@ function ProductionOperator({
           </section>
           )}
           {productionProjectTab === "active" && lateProjectCount > 0 && (
-            <div className="mb-3">
+            <div className="mb-3 px-3 sm:px-4">
               <Button
                 secondary
                 compact
@@ -24311,7 +24311,7 @@ function ProductionOperator({
               <Table labels={["Quotation ID", "Project", "Project Type", "Approved", "Action"]} minWidth={760}>
                 {visibleProductionRows.map((project) => (
                   <tr key={project.quotation_id}>
-                    <td className="whitespace-nowrap px-5 py-3 font-medium">{text(project.quotation_no, "-")}</td>
+                    <td className="whitespace-nowrap px-5 py-3 font-medium">{text(project.quotation_no, "—")}</td>
                     <td className="px-5 py-3">
                       <ProjectIdentity
                         projectName={project.project_name}
@@ -24321,8 +24321,8 @@ function ProductionOperator({
                         partyClassName="text-[var(--color-text-secondary)]"
                       />
                     </td>
-                    <td className="px-5 py-3 text-[var(--color-text-secondary)]">{text(project.project_type, "-")}</td>
-                    <td className="whitespace-nowrap px-5 py-3 text-[var(--color-text-secondary)]">{project.approved_at ? day(project.approved_at) : "-"}</td>
+                    <td className="px-5 py-3 text-[var(--color-text-secondary)]">{text(project.project_type, "—")}</td>
+                    <td className="whitespace-nowrap px-5 py-3 text-[var(--color-text-secondary)]">{project.approved_at ? day(project.approved_at) : "—"}</td>
                     <td className="px-5 py-3 text-center">
                       {canEdit ? (
                         <Button
@@ -24337,7 +24337,7 @@ function ProductionOperator({
                         >
                           <Plus size={13} /> Add
                         </Button>
-                      ) : "-"}
+                      ) : "—"}
                     </td>
                   </tr>
                 ))}
@@ -24363,7 +24363,7 @@ function ProductionOperator({
                   return (
                     <tr key={project.production_job_id ?? project.quotation_id}>
                       <td className="whitespace-nowrap px-5 py-3 font-medium">
-                        {text(project.quotation_no, "-")}
+                        {text(project.quotation_no, "—")}
                       </td>
                       <td className="px-5 py-3">
                         <ProjectIdentity
@@ -24381,7 +24381,7 @@ function ProductionOperator({
                             style={{ backgroundColor: quotationProjectTypeColors[text(project.project_type, "").trim()] ?? "#64748b" }}
                             aria-hidden="true"
                           />
-                          {text(project.project_type, "-")}
+                          {text(project.project_type, "—")}
                         </span>
                       </td>
                       <td
@@ -24413,7 +24413,7 @@ function ProductionOperator({
                             onClick={() => setProductionRemarkProject(project)}
                           />
                         ) : (
-                          "-"
+                          "—"
                         )}
                       </td>
                       <td className="px-5 py-3"><TableActions>
@@ -25139,13 +25139,13 @@ function ProductionOperator({
                     <tr key={request.id}>
                       <td className="px-4 py-3"><Status value={request.cashout_status === "paid" ? "Paid" : request.status} /></td>
                       <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{peso.format(n(request.requested_amount))}</td>
-                      <td className="px-4 py-3 text-right tabular-nums">{request.approved_amount == null ? "-" : peso.format(n(request.approved_amount))}</td>
-                      <td className="px-4 py-3 text-right tabular-nums">{request.balance_after_payment == null ? "-" : peso.format(n(request.balance_after_payment))}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">{request.approved_amount == null ? "—" : peso.format(n(request.approved_amount))}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">{request.balance_after_payment == null ? "—" : peso.format(n(request.balance_after_payment))}</td>
                       <td className="px-4 py-3 whitespace-nowrap">{text(request.requester_name, "Team member")}</td>
                       <td className="px-4 py-3 whitespace-nowrap text-[var(--color-text-secondary)]">{day(request.requested_at)}</td>
-                      <td className="px-4 py-3 whitespace-nowrap text-[var(--color-text-secondary)]">{request.payment_date ? day(request.payment_date) : "-"}</td>
-                      <td className="max-w-[280px] whitespace-normal px-4 py-3 text-[var(--color-text-secondary)]"><LongText text={text(request.request_note, "-")} /></td>
-                      <td className="max-w-[240px] whitespace-normal px-4 py-3 text-[var(--color-text-secondary)]"><LongText text={text(request.decision_note, "-")} /></td>
+                      <td className="px-4 py-3 whitespace-nowrap text-[var(--color-text-secondary)]">{request.payment_date ? day(request.payment_date) : "—"}</td>
+                      <td className="max-w-[280px] whitespace-normal px-4 py-3 text-[var(--color-text-secondary)]"><LongText text={text(request.request_note, "—")} /></td>
+                      <td className="max-w-[240px] whitespace-normal px-4 py-3 text-[var(--color-text-secondary)]"><LongText text={text(request.decision_note, "—")} /></td>
                       <td className="px-4 py-3">
                         <div className="flex justify-center gap-2">
                           {request.decision_note && (
@@ -26244,8 +26244,8 @@ function BoxMakerPayroll({
                               <td className="px-4 py-3 text-center tabular-nums">{form.item_count}</td>
                               <td className="whitespace-nowrap px-4 py-3 text-right font-medium tabular-nums">{peso.format(form.total_requested)}</td>
                               <td className="px-4 py-3"><Status value={statusLabel(form.status)} /></td>
-                              <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{form.cashout_date ? day(form.cashout_date) : "-"}</td>
-                              <td className="whitespace-nowrap px-4 py-3">{form.cashout_reference_number || "-"}</td>
+                              <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{form.cashout_date ? day(form.cashout_date) : "—"}</td>
+                              <td className="whitespace-nowrap px-4 py-3">{form.cashout_reference_number || "—"}</td>
                               <td className="px-4 py-3"><TableActions>
                                 {form.pdf_storage_path ? (
                                   <div className="flex min-w-max gap-1.5">
@@ -26272,14 +26272,14 @@ function BoxMakerPayroll({
                           <Table labels={["Box Maker", "Box", "Form", "Requested", "Approved", "Status", "Payment Date", "Reference"]} minWidth={1080}>
                           {transactions.map((transaction) => (
                             <tr key={transaction.id}>
-                              <td className="px-4 py-3 font-medium"><LongText text={transaction.box_maker_name || "-"} /></td>
+                              <td className="px-4 py-3 font-medium"><LongText text={transaction.box_maker_name || "—"} /></td>
                               <td className="px-4 py-3"><LongText text={transaction.box_name || "Project advance"} /></td>
                               <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{transaction.control_number}</td>
                               <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{peso.format(transaction.requested_amount)}</td>
-                              <td className="px-4 py-3 text-right tabular-nums">{transaction.approved_amount == null ? "-" : peso.format(transaction.approved_amount)}</td>
+                              <td className="px-4 py-3 text-right tabular-nums">{transaction.approved_amount == null ? "—" : peso.format(transaction.approved_amount)}</td>
                               <td className="px-4 py-3"><Status value={transactionStatus(transaction)} /></td>
-                              <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{transaction.payment_date ? day(transaction.payment_date) : "-"}</td>
-                              <td className="whitespace-nowrap px-4 py-3">{transaction.cashout_reference_number || transaction.finance_reference_number || "-"}</td>
+                              <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{transaction.payment_date ? day(transaction.payment_date) : "—"}</td>
+                              <td className="whitespace-nowrap px-4 py-3">{transaction.cashout_reference_number || transaction.finance_reference_number || "—"}</td>
                             </tr>
                           ))}
                           </Table>
@@ -26307,7 +26307,7 @@ function BoxMakerPayroll({
           detail="Review Box Maker advance transactions by project and open the payment forms sent to Finance."
           action={(
             <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
-              <label className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-[11px] font-medium text-[var(--color-text-secondary)] sm:flex-none sm:w-56">
+              <label className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-[11px] font-medium text-[var(--color-text-secondary)] sm:flex-none sm:w-72">
                 <Search size={13} aria-hidden="true" />
                 <span className="sr-only">Search BM Payroll</span>
                 <input
@@ -26377,7 +26377,7 @@ function BoxMakerPayroll({
                         <p className="font-medium">{peso.format(project.total_paid)}</p>
                         <p className="text-[10px] text-[var(--color-text-secondary)]">of {peso.format(project.total_requested)}</p>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-right font-medium tabular-nums">{project.unpaid_labor === null ? "-" : peso.format(project.unpaid_labor)}</td>
+                      <td className="whitespace-nowrap px-4 py-2.5 text-right font-medium tabular-nums">{project.unpaid_labor === null ? "—" : peso.format(project.unpaid_labor)}</td>
                       <td className="px-4 py-2.5">
                         <Status value={statusLabel(payrollProjectStatus(project.status, project.total_paid, project.total_requested))} />
                         {project.last_cashout_date ? <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">Cashout {day(project.last_cashout_date)}</p> : null}
@@ -27875,7 +27875,7 @@ function ProjectOfficerSalesFunnel({
   };
 
   return <section className="space-y-4">
-    <header className="flex flex-wrap items-end justify-between gap-3 border-b border-[#e4e8ef] pb-4">
+    <header className="flex flex-wrap items-end justify-between gap-3 rounded-lg border border-[#e4e8ef] px-4 py-3">
       <div><h1 className="text-[20px] font-semibold tracking-[-.02em] text-[#202938]">Sales pipeline</h1><p className="mt-1 text-[12px] text-[#687386]">Track leads from first contact through completed projects.</p></div>
       <span className="inline-flex items-center gap-2 text-[12px] text-[#687386]"><CalendarDays size={15} className="text-[#c43b43]" />{todayLabel}</span>
     </header>
@@ -27893,7 +27893,7 @@ function ProjectOfficerSalesFunnel({
           <div className="flex min-h-[58px] items-center px-4"><StageIdentity stage={stage} /></div>
           <div className="flex min-h-[58px] items-center px-4 text-[12px] leading-snug text-[#687386]">{stage.description}</div>
           <div className="flex min-h-[58px] items-center justify-end px-4 text-[13px] font-semibold tabular-nums text-[#202938]">{stage.total.toLocaleString()}</div>
-          <div className="flex min-h-[52px] flex-col items-center justify-center border-t px-2 text-center" style={{ borderColor: border, color: displayColor(stage) }}><b className="text-[13px] leading-none tabular-nums">{index ? percentage(stage.total, previous.total) : "—"}</b>{index > 0 && <span className="mt-0.5 text-[13px] font-medium leading-none text-[var(--color-text-primary)]">({stage.total.toLocaleString()} / {previous.total.toLocaleString()})</span>}</div>
+          <div className="flex min-h-[58px] flex-col items-end justify-center px-4 text-right" style={{ color: displayColor(stage) }}><b className="text-[13px] leading-none tabular-nums">{index ? percentage(stage.total, previous.total) : "—"}</b>{index > 0 && <span className="mt-0.5 text-[13px] font-medium leading-none text-[var(--color-text-primary)]">({stage.total.toLocaleString()} / {previous.total.toLocaleString()})</span>}</div>
         </div>;
       })}
     </div>
@@ -27902,7 +27902,7 @@ function ProjectOfficerSalesFunnel({
       {stages.map((stage, index) => {
         const previous = stages[index - 1];
         return <article className="overflow-hidden rounded-lg border border-[#dfe5ed] bg-white" key={stage.label}>
-          <StageIdentity stage={stage} />
+          <div className="px-4 py-3"><StageIdentity stage={stage} /></div>
           <p className="border-t px-4 py-3 text-[13px] font-medium leading-snug text-[var(--color-text-primary)]" style={{ borderColor: border }}>{stage.description}</p>
           <dl className="grid grid-cols-2 border-t" style={{ borderColor: border }}><div className="border-r p-3 text-center" style={{ borderColor: border }}><dt className="text-[13px] font-black">TOTAL (PROJECTS)</dt><dd className="mt-1 text-[13px] font-black tabular-nums" style={{ color: displayColor(stage) }}>{stage.total.toLocaleString()}</dd></div><div className="p-3 text-center"><dt className="text-[13px] font-black">CONVERSION</dt><dd className="mt-1 text-[13px] font-black tabular-nums" style={{ color: displayColor(stage) }}>{index ? percentage(stage.total, previous.total) : "—"}</dd>{index > 0 && <span className="text-[13px] text-[var(--color-text-primary)]">({stage.total.toLocaleString()} / {previous.total.toLocaleString()})</span>}</div></dl>
         </article>;
@@ -28436,8 +28436,8 @@ function Approvals({
         <h3 className="text-[15px] font-semibold">Recent activity</h3>
         {visibleActivity.map((a) => (
           <p className="mt-2 text-[12px] text-[#626b7a]" key={text(a.id)}>
-            {day(a.created_at)} · <b>{text(a.resource_type)}</b>{" "}
-            {text(a.action)}
+            {day(a.created_at)} · <b>{sentenceLabel(text(a.resource_type))}</b>{" "}
+            {text(a.action).replaceAll("_", " ")}
           </p>
         ))}
         {store.activity_log.length ? <TablePagination page={activeActivityPage} pageCount={activityPageCount} total={store.activity_log.length} onPageChange={setActivityPage} label="Approval activity pagination" /> : <p className="mt-2 text-[12px] text-[#626b7a]">No approval activity yet.</p>}
@@ -28445,7 +28445,7 @@ function Approvals({
       <NoteDialog
         open={Boolean(approvalNote)}
         title="Approval decision note"
-        context={approvalNote ? text(approvalNote.resource_type, "Approval request").replaceAll("_", " ") : undefined}
+        context={approvalNote ? sentenceLabel(text(approvalNote.resource_type, "Approval request")) : undefined}
         note={text(approvalNote?.decision_note, "")}
         titleId="approval-decision-note-title"
         onClose={() => setApprovalNote(null)}
@@ -30055,11 +30055,14 @@ export function HuswellWorkspace({
       }
       const errors = freshResults
         .filter((result) => result.result.error)
-        .map((result) => `${result.table}: ${result.result.error?.message}`);
+        .map((result) => {
+          console.error(`Could not load ${result.table}:`, result.result.error?.message);
+          return friendlyMessage(result.result.error?.message ?? "");
+        });
       if (hideLoading && loadingVersion === loadingRequestVersion.current) setLoading(false);
       if (errors.length)
         setMessage(
-          `Workspace data could not load: ${errors.join(" | ")}`,
+          `Some data could not load. ${[...new Set(errors)].join(" ")}`,
         );
     };
     const tablesToWaitFor = showLoading && readyTables

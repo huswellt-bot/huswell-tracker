@@ -42,6 +42,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { LoadingState } from "@/components/ui/loading-state";
 import { ActionIcon, TableActions } from "@/components/ui/table-actions";
+import { friendlyMessage } from "@/lib/friendly-message";
 import {
   computePrintingCosting,
   costPattern,
@@ -928,7 +929,7 @@ export function PrintingCostingDialog({
         }
       >
         {error ? (
-          <p className="py-8 text-center text-[12px] text-[var(--color-danger-text)]">{error}</p>
+          <p className="py-8 text-center text-[12px] text-[var(--color-danger-text)]">{friendlyMessage(error)}</p>
         ) : !costing ? (
           <LoadingState variant="section" label="Loading costing..." />
         ) : (

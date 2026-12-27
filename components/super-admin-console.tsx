@@ -370,7 +370,7 @@ export function SuperAdminConsole({
   return (
     <main className="super-admin-console compact-ui min-h-screen bg-[#fafafa] text-[12px] text-[#151922]">
       <header className="border-b border-[#dfe5ed] bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3">
             <Image
               src="/huswell-quotation-logo.png"
@@ -464,7 +464,7 @@ export function SuperAdminConsole({
                       <td className="px-5 py-4 font-medium">
                         {user.full_name}
                       </td>
-                      <td className="px-5 py-4 text-[#475467]">{user.email}</td>
+                      <td className="whitespace-nowrap px-5 py-4 text-[#475467]">{user.email}</td>
                       <td className="px-5 py-4">
                         <span className="rounded-full bg-[#fceced] px-2.5 py-1 text-[12px] font-semibold text-[#a82e35]">
                           {displayRole(user.role, user.internal_finance_enabled)}
@@ -484,7 +484,7 @@ export function SuperAdminConsole({
                             Enabled
                           </span>
                         ) : (
-                          <span className="text-[#8b92a1]">-</span>
+                          <span className="text-[#8b92a1]">—</span>
                         )}
                       </td>
                       <td className="px-5 py-4">
@@ -494,7 +494,7 @@ export function SuperAdminConsole({
                             Enabled
                           </span>
                         ) : (
-                          <span className="text-[#8b92a1]">-</span>
+                          <span className="text-[#8b92a1]">—</span>
                         )}
                       </td>
                       <td className="px-5 py-4">
@@ -504,7 +504,7 @@ export function SuperAdminConsole({
                             Enabled
                           </span>
                         ) : (
-                          <span className="text-[#8b92a1]">-</span>
+                          <span className="text-[#8b92a1]">—</span>
                         )}
                       </td>
                       <td className="px-5 py-4">

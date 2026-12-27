@@ -26,7 +26,7 @@ export const workspaceRoleLabel = (
     case "hp_operator":
       return "HP Operator";
     default:
-      return role.replaceAll("_", " ");
+      return role.replaceAll("_", " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
   }
 };
 

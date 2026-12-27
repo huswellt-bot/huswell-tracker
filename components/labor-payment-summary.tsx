@@ -85,7 +85,7 @@ const money = (value: unknown) =>
 
 const dateLabel = (value: unknown) => {
   const raw = String(value ?? "").trim();
-  if (!raw) return "-";
+  if (!raw) return "—";
   const parsed = new Date(/^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00` : raw);
   return Number.isNaN(parsed.getTime())
     ? raw.slice(0, 10)
@@ -94,11 +94,11 @@ const dateLabel = (value: unknown) => {
 
 const matrixDate = (value: unknown) => {
   const raw = String(value ?? "").trim();
-  if (!raw) return "-";
+  if (!raw) return "—";
   const parsed = new Date(/^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00` : raw);
   return Number.isNaN(parsed.getTime())
     ? raw.slice(0, 10)
-    : new Intl.DateTimeFormat("en-US", { month: "numeric", day: "numeric", year: "2-digit" }).format(parsed);
+    : new Intl.DateTimeFormat("en-PH", { dateStyle: "medium" }).format(parsed);
 };
 
 const tierRangeLabel = (makers: SummaryMaker[]) => {
@@ -365,7 +365,7 @@ export function LaborPaymentSummary({
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--color-accent-text)]">Labor Payment Summary</p>
               <h2 className="mt-1 text-[18px] font-semibold text-[var(--color-text-primary)] [overflow-wrap:anywhere]">{summary.project_name}</h2>
-              <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">{summary.quotation_no} - <ClientCompanyNames clientName={summary.client_name} emptyLabel="-" /></p>
+              <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">{summary.quotation_no}{summary.client_name ? ` · ${summary.client_name}` : ""}</p>
             </div>
             <div className="text-right text-[11px] text-[var(--color-text-secondary)]"><p>Status: <span className="font-medium text-[var(--color-text-primary)]">{summary.status_label}</span></p><p>Report date: {dateLabel(summary.report_date)}</p></div>
           </div>
@@ -384,7 +384,7 @@ export function LaborPaymentSummary({
                     {summary.box_makers.map((maker) => (
                       <th key={maker.assignment_id} scope="col" className="min-w-[160px] border border-[var(--color-border-strong)] bg-[var(--color-surface-muted)] !whitespace-normal px-3 py-2.5 text-center">
                         <span className="block font-semibold [overflow-wrap:anywhere]">{maker.box_maker_name}</span>
-                        <span className="mt-1 block text-[10px] font-normal text-[var(--color-text-secondary)]">{maker.tiers.length ? maker.tiers.map((tier) => `T${tier.tier_number}`).join(", ") : "No tier"}</span>
+                        <span className="mt-1 block text-[10px] font-normal">{maker.tiers.length ? maker.tiers.map((tier) => `T${tier.tier_number}`).join(", ") : "No tier"}</span>
                       </th>
                     ))}
                   </tr>
@@ -394,7 +394,7 @@ export function LaborPaymentSummary({
                     <th scope="row" className="sticky left-0 z-10 border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-3 py-2.5 font-semibold text-[var(--color-text-primary)]">Payments</th>
                     {summary.box_makers.map((maker) => (
                       <td key={maker.assignment_id} className="border border-[var(--color-border-strong)] px-3 py-2.5 align-top !whitespace-normal">
-                        {maker.payments.length ? <div className="space-y-1.5">{maker.payments.map((payment) => <div key={payment.id} className="flex items-center justify-between gap-2 whitespace-nowrap"><span className="text-[var(--color-text-secondary)]">{matrixDate(payment.payment_date)}</span><span className="font-semibold tabular-nums">{money(payment.amount)}</span></div>)}</div> : <span className="text-[var(--color-text-tertiary)]">-</span>}
+                        {maker.payments.length ? <div className="space-y-1.5">{maker.payments.map((payment) => <div key={payment.id} className="flex items-center justify-between gap-2 whitespace-nowrap"><span className="text-[var(--color-text-secondary)]">{matrixDate(payment.payment_date)}</span><span className="font-semibold tabular-nums">{money(payment.amount)}</span></div>)}</div> : <span className="text-[var(--color-text-tertiary)]">—</span>}
                       </td>
                     ))}
                   </tr>
@@ -426,7 +426,7 @@ export function LaborPaymentSummary({
         <h2 className="mb-3 text-[15px] font-semibold text-[var(--color-text-primary)]">Labor Payment Summary</h2>
         <label className="relative block max-w-xl"><span className="sr-only">Search paid projects</span><Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-tertiary)]" /><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} className="search-input input w-full !mt-0 !pl-9" placeholder="Search quotation, project, client, or project type" /></label>
       </section>
-      {loading ? <LoadingState variant="section" label="Loading completed labor payments..." /> : error ? <section className="rounded-[var(--radius-card)] border border-[var(--color-danger-border)] bg-[var(--color-danger-subtle)] p-4 text-[12px] text-[var(--color-danger-text)]">{friendlyMessage(error)}</section> : <section className="table-shell overflow-hidden"><div className="overflow-x-auto"><table className="app-table w-full min-w-[940px] text-left text-[12px]"><thead className="border-y border-[#1F4E79] bg-[#1F4E79] text-[12px] font-semibold text-white"><tr><th className="px-3 py-2.5">Project</th><th className="px-3 py-2.5">Client / Company</th><th className="px-3 py-2.5">Project Type</th><th className="px-3 py-2.5 text-right">Payments</th><th className="px-3 py-2.5 text-right">Total CA</th><th className="px-3 py-2.5">Latest paid</th><th className="px-3 py-2.5">Status</th><th className="px-3 py-2.5 text-right">Action</th></tr></thead><tbody className="divide-y divide-[#edf0f5]">{visibleProjects.map((project) => <tr key={project.production_job_id}><td className="px-3 py-2.5"><ProjectIdentity projectName={project.project_name} clientName={project.quotation_no} projectClassName="font-semibold" partyClassName="text-[10px] text-[var(--color-text-secondary)]" emptyProjectLabel="-" /></td><td className="px-3 py-2.5"><ClientCompanyNames clientName={project.client_name} emptyLabel="-" /></td><td className="px-3 py-2.5 text-[var(--color-text-secondary)]">{project.project_type || "-"}</td><td className="px-3 py-2.5 text-right tabular-nums">{project.payment_count}</td><td className="px-3 py-2.5 text-right font-semibold tabular-nums">{money(project.total_paid)}</td><td className="px-3 py-2.5 whitespace-nowrap text-[var(--color-text-secondary)]">{dateLabel(project.latest_paid_at)}</td><td className="px-3 py-2.5"><span className="inline-flex items-center rounded-[var(--radius-control)] border border-[var(--color-border)] px-2 py-1 text-[10px]">{project.production_archived_at ? "Archived" : project.status_label}</span></td><td className="px-3 py-2.5 text-right"><TableActions><ActionIcon label="View summary" confirm={false} disabled={detailLoading} onClick={() => void openSummary(project)}><FileText size={15} aria-hidden="true" /></ActionIcon></TableActions></td></tr>)}{!visibleProjects.length ? <tr><td colSpan={8} className="!whitespace-normal px-3 py-10 text-center text-[12px] text-[var(--color-text-secondary)]">{projects.length ? "No paid projects match your search." : "No completed Box Maker payment transactions yet."}</td></tr> : null}</tbody></table></div><TablePagination page={safePage} pageCount={pageCount} total={filteredProjects.length} onPageChange={setPage} label="Labor Payment Summary projects" /></section>}
+      {loading ? <LoadingState variant="section" label="Loading completed labor payments..." /> : error ? <section className="rounded-[var(--radius-card)] border border-[var(--color-danger-border)] bg-[var(--color-danger-subtle)] p-4 text-[12px] text-[var(--color-danger-text)]">{friendlyMessage(error)}</section> : <section className="table-shell overflow-hidden"><div className="overflow-x-auto"><table className="app-table w-full min-w-[940px] text-left text-[12px]"><thead className="border-y border-[#1F4E79] bg-[#1F4E79] text-[12px] font-semibold text-white"><tr><th className="px-3 py-2.5">Project</th><th className="px-3 py-2.5">Client / Company</th><th className="px-3 py-2.5">Project Type</th><th className="px-3 py-2.5 text-right">Payments</th><th className="px-3 py-2.5 text-right">Total CA</th><th className="px-3 py-2.5">Latest paid</th><th className="px-3 py-2.5">Status</th><th className="px-3 py-2.5 text-right">Action</th></tr></thead><tbody className="divide-y divide-[#edf0f5]">{visibleProjects.map((project) => <tr key={project.production_job_id}><td className="px-3 py-2.5"><ProjectIdentity projectName={project.project_name} clientName={project.quotation_no} projectClassName="font-semibold" partyClassName="text-[10px] text-[var(--color-text-secondary)]" emptyProjectLabel="—" /></td><td className="px-3 py-2.5"><ClientCompanyNames clientName={project.client_name} emptyLabel="—" /></td><td className="px-3 py-2.5 text-[var(--color-text-secondary)]">{project.project_type || "—"}</td><td className="px-3 py-2.5 text-right tabular-nums">{project.payment_count}</td><td className="px-3 py-2.5 text-right font-semibold tabular-nums">{money(project.total_paid)}</td><td className="px-3 py-2.5 whitespace-nowrap text-[var(--color-text-secondary)]">{dateLabel(project.latest_paid_at)}</td><td className="px-3 py-2.5"><span className="inline-flex items-center rounded-[var(--radius-control)] border border-[var(--color-border)] px-2 py-1 text-[10px]">{project.production_archived_at ? "Archived" : project.status_label}</span></td><td className="px-3 py-2.5 text-right"><TableActions><ActionIcon label="View summary" confirm={false} disabled={detailLoading} onClick={() => void openSummary(project)}><FileText size={15} aria-hidden="true" /></ActionIcon></TableActions></td></tr>)}{!visibleProjects.length ? <tr><td colSpan={8} className="!whitespace-normal px-3 py-10 text-center text-[12px] text-[var(--color-text-secondary)]">{projects.length ? "No paid projects match your search." : "No completed Box Maker payment transactions yet."}</td></tr> : null}</tbody></table></div><TablePagination page={safePage} pageCount={pageCount} total={filteredProjects.length} onPageChange={setPage} label="Labor Payment Summary projects" /></section>}
     </div>
   );
 }

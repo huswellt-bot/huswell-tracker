@@ -293,9 +293,12 @@ const monthLabel = (month: string) =>
   new Intl.DateTimeFormat("en-PH", { month: "long", year: "numeric" }).format(new Date(month + "-01T00:00:00"));
 
 /** The saved name of the first person recorded; never their raw ID. */
+/** Finance sends the user ID as the name when a person has no saved name. */
+const knownName = (name: string) => (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(name) ? "" : name);
+
 const personName = (row: Row, ...keys: string[]) => {
   const key = keys.find((item) => textValue(row, item + "_name") || textValue(row, item));
-  return key ? textValue(row, key + "_name") || "Unknown user" : "";
+  return key ? knownName(textValue(row, key + "_name")) || "Unknown user" : "";
 };
 
 /** What an entry is about, shown the same way when reviewing and when viewing it. */
@@ -394,7 +397,7 @@ const buildApprovalItems = (
     activity: textValue(transaction, "category") || transactionLabel(transaction),
     category: textValue(transaction, "category", "—"),
     amount: numberValue(transaction, "amount"),
-    requestedBy: textValue(transaction, "submitted_by_name", textValue(transaction, "submitted_by", "Unknown")),
+    requestedBy: knownName(textValue(transaction, "submitted_by_name")) || "Unknown user",
     status: textValue(transaction, "status"),
     transaction,
   })),
@@ -408,7 +411,7 @@ const buildApprovalItems = (
     activity: textValue(request, "purpose", "Working Fund request"),
     category: `${textValue(request, "breakdown_line_count", "0")} lines`,
     amount: numberValue(request, "requested_amount"),
-    requestedBy: textValue(request, "requested_by_name", textValue(request, "requested_by", "Unknown")),
+    requestedBy: knownName(textValue(request, "requested_by_name")) || "Unknown user",
     status: textValue(request, "status"),
     request,
   })),
@@ -422,7 +425,7 @@ const buildApprovalItems = (
     activity: textValue(request, "purpose", "Daily Fund request"),
     category: "Non-project expenses",
     amount: numberValue(request, "requested_amount"),
-    requestedBy: textValue(request, "requested_by_name", textValue(request, "requested_by", "Unknown")),
+    requestedBy: knownName(textValue(request, "requested_by_name")) || "Unknown user",
     status: textValue(request, "status"),
     dailyRequest: request,
   })),
@@ -1277,8 +1280,8 @@ export function FinanceRevisedWorkspace({
       const activityAt = historyTimestamp(transaction, "transaction");
       const activityDate = historyDateValue(transaction, "transaction");
       const activityTime = textValue(transaction, "approved_at") || textValue(transaction, "submitted_at") || textValue(transaction, "created_at");
-      const submittedBy = textValue(transaction, "submitted_by_name", textValue(transaction, "submitted_by", "Unknown"));
-      const approvedBy = textValue(transaction, "approved_by_name", textValue(transaction, "approved_by", "Pending"));
+      const submittedBy = knownName(textValue(transaction, "submitted_by_name")) || "Unknown user";
+      const approvedBy = knownName(textValue(transaction, "approved_by_name")) || (textValue(transaction, "approved_by") ? "Unknown user" : "Pending");
       return {
         key: "transaction-" + textValue(transaction, "id"),
         kind: "transaction",
@@ -1324,8 +1327,8 @@ export function FinanceRevisedWorkspace({
         const activityAt = historyTimestamp(request, "working_request");
         const activityDate = historyDateValue(request, "working_request");
         const activityTime = textValue(request, "requested_at") || textValue(request, "created_at");
-        const submittedBy = textValue(request, "requested_by_name", textValue(request, "requested_by", "Unknown"));
-        const approvedBy = textValue(request, "approved_by_name", textValue(request, "approved_by", "Pending"));
+        const submittedBy = knownName(textValue(request, "requested_by_name")) || "Unknown user";
+        const approvedBy = knownName(textValue(request, "approved_by_name")) || (textValue(request, "approved_by") ? "Unknown user" : "Pending");
         return {
           key: "working-request-" + textValue(request, "id"),
           kind: "working_request",
@@ -1365,8 +1368,8 @@ export function FinanceRevisedWorkspace({
         const activityAt = historyTimestamp(request, "daily_request");
         const activityDate = historyDateValue(request, "daily_request");
         const activityTime = textValue(request, "requested_at") || textValue(request, "created_at");
-        const submittedBy = textValue(request, "requested_by_name", textValue(request, "requested_by", "Unknown"));
-        const approvedBy = textValue(request, "approved_by_name", textValue(request, "approved_by", "Pending"));
+        const submittedBy = knownName(textValue(request, "requested_by_name")) || "Unknown user";
+        const approvedBy = knownName(textValue(request, "approved_by_name")) || (textValue(request, "approved_by") ? "Unknown user" : "Pending");
         return {
           key: "daily-request-" + textValue(request, "id"),
           kind: "daily_request",

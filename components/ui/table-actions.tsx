@@ -29,8 +29,15 @@ const toneClasses: Record<ActionTone, string> = {
   red: "table-action table-action--danger",
 };
 
-const confirmationFor = (label: string, description?: string) =>
-  description ?? `Are you sure you want to ${label.charAt(0).toLowerCase()}${label.slice(1)}?`;
+/** Reads as a sentence: "Edit record" asks about "this record". */
+export const confirmationFor = (label: string, description?: string) => {
+  if (description) return description;
+  const phrase = `${label.charAt(0).toLowerCase()}${label.slice(1)}`.replace(/ & /g, " and ");
+  const sentence = /^\S+$/.test(phrase)
+    ? `${phrase} this`
+    : phrase.replace(/^(edit|delete|remove|approve|reject|cancel|archive|restore|submit|save|update|return|verify|unsubmit) (?!and |this |the |to |for |a |an |your |all |selected )/i, "$1 this ");
+  return `Are you sure you want to ${sentence}?`;
+};
 
 export function ActionIcon({
   label,
@@ -121,7 +128,7 @@ export function TableActions({ children, heading = "Actions" }: { children: Reac
         {actions.length > VISIBLE && menu(actions.slice(VISIBLE), "More actions")}
       </span>
       {collapses && <span className="sm:hidden">{menu(actions, "Actions")}</span>}
-      {!actions.length && !others.length && "-"}
+      {!actions.length && !others.length && "—"}
       <ConfirmationDialog
         open={Boolean(pending)}
         description={pending ? confirmationFor(pending.label, pending.confirmationDescription) : ""}

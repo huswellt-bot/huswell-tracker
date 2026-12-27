@@ -17,7 +17,7 @@ const day = (value: unknown) => {
   return Number.isNaN(date.valueOf())
     ? String(value)
     : new Intl.DateTimeFormat("en-PH", {
-        day: "2-digit",
+        day: "numeric",
         month: "short",
         year: "numeric",
       }).format(date);

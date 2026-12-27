@@ -462,12 +462,12 @@ export function ModalShell({
   wide?: boolean;
 }) {
   return (
-    <div className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-[var(--color-overlay)] px-3 py-4 sm:px-5 sm:py-7">
+    <div className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-[var(--color-overlay)] px-3 py-2 sm:px-5 sm:py-4">
       <section
         className={
-          "my-0 flex max-h-[calc(100vh-2rem)] w-full " +
+          "flex max-h-[calc(100dvh-1rem)] w-full " +
           (wide ? "max-w-5xl" : "max-w-3xl") +
-          " flex-col overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-xl sm:my-2"
+          " flex-col overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-xl sm:max-h-[calc(100dvh-2rem)]"
         }
         role="dialog"
         aria-modal="true"

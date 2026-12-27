@@ -871,8 +871,7 @@ html.dark .huswell-brand-logo {
 }
 .huswell-workspace .modern-table-shell,
 .huswell-workspace .modern-table-footer {
-  width: calc(100% - 32px);
-  max-width: 1280px;
+  width: calc(100% - 40px);
   margin-left: auto;
   margin-right: auto;
 }
@@ -902,7 +901,7 @@ html.dark .huswell-brand-logo {
 @media (max-width: 640px) {
   .huswell-workspace .modern-table-shell,
   .huswell-workspace .modern-table-footer {
-    width: calc(100% - 24px);
+    width: calc(100% - 32px);
   }
   .huswell-workspace .modern-page-table thead th {
     height: 32px;
@@ -920,10 +919,29 @@ html.dark .huswell-brand-logo {
     border-radius: var(--radius-control);
   }
 }
-@media (min-width: 1536px) {
-  .huswell-workspace .modern-table-shell,
-  .huswell-workspace .modern-table-footer {
-    max-width: 1600px;
+/* This body already has the page's side spacing. */
+.huswell-workspace .list-page-body > .modern-table-shell {
+  width: 100%;
+}
+/* A pop-up covers the whole screen even inside a spaced list. */
+.huswell-workspace .fixed.inset-0 {
+  margin: 0;
+}
+/* On phones the search takes its own row and the filters share the next. */
+@media (max-width: 640px) {
+  .filter-bar > * {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .filter-bar > button {
+    justify-content: center;
+  }
+  .filter-bar > :has(.search-input) {
+    flex-basis: 100%;
+  }
+  .filter-bar > label > input[type="month"] {
+    flex: 1 1 auto;
+    min-width: 0;
   }
 }
 .huswell-workspace .modern-page-table thead {
