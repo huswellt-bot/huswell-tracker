@@ -107,5 +107,5 @@ test("the GM opens a purchase as a page, while other cash-outs keep the popup", 
 test("only people who can view Production open Purchase Requests", () => {
   assert.match(workspace, /if \(canViewProduction && !allowedRoleViews\.includes\("Purchase Requests"\)\)/);
   assert.equal(workspace.match(/\["Production", "Purchase Requests", "Labor Payment Summary", "BM Payroll"\]/g).length, 2);
-  assert.match(workspace, /canRequest=\{canEditProduction\}/);
+  assert.match(workspace, /canRequest=\{canEditProduction && !viewedAudit\}/);
 });

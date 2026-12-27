@@ -76,6 +76,7 @@ import {
 import { isReceiptFile, openFinanceReceipt, receiptProblem, uploadFinanceReceipt } from "@/lib/finance-receipt";
 import { formatProjectOptionLabel } from "@/lib/project-option-label";
 import { budgetFilters, matchesBudget, type BudgetFilter, type PurchaseProject, type PurchaseProjectDetails } from "@/lib/purchase-requests";
+import { ANNUAL_AUDIT_HEADER } from "@/lib/annual-audit";
 import { createClient } from "@/lib/supabase/client";
 import { financeFormPath, financeProjectPath, financePurchasePath, financeRecord, purchaseRecord, workspacePagePath, workspacePageTitle, type FinanceRecordForm, type WorkspacePageView } from "@/lib/workspace-pages";
 
@@ -734,6 +735,7 @@ export function FinanceRevisedWorkspace({
   isGm,
   internalFinanceEnabled,
   initialTab,
+  closedMonth,
   onShowRequests,
   recordPath = null,
   openRecord = () => {},
@@ -744,14 +746,17 @@ export function FinanceRevisedWorkspace({
   isGm?: boolean;
   internalFinanceEnabled?: boolean;
   initialTab?: RevisedTab | "overview" | "cash_on_hand" | "accounts" | "budget" | "activity_history" | "supplier_costing" | "payables";
+  /** The last month of a closed year. The page then only shows that year. */
+  closedMonth?: string;
   /** Opens the Requests page, where Accounting follows what it sent. */
   onShowRequests?: () => void;
 } & Partial<RecordNavigation>) {
   const client = useMemo(() => createClient(), []);
-  const gm = isGm ?? ["super_admin", "owner", "admin"].includes(role);
+  const gm = !closedMonth && (isGm ?? ["super_admin", "owner", "admin"].includes(role));
   // GM reviews and posts submitted Finance activity; Accounting & Finance
   // records Cash In/Cash Out and submits fund requests.
-  const canOperate = role === "accountant" || internalFinanceEnabled === true;
+  const isAccounting = role === "accountant" || internalFinanceEnabled === true;
+  const canOperate = isAccounting && !closedMonth;
   const tab: RevisedTab =
     initialTab === "daily_fund" || initialTab === "approvals" || initialTab === "projects" || initialTab === "commissions" || initialTab === "requests"
       ? initialTab
@@ -763,7 +768,7 @@ export function FinanceRevisedWorkspace({
             ? "history"
             : "funds";
 
-  const [month, setMonth] = useState(localMonth());
+  const [month, setMonth] = useState(closedMonth ?? localMonth());
   const [financeDataPeriod, setFinanceDataPeriod] = useState<FinanceDataPeriod>("month");
   const [snapshot, setSnapshot] = useState<Row | null>(null);
   const [currentFundBalances, setCurrentFundBalances] = useState<Row | null>(null);
@@ -1080,13 +1085,13 @@ export function FinanceRevisedWorkspace({
         loadDailyFundRequests(),
         client.rpc("list_finance_revised_commission_payables", { p_organization_id: organizationId }),
         client.rpc("list_finance_revised_categories", { p_organization_id: organizationId }),
-        canOperate
+        isAccounting
           ? client.rpc("list_finance_production_box_maker_cashout_requests", { p_organization_id: organizationId })
           : Promise.resolve({ data: [], error: null }),
-        canOperate
+        isAccounting
           ? client.rpc("list_production_payment_forms", { p_organization_id: organizationId })
           : Promise.resolve({ data: [], error: null }),
-        canOperate ? loadWithoutReceipt() : Promise.resolve({ data: [] as Row[], error: null }),
+        isAccounting ? loadWithoutReceipt() : Promise.resolve({ data: [] as Row[], error: null }),
         dataWindow ? loadLaterTransactions(dataWindow.nextStart) : Promise.resolve({ data: [] as Row[], error: null }),
         client.rpc("list_purchase_projects", { p_organization_id: organizationId }),
         client.rpc("purchase_request_counts", { p_organization_id: organizationId }),
@@ -1155,7 +1160,7 @@ export function FinanceRevisedWorkspace({
         setLoading(false);
       }
     }
-  }, [canOperate, client, enrichTransactions, financeDataPeriod, loadRequestVersion, month, organizationId]);
+  }, [client, enrichTransactions, financeDataPeriod, isAccounting, loadRequestVersion, month, organizationId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1238,6 +1243,8 @@ export function FinanceRevisedWorkspace({
         .order("transaction_date", { ascending: false })
         .order("created_at", { ascending: false })
         .order("id", { ascending: false })
+        // A project that continued into a new year shows its earlier entries too.
+        .setHeader(ANNUAL_AUDIT_HEADER, "all")
         .range(from, to));
       const entries = loaded.error ? loaded : await enrichTransactions(loaded.data, projects);
       if (!current) return;
@@ -2566,7 +2573,7 @@ export function FinanceRevisedWorkspace({
               key={fund.key}
               transactions={fundTransactions}
               view={fund.key}
-              fund={{ balances, startLabel: allTime ? "Start" : "Start of month", endLabel: allTime || month === localMonth() ? "Balance now" : "End of month" }}
+              fund={{ balances, startLabel: allTime ? "Start" : "Start of month", endLabel: allTime || month === (closedMonth ?? localMonth()) ? closedMonth ? "Closing balance" : "Balance now" : "End of month" }}
               {...activityTableProps}
             />}
           </Panel>
@@ -2873,14 +2880,14 @@ export function FinanceRevisedWorkspace({
 
   const renderHistory = () => (
     <div className="space-y-4">
-      {canOperate ? (
+      {isAccounting ? (
         <nav role="tablist" aria-label="History types" className="app-tabs overflow-x-auto border-b border-[var(--color-border)]">
           {([["transactions", "Transactions"], ["payment_forms", "Payment forms"]] as const).map(([key, label]) => (
             <button key={key} type="button" role="tab" aria-selected={historyTab === key} onClick={() => setHistoryTab(key)} className="app-tab whitespace-nowrap">{label}</button>
           ))}
         </nav>
       ) : null}
-      {canOperate && historyTab === "payment_forms" ? renderProductionPaymentFormHistory() : (
+      {isAccounting && historyTab === "payment_forms" ? renderProductionPaymentFormHistory() : (
         <Panel title="History" action={financeDataPeriodControl}>
           <TransactionsHistoryTable
             rows={filteredHistoryRows}

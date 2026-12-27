@@ -43,6 +43,7 @@ import {
   type TextareaHTMLAttributes,
   useCallback,
   useDeferredValue,
+  Fragment,
   useEffect,
   useEffectEvent,
   useId,
@@ -135,6 +136,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { AnnualAuditButton, ClosedYearNotice, YearFilter } from "@/components/annual-audit";
+import { ANNUAL_AUDIT_HEADER, closingMonth, setViewedAnnualAudit, YEAR_VIEWS, type AnnualAudit } from "@/lib/annual-audit";
 import { createClient } from "@/lib/supabase/client";
 import { AccountProfileDialog } from "@/components/account-profile-dialog";
 import { FixedIconTooltip } from "@/components/fixed-icon-tooltip";
@@ -21862,6 +21865,7 @@ function ProductionOperator({
   orgId,
   notice,
   canEdit = true,
+  initialProjectTab = "active",
   canViewPaymentDetails = canEdit,
   recordPath,
   openRecord,
@@ -21871,6 +21875,7 @@ function ProductionOperator({
   orgId: string;
   notice: (message: string) => void;
   canEdit?: boolean;
+  initialProjectTab?: "active" | "completed";
   canViewPaymentDetails?: boolean;
   onViewPurchases: (projectFundId: string) => void;
 } & RecordNavigation) {
@@ -21889,7 +21894,7 @@ function ProductionOperator({
   const [openingPurchases, setOpeningPurchases] = useState(false);
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [productionProjectTab, setProductionProjectTab] = useState<"waiting" | "active" | "completed">("active");
+  const [productionProjectTab, setProductionProjectTab] = useState<"waiting" | "active" | "completed">(initialProjectTab);
   const [productionPage, setProductionPage] = useState(1);
   const [projectSearch, setProjectSearch] = useState("");
   const [lateOnly, setLateOnly] = useState(false);
@@ -29673,6 +29678,19 @@ export function HuswellWorkspace({
   const [requestedRecordPath, setRequestedRecordPath] = useState(initialRecordPath);
   // A record belongs to one page, so it closes when another page opens.
   const recordPath = requestedRecordPath && workspacePageView(requestedRecordPath) === active ? requestedRecordPath : null;
+  // Finance and Production by year. A page opens on the current year, and a
+  // closed year stays chosen only while that page is open.
+  const [annualAudits, setAnnualAudits] = useState<AnnualAudit[]>([]);
+  const [chosenYear, setChosenYear] = useState<{ view: View; audit: AnnualAudit } | null>(null);
+  const [yearVersion, setYearVersion] = useState(0);
+  const viewedAudit = chosenYear?.view === active ? chosenYear.audit : null;
+  const viewedAuditId = viewedAudit?.id ?? null;
+  const closedMonth = viewedAudit ? closingMonth(viewedAudit) : undefined;
+  // Set before the page inside starts loading.
+  useLayoutEffect(() => {
+    setViewedAnnualAudit(viewedAuditId);
+    return () => setViewedAnnualAudit(null);
+  }, [viewedAuditId]);
   const [sidebarWorkspace, setSidebarWorkspace] = useState<SidebarWorkspace>(
     financeViewsForRole.includes(startingView) ? "finance" : "sales_pricing",
   );
@@ -29717,9 +29735,10 @@ export function HuswellWorkspace({
       return;
     }
     const [{ data, error }, printing, purchases] = await Promise.all([
-      client.rpc("finance_sidebar_queue_counts", { p_organization_id: organizationId }),
+      // The menu always counts the current year.
+      client.rpc("finance_sidebar_queue_counts", { p_organization_id: organizationId }).setHeader(ANNUAL_AUDIT_HEADER, ""),
       client.rpc("printing_queue_counts", { p_organization_id: organizationId }),
-      client.rpc("purchase_request_counts", { p_organization_id: organizationId }),
+      client.rpc("purchase_request_counts", { p_organization_id: organizationId }).setHeader(ANNUAL_AUDIT_HEADER, ""),
     ]);
     if (!purchases.error) {
       const counts = (purchases.data ?? {}) as Record<string, unknown>;
@@ -29937,6 +29956,26 @@ export function HuswellWorkspace({
     if (form) form.askToDiscard(leave);
     else leave();
   }, []);
+  const loadAnnualAudits = useCallback(async () => {
+    const { data, error } = await client.rpc("list_annual_audits", { p_organization_id: organizationId });
+    if (!error) setAnnualAudits((data as AnnualAudit[] | null) ?? []);
+  }, [client, organizationId]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => void loadAnnualAudits(), 0);
+    return () => window.clearTimeout(timer);
+  }, [loadAnnualAudits]);
+  const chooseYear = (audit: AnnualAudit | null) => leavePage(() => {
+    // A record of one year is not part of another.
+    const page = workspacePagePath(active);
+    if (recordPath && page) closeRecord(page);
+    setChosenYear(audit ? { view: active, audit } : null);
+  });
+  const finishAnnualAudit = (completed: string) => {
+    setMessage(completed);
+    void loadAnnualAudits();
+    setYearVersion((version) => version + 1);
+    void reload();
+  };
   const openPageLink = (event: ReactMouseEvent<HTMLAnchorElement>, view: View) => {
     // Ctrl, Shift or Command click opens the page in a new tab or window.
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -30160,7 +30199,11 @@ export function HuswellWorkspace({
     void refreshTables(tablesToLoad, showLoading, criticalTables).finally(() => {
       initialViewLoaded.current = true;
     });
-  }, [active, leadMode, productionOperationsEnabled, refreshTables, role]);
+  }, [active, leadMode, productionOperationsEnabled, refreshTables, role, viewedAuditId]);
+  // The commission list of one year never shows under another.
+  useEffect(() => () => {
+    setStore((current) => ({ ...current, commission_summaries: [] }));
+  }, [viewedAuditId]);
   useEffect(() => {
     const notificationTables: TableName[] = ["owner", "admin"].includes(role)
       ? ["employee_requests"]
@@ -30929,12 +30972,14 @@ export function HuswellWorkspace({
         <ProductionOperator
           orgId={organizationId}
           notice={setMessage}
-          canEdit={canEditProduction}
+          canEdit={canEditProduction && !viewedAudit}
+          initialProjectTab={viewedAudit ? "completed" : "active"}
           canViewPaymentDetails={canViewProductionPaymentDetails}
           recordPath={recordPath}
           openRecord={openRecord}
           closeRecord={closeRecord}
           onViewPurchases={(projectFundId) => {
+            if (viewedAudit) setChosenYear({ view: "Purchase Requests", audit: viewedAudit });
             setActive("Purchase Requests");
             setRequestedRecordPath(purchaseProjectPath(projectFundId));
           }}
@@ -30950,7 +30995,7 @@ export function HuswellWorkspace({
     ) : active === "Purchase Requests" ? (
       <PurchaseRequestWorkspace
         organizationId={organizationId}
-        canRequest={canEditProduction}
+        canRequest={canEditProduction && !viewedAudit}
         notify={setMessage}
         onChanged={() => void refreshSidebarQueueCounts()}
         recordPath={recordPath}
@@ -31023,7 +31068,7 @@ export function HuswellWorkspace({
         role={role}
       />
     ) : active === "Finance Overview" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="funds" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} onShowRequests={() => navigate("Finance Requests")} />
+      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="funds" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} closedMonth={closedMonth} onShowRequests={() => navigate("Finance Requests")} />
     ) : active === "Finance Daily Fund" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="daily_fund" />
     ) : active === "Finance Foundation" ? (
@@ -31031,7 +31076,7 @@ export function HuswellWorkspace({
     ) : active === "Finance Reports" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="projects" />
     ) : active === "Finance Monitoring" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="projects" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} />
+      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="projects" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} closedMonth={closedMonth} />
     ) : active === "Finance Approvals" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="approvals" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} />
     ) : active === "Finance Accounts" ? (
@@ -31039,11 +31084,11 @@ export function HuswellWorkspace({
     ) : active === "Finance Budget" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="requests" />
     ) : active === "Finance Requests" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="requests" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} />
+      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="requests" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} closedMonth={closedMonth} />
     ) : active === "Finance Commissions" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="commissions" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} />
+      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="commissions" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} closedMonth={closedMonth} />
     ) : active === "Finance Transactions History" ? (
-      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="history" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} />
+      <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="history" recordPath={recordPath} openRecord={openRecord} closeRecord={closeRecord} closedMonth={closedMonth} />
     ) : active === "Finance Supplier Costing" ? (
       <DynamicFinanceRevisedWorkspace key={active} organizationId={organizationId} role={revisedFinanceRole} isGm={isManagementRole} internalFinanceEnabled={internalFinanceEnabled} initialTab="projects" />
     ) : active === "Finance Payables" ? (
@@ -31449,6 +31494,10 @@ export function HuswellWorkspace({
               </div>
             )}
             <div id={HEADER_ACTIONS_ID} className="flex shrink-0 items-center gap-2 empty:hidden" />
+            {YEAR_VIEWS.includes(active) && <YearFilter audits={annualAudits} viewed={viewedAudit} onChange={chooseYear} />}
+            {active === "Finance Overview" && role === "admin" && !viewedAudit && !recordPath && (
+              <AnnualAuditButton organizationId={organizationId} onCompleted={finishAnnualAudit} />
+            )}
             <span className="sr-only">{activePageHeader.title}</span>
             {(refreshing || backgroundLoading) && (
               <LoadingState
@@ -31498,7 +31547,8 @@ export function HuswellWorkspace({
         </header>
         <div className={`workspace-content ${(["Projects", "Price Quotations", "Price Quotation Review", "Approvals", "Payment Monitoring", "Payment Reviews", "Announcements", "Policy"].includes(active)) && !recordPath ? "p-0" : "p-2 sm:p-3 lg:p-4"}`}>
           {message && <NotificationDialog message={message} close={() => setMessage(null)} />}
-          {content}
+          {viewedAudit && <ClosedYearNotice audit={viewedAudit} />}
+          <Fragment key={`${viewedAuditId ?? "current"}-${yearVersion}`}>{content}</Fragment>
         </div>
       </main>
     </div>

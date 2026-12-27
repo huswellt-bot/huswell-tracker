@@ -10,6 +10,7 @@ import { RecordPage, type RecordNavigation } from "@/components/ui/record-page";
 import { RequiredMark } from "@/components/ui/required-mark";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useDiscardGuard } from "@/components/ui/use-discard-guard";
+import { viewOnlyInClosedYear } from "@/lib/annual-audit";
 import { isReceiptFile, openFinanceReceipt, receiptProblem, uploadFinanceReceipt } from "@/lib/finance-receipt";
 import { friendlyMessage } from "@/lib/friendly-message";
 import { formatProjectOptionLabel } from "@/lib/project-option-label";
@@ -42,7 +43,7 @@ export function usePurchaseData<T>(name: string, args: Record<string, unknown> |
       // Keep the last good numbers when a refresh fails.
       setLoaded((previous) => error
         ? { key, data: previous.key === key ? previous.data : null, error: error.message }
-        : { key, data: data as T, error: null });
+        : { key, data: viewOnlyInClosedYear(data as T), error: null });
     })();
     return () => { current = false; };
   }, [attempt, client, key, name]);
