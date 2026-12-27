@@ -31,6 +31,7 @@ import {
   matchesProductionSearch,
   type ProductionProjectContext,
 } from "@/lib/production-monitoring";
+import { LongText } from "@/components/ui/long-text";
 import { TableActions, ActionIcon } from "@/components/ui/table-actions";
 import { friendlyMessage } from "@/lib/friendly-message";
 import {
@@ -4236,7 +4237,7 @@ function LeadCoordinatorTransferredLeads({
               >
                 {filteredRows.map((row) => (
                   <tr key={text(row.transfer_id, text(row.lead_id))} className="hover:bg-[#fbfcff]">
-                    <td className="px-5 py-3 align-middle">{day(row.transferred_at)}</td>
+                    <td className="whitespace-nowrap px-5 py-3 align-middle">{day(row.transferred_at)}</td>
                     <td className="px-5 py-3 align-middle">
                       <ClientCompanyNames clientName={row.contact_name} companyName={row.client_name} />
                     </td>
@@ -4418,7 +4419,7 @@ function PricingOfficerActiveEndorsements({
               >
                 {filteredRows.map((row) => (
                   <tr key={text(row.lead_id)} className="hover:bg-[#fbfcff]">
-                    <td className="px-5 py-3 align-middle">{day(row.endorsed_at)}</td>
+                    <td className="whitespace-nowrap px-5 py-3 align-middle">{day(row.endorsed_at)}</td>
                     <td className="px-5 py-3 align-middle">
                       <ClientCompanyNames clientName={row.contact_name} companyName={row.client_name} />
                     </td>
@@ -4673,7 +4674,7 @@ function GeneralManagerMonthlyFinanceReport({ orgId }: { orgId: string }) {
     </section>
     <section className="overflow-hidden rounded-lg border border-[#e7ebf0] bg-white">
       <div className="border-b border-[#e4e8ef] px-4 py-4"><h3 className="text-[13px] font-semibold text-[#151922]">Monthly breakdown</h3><p className="mt-1 text-[11px] text-[#8b92a1]">Verified and approved Finance totals by month.</p></div>
-      <div className="table-shell overflow-x-auto"><table className="app-table w-full min-w-[640px]"><thead><tr><th>Month</th><th>Cash In</th><th>Cash Out</th><th>Net Cash Flow</th></tr></thead><tbody>{monthlyRows.map((row) => <tr key={row.month || row.label}><td>{row.label}</td><td className="font-semibold text-[#16854f]">{peso.format(row.cash_in)}</td><td className="font-semibold text-[#d33c43]">{peso.format(row.cash_out)}</td><td className={`font-semibold ${row.net_cash_flow < 0 ? "text-[#d33c43]" : "text-[#16386d]"}`}>{peso.format(row.net_cash_flow)}</td></tr>)}{!monthlyRows.length && <tr><td colSpan={4} className="text-center text-[#7d8797]">No monthly Finance data available.</td></tr>}</tbody></table></div>
+      <div className="table-shell overflow-x-auto"><table className="app-table w-full min-w-[640px]"><thead><tr><th>Month</th><th>Cash In</th><th>Cash Out</th><th>Net Cash Flow</th></tr></thead><tbody>{monthlyRows.map((row) => <tr key={row.month || row.label}><td>{row.label}</td><td className="whitespace-nowrap font-semibold text-[#16854f]">{peso.format(row.cash_in)}</td><td className="whitespace-nowrap font-semibold text-[#d33c43]">{peso.format(row.cash_out)}</td><td className={`font-semibold ${row.net_cash_flow < 0 ? "text-[#d33c43]" : "text-[#16386d]"}`}>{peso.format(row.net_cash_flow)}</td></tr>)}{!monthlyRows.length && <tr><td colSpan={4} className="text-center text-[#7d8797]">No monthly Finance data available.</td></tr>}</tbody></table></div>
     </section>
   </div>;
 }
@@ -7412,8 +7413,8 @@ function Records({
                           <td className="px-5 py-3">
                             <ClientCompanyNames clientName={clientName} companyName={display.clientName} emptyLabel="Lead record unavailable" />
                           </td>
-                          <td className="px-5 py-3">{changeSummary || "-"}</td>
-                          <td className="px-5 py-3">{day(request.submitted_at)}</td>
+                          <td className="px-5 py-3"><LongText text={changeSummary || "-"} /></td>
+                          <td className="whitespace-nowrap px-5 py-3">{day(request.submitted_at)}</td>
                           <td className="px-5 py-3"><Status value={request.status} /></td>
                           <td className="px-5 py-3">{renderRecordNote("Your note", display.projectName, request.request_note)}</td>
                           <td className="px-5 py-3">{renderRecordNote("General Manager note", display.projectName, request.decision_note)}</td>
@@ -7481,7 +7482,7 @@ function Records({
               return (
                 <tr key={text(request.id)}>
                   <td className="px-4 py-3">{text(project?.project_name)}</td>
-                  <td className="px-4 py-3">{day(request.submitted_at)}</td>
+                  <td className="whitespace-nowrap px-4 py-3">{day(request.submitted_at)}</td>
                   <td className="px-4 py-3"><Status value={request.status} /></td>
                   <td className="px-4 py-3">{renderRecordNote("General Manager note", text(project?.project_name, "Project edit"), request.decision_note)}</td>
                   <td className="px-4 py-3"><TableActions>
@@ -7987,8 +7988,8 @@ function Records({
                           : undefined;
                       return (
                         <td key={c.label} className="px-5 py-3 align-middle">
-                          <span className="lead-cell-value" title={plainValue}>
-                            {value}
+                          <span className="lead-cell-value">
+                            {plainValue === undefined ? value : <LongText text={plainValue} />}
                           </span>
                         </td>
                       );
@@ -9306,9 +9307,9 @@ function QuotationPaymentDialog({
                     const paymentAccountId = text(payment.finance_account_id);
                     const paymentAccount = paymentAccounts.find((account) => account.id === paymentAccountId);
                     return <tr key={paymentId}>
-                      <td className="px-3 py-2.5">{day(payment.paid_at)}</td>
+                      <td className="whitespace-nowrap px-3 py-2.5">{day(payment.paid_at)}</td>
                       <td className="px-3 py-2.5">{quotationPaymentKindLabel(payment.payment_kind)}</td>
-                      <td className="px-3 py-2.5 font-semibold">{peso.format(n(payment.amount))}</td>
+                      <td className="whitespace-nowrap px-3 py-2.5 font-semibold">{peso.format(n(payment.amount))}</td>
                       <td className="px-3 py-2.5">
                         <div className="space-y-1">
                           <span className="block">{paymentAccount?.account_name ?? (paymentAccountId ? "Account no longer active" : "Legacy account mapping")}</span>
@@ -9316,7 +9317,7 @@ function QuotationPaymentDialog({
                         </div>
                       </td>
                       <td className="px-3 py-2.5">{paymentAccount ? quotationPaymentMethodLabel(paymentAccount.payment_method) : quotationPaymentMethodLabel(payment.method)}</td>
-                      <td className="px-3 py-2.5">{text(payment.reference_no, "—")}</td>
+                      <td className="whitespace-nowrap px-3 py-2.5">{text(payment.reference_no, "—")}</td>
                       <td className="px-3 py-2.5">{receiptUrls[paymentId] ? <a href={receiptUrls[paymentId]} target="_blank" rel="noreferrer" className="inline-flex size-11 overflow-hidden rounded-[6px] border border-[#d9e0e9] bg-[#fafbfc]"><img src={receiptUrls[paymentId]} alt={text(payment.receipt_file_name, "Payment receipt")} className="size-full object-cover" /></a> : <span className="inline-flex items-center gap-1 text-[11px] text-[#8b92a1]"><ReceiptText size={14} /> Loading</span>}</td>
                       <td className="px-3 py-2.5"><Status value={status === "revision_requested" ? "needs revision" : status} /></td>
                       <td className="px-3 py-2.5">
@@ -9629,13 +9630,13 @@ function PaymentMonitoring({
                 ? pendingForReview.reduce((sum, payment) => sum + n(payment.amount), 0)
                 : summary.pending;
               return <tr key={text(quote.id)}>
-                <td className="px-5 py-3">{text(quote.quotation_no, "—")}</td>
+                <td className="whitespace-nowrap px-5 py-3">{text(quote.quotation_no, "—")}</td>
                 <td className="px-5 py-3"><ProjectIdentity projectName={quote.project_name} clientName={party.clientName} companyName={party.companyName} className="block" projectClassName="font-medium" partyClassName="text-[10px] text-[var(--color-text-secondary)]" /></td>
                 <td className="px-5 py-3">{preparedBy}</td>
                 <td className="px-5 py-3"><PaymentStatusBadge status={summary.status} /></td>
-                <td className="px-5 py-3 font-medium text-[#a76605]">{peso.format(pendingAmountForRow)}</td>
-                <td className="px-5 py-3">{peso.format(summary.verified)}</td>
-                <td className="px-5 py-3">{peso.format(summary.total)}</td>
+                <td className="whitespace-nowrap px-5 py-3 font-medium text-[#a76605]">{peso.format(pendingAmountForRow)}</td>
+                <td className="whitespace-nowrap px-5 py-3">{peso.format(summary.verified)}</td>
+                <td className="whitespace-nowrap px-5 py-3">{peso.format(summary.total)}</td>
                 <td className="px-5 py-3">{allRecords[0] ? day(allRecords[0].paid_at ?? allRecords[0].submitted_at ?? allRecords[0].created_at) : "-"}</td>
                 <td className="px-5 py-3"><TableActions><ActionIcon label={paymentActionLabel} confirm={false} onClick={() => setPaymentQuote(quote)}><ReceiptText size={15} /></ActionIcon></TableActions></td>
               </tr>;
@@ -9963,11 +9964,11 @@ function QuotationCostingOverview({
                       />
                     </td>
                   )}
-                  <td className="px-5 py-3">{text(quote.quotation_no, "—")}</td>
+                  <td className="whitespace-nowrap px-5 py-3">{text(quote.quotation_no, "—")}</td>
                   <td className="px-5 py-3"><ProjectIdentity projectName={quote.project_name} clientName={party.clientName} companyName={party.companyName} className="block" projectClassName="font-medium" partyClassName="text-[10px] text-[var(--color-text-secondary)]" /></td>
                   <td className="px-5 py-3">{text(quote.project_types)}</td>
                   <td className="px-5 py-3"><Status value={quote.status} /></td>
-                  <td className="px-5 py-3">{day(quote.pricing_reviewed_at ?? quote.updated_at)}</td>
+                  <td className="whitespace-nowrap px-5 py-3">{day(quote.pricing_reviewed_at ?? quote.updated_at)}</td>
                   <td className="px-5 py-3"><TableActions><span className="flex items-center gap-1">
                     {isGeneralManager ? <>
                       <ActionIcon label="View Costing Breakdown PDF" confirm={false} loading={generatingCostingPdf} disabled={generatingCostingPdf} onClick={() => openCostingPdf([quote])}><FileText size={15} /></ActionIcon>
@@ -10779,10 +10780,10 @@ function ProjectCalendar({
             const quotation = store.quotations.find((quote) => quote.id === schedule.quotation_id);
             const lead = store.leads.find((item) => item.id === quotation?.lead_id);
             return <tr key={text(schedule.id)} className="hover:bg-[#fbfcff]">
-              <td className="px-4 py-2">{text(quotation?.quotation_no ?? schedule.quotation_no, "—")}</td>
+              <td className="whitespace-nowrap px-4 py-2">{text(quotation?.quotation_no ?? schedule.quotation_no, "—")}</td>
               <td className="px-4 py-2"><ClientCompanyNames clientName={lead?.contact_name ?? quotation?.client_contact_name} companyName={lead?.client_name ?? quotation?.client_name ?? schedule.client_name} /></td>
-              <td className="px-4 py-2">{day(schedule.start_date)}</td>
-              <td className="px-4 py-2">{day(schedule.due_date)}</td>
+              <td className="whitespace-nowrap px-4 py-2">{day(schedule.start_date)}</td>
+              <td className="whitespace-nowrap px-4 py-2">{day(schedule.due_date)}</td>
               <td className="px-4 py-2 whitespace-nowrap">{totalLeadTime(schedule)}</td>
               <td className="px-4 py-2"><Status value={schedule.completed_at ? "completed" : hasPendingScheduleCompletion(schedule) ? "completion pending" : "active"} /></td>
               <td className="px-4 py-2"><span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-full" style={{ backgroundColor: calendarColorForProjectType(scheduleProjectType(schedule)) }} aria-hidden="true" />{scheduleProjectType(schedule)}</span></td>
@@ -11431,8 +11432,8 @@ function MaterialsList({
               <td className="px-4 py-3 text-right tabular-nums">{n(material.quantity_on_hand)}</td>
               <td className="px-4 py-3">{text(material.unit, 'piece')}</td>
               <td className="px-4 py-3">{text(store.suppliers.find((supplier) => supplier.id === material.supplier_id)?.company_name, '—')}</td>
-              <td className="material-description-cell max-w-[360px] whitespace-pre-line px-4 py-3 text-[#626b7a]">{titleCase(text(material.description))}</td>
-              <td className="px-4 py-3 text-right font-medium tabular-nums">{peso.format(n(material.standard_cost))}</td>
+              <td className="max-w-[360px] px-4 py-3 text-[#626b7a]"><LongText text={titleCase(text(material.description))} /></td>
+              <td className="whitespace-nowrap px-4 py-3 text-right font-medium tabular-nums">{peso.format(n(material.standard_cost))}</td>
               <td className="px-4 py-3 text-center">
                 {canManage ? <button
                   type="button"
@@ -11847,14 +11848,14 @@ function SuppliersList({
               </td>
               <td className="px-4 py-3">{text(supplier.contact_name, "—")}</td>
               <td className="max-w-[300px] whitespace-pre-line px-4 py-3 text-[#626b7a]">
-                {text(supplier.address, "—")}
+                <LongText text={text(supplier.address, "—")} />
               </td>
               <td className="max-w-[300px] whitespace-pre-line px-4 py-3">
-                {text(supplier.products_services, "—")}
+                <LongText text={text(supplier.products_services, "—")} />
               </td>
               <td className="px-4 py-3">{text(supplier.country, "—")}</td>
               <td className="px-4 py-3">{text(supplier.email, "—")}</td>
-              <td className="px-4 py-3">{text(supplier.phone, "—")}</td>
+              <td className="whitespace-nowrap px-4 py-3">{text(supplier.phone, "—")}</td>
               <td className="px-4 py-3 text-center">
                 {canManage ? (
                   <button
@@ -12215,7 +12216,7 @@ function SupplierDetailPage({
                   <td className="px-3 py-2.5 align-middle font-semibold text-[#202938]">
                     {text(supply.material_substrate)}
                   </td>
-                  <td className="px-3 py-2.5 align-middle">{text(supply.specification)}</td>
+                  <td className="px-3 py-2.5 align-middle"><LongText text={text(supply.specification)} /></td>
                   <td className="whitespace-nowrap px-3 py-2.5 align-middle">
                     {formatMeasure(supply.roll_width_m)} × {formatMeasure(supply.roll_length_m)} m
                   </td>
@@ -12574,12 +12575,12 @@ function SupplierList({
               href={href}
               target={kind === "link" ? "_blank" : undefined}
               rel={kind === "link" ? "noreferrer" : undefined}
-              className="block max-w-[220px] truncate text-[#1769e8] hover:underline"
+              className="block max-w-[220px] text-[#1769e8] [overflow-wrap:anywhere] hover:underline"
             >
               {entry}
             </a>
           ) : (
-            <span key={entry} className="block whitespace-nowrap">
+            <span key={entry} className="block max-w-[220px] [overflow-wrap:anywhere]">
               {entry}
             </span>
           );
@@ -12726,11 +12727,11 @@ function SupplierList({
                       {text(supplier.company_name)}
                     </button>
                   </td>
-                  <td className="max-w-[280px] whitespace-pre-line px-5 py-3 align-middle text-[#626b7a]">{text(supplier.address, "—")}</td>
+                  <td className="max-w-[280px] px-5 py-3 align-middle text-[#626b7a]"><LongText text={text(supplier.address, "—")} /></td>
                   <td className="px-5 py-3 align-middle">{displayList(supplier.emails, supplier.email, "email")}</td>
                   <td className="px-5 py-3 align-middle">{displayList(supplier.contact_numbers, supplier.phone, "phone")}</td>
                   <td className="px-5 py-3 align-middle">{text(supplier.project_type, "—")}</td>
-                  <td className="max-w-[300px] whitespace-pre-line px-5 py-3 align-middle">{text(supplier.products_services, "—")}</td>
+                  <td className="max-w-[300px] px-5 py-3 align-middle"><LongText text={text(supplier.products_services, "—")} /></td>
                   <td className="px-5 py-3 align-middle">{text(supplier.country, "—")}</td>
                   <td className="px-5 py-3 align-middle">{text(supplier.whatsapp, "—")}</td>
                   <td className="px-5 py-3 align-middle">{text(supplier.viber, "—")}</td>
@@ -13550,10 +13551,10 @@ function QuotationDocument({
                         <td className="border border-[#666] px-1 py-3 text-center align-top">
                           {line.quantity} {line.quantity === 1 ? "pc" : "pcs"}
                         </td>
-                        <td className="border border-[#666] px-1 py-3 text-center align-top">
+                        <td className="whitespace-nowrap border border-[#666] px-1 py-3 text-center align-top">
                           {peso.format(line.sellingUnitPrice)}
                         </td>
-                        <td className="border border-[#666] px-1 py-3 text-center align-top">
+                        <td className="whitespace-nowrap border border-[#666] px-1 py-3 text-center align-top">
                           {peso.format(line.amount)}
                         </td>
                       </tr>
@@ -13575,7 +13576,7 @@ function QuotationDocument({
                     >
                       TOTAL (VAT INCLUSIVE)
                     </td>
-                    <td className="border border-[#666] px-1 py-2 text-center font-bold">
+                    <td className="whitespace-nowrap border border-[#666] px-1 py-2 text-center font-bold">
                       {peso.format(totalAmount)}
                     </td>
                   </tr>
@@ -13867,7 +13868,7 @@ function CostingDocument({
           </header>
           <section className="mt-5 grid grid-cols-[minmax(0,1fr)_auto] gap-10"><div className="min-w-0"><h2 className="font-medium text-[#a22d35]">CLIENT INFORMATION</h2><dl className="mt-2 grid grid-cols-[150px_minmax(180px,1fr)] gap-y-1"><dt>Company Name:</dt><dd className="min-w-0 border border-[#d5dbe5] px-2 py-1">{companyName}</dd><dt>Client Name:</dt><dd className="min-w-0 border border-[#d5dbe5] px-2 py-1">{clientName}</dd><dt>Phone / Email:</dt><dd className="min-w-0 border border-[#d5dbe5] px-2 py-1">{text(quote.client_phone)}</dd></dl></div><div className="pt-7"><span>Date: </span><span className="inline-block min-w-36 border border-[#d5dbe5] px-2 py-1 text-center">{day(quote.issue_date)}</span></div></section>
           <section className="mt-5 grid grid-cols-2 gap-7 border-y border-[#111] py-3"><div><b>DETAILS</b><dl className="mt-2 grid grid-cols-[145px_1fr] gap-y-1"><dt>Size: L x W x H (in./cm.):</dt><dd className="border-b border-[#777] px-1">{text(quote.size_details)}</dd><dt>Quantity:</dt><dd className="border-b border-[#777] px-1">{text(quote.project_quantity)}</dd><dt>Delivery Date:</dt><dd className="border-b border-[#777] px-1">{day(quote.delivery_date)}</dd></dl></div><div><b>PROJECT TYPE</b><div className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1.5">{projectTypeOptions.map((type) => <div key={type} className="flex items-center gap-2"><span className="inline-grid size-4 place-items-center border border-[#111] text-[11px]">{text(quote.project_types, "") === type ? "✓" : ""}</span><span>{type}</span></div>)}</div></div></section>
-          <table className="pdf-fixed-table mt-6 w-full border-collapse text-sm"><thead className="font-bold"><tr className="bg-[#c43b43] text-white"><th className="w-[52%] border border-[#c43b43] p-2 text-left">Materials and Production</th><th className="w-[14%] border border-[#c43b43] p-2">Quantity</th><th className="w-[17%] border border-[#c43b43] p-2">Unit Cost</th><th className="w-[17%] border border-[#c43b43] p-2">Subtotal</th></tr></thead><tbody>{lines.map((line) => <tr key={text(line.id)}><td className="border border-[#d5dbe5] p-2">{text(line.description)}</td><td className="border border-[#d5dbe5] p-2 text-center">{n(line.quantity)}</td><td className="border border-[#d5dbe5] p-2 text-right">{peso.format(n(line.unit_cost))}</td><td className="border border-[#d5dbe5] p-2 text-right">{peso.format(n(line.line_total))}</td></tr>)}<tr className="font-medium"><td colSpan={3} className="border border-[#d5dbe5] bg-[#fff7f7] p-2">TOTAL ESTIMATED COGS</td><td className="border border-[#d5dbe5] bg-[#fff7f7] p-2 text-right">{peso.format(cogs)}</td></tr></tbody></table>
+          <table className="pdf-fixed-table mt-6 w-full border-collapse text-sm"><thead className="font-bold"><tr className="bg-[#c43b43] text-white"><th className="w-[52%] border border-[#c43b43] p-2 text-left">Materials and Production</th><th className="w-[14%] border border-[#c43b43] p-2">Quantity</th><th className="w-[17%] border border-[#c43b43] p-2">Unit Cost</th><th className="w-[17%] border border-[#c43b43] p-2">Subtotal</th></tr></thead><tbody>{lines.map((line) => <tr key={text(line.id)}><td className="border border-[#d5dbe5] p-2">{text(line.description)}</td><td className="border border-[#d5dbe5] p-2 text-center">{n(line.quantity)}</td><td className="whitespace-nowrap border border-[#d5dbe5] p-2 text-right">{peso.format(n(line.unit_cost))}</td><td className="whitespace-nowrap border border-[#d5dbe5] p-2 text-right">{peso.format(n(line.line_total))}</td></tr>)}<tr className="font-medium"><td colSpan={3} className="border border-[#d5dbe5] bg-[#fff7f7] p-2">TOTAL ESTIMATED COGS</td><td className="whitespace-nowrap border border-[#d5dbe5] bg-[#fff7f7] p-2 text-right">{peso.format(cogs)}</td></tr></tbody></table>
           <section className="mt-7 max-w-sm border border-[#d5dbe5]"><h2 className="border-b border-[#d5dbe5] bg-[#fff7f7] px-3 py-2 font-medium text-[#a22d35]">MARKUP, VAT, EXPENSES</h2><Cost label={`Declared Markup (${n(quote.profit_margin_rate)}%)`} value={profit} /><Cost label={`Overhead Allocation (${n(quote.overhead_rate)}%)`} value={overhead} /><Cost label={`Buffer Margin (${n(quote.buffer_margin_rate)}%)`} value={buffer} /><Cost label={`Production Commission (${n(quote.commission_rate)}%)`} value={commission} /><Cost label={`VAT (${vatRate}%)`} value={n(quote.vat_amount)} /><Cost label="SELLING PRICE VAT INC." value={n(quote.total_amount)} strong /><Cost label="SELLING PRICE VAT EX." value={sellingExVat} strong /></section>
           <section className="mt-12 flex items-end justify-between"><div className="w-56 text-center"><div className="h-14" /><div className="mx-auto w-52 border-b border-[#111] pb-1 font-semibold">{quotationPreparedByName(quote, store.profiles)}</div><div>Account Executive</div></div><div className="w-56 text-center"><div className="h-14">{approved && <img src="/marvin-tavarez-signature.png" alt="Signature of Mr. Marvin S. Tavarez" className="mx-auto h-14 max-w-full object-contain" />}</div><div className="mx-auto w-52 border-b border-[#111] pb-1 font-semibold">{approved ? "Mr. Marvin S. Tavarez" : "Pending approval"}</div><div>{approved ? `Approved and Signed By · ${day(quote.approved_at)}` : "Approved and Signed By"}</div></div></section>
         </article>
@@ -13940,13 +13941,13 @@ function InvoiceDocument({
                 <tr key={text(line.id)} className="border-b border-[#d9e0e9]">
                   <td className="p-2">{text(line.description)}</td>
                   <td className="p-2 text-right">{n(line.quantity)}</td>
-                  <td className="p-2 text-right">
+                  <td className="whitespace-nowrap p-2 text-right">
                     {peso.format(n(line.unit_price))}
                   </td>
-                  <td className="p-2 text-right">
+                  <td className="whitespace-nowrap p-2 text-right">
                     {peso.format(n(line.discount_amount))}
                   </td>
-                  <td className="p-2 text-right">
+                  <td className="whitespace-nowrap p-2 text-right">
                     {peso.format(n(line.line_total) - n(line.discount_amount))}
                   </td>
                 </tr>
@@ -14735,9 +14736,9 @@ function Quotations({
                 const party = quotationParty(q, store);
                 return (
                 <tr key={text(q.id)}>
-                  <td className="px-5 py-3">{text(q.quotation_no, "—")}</td>
+                  <td className="whitespace-nowrap px-5 py-3">{text(q.quotation_no, "—")}</td>
                   <td className="px-5 py-3">{isCosting ? <ClientCompanyNames clientName={party.clientName} companyName={party.companyName} /> : text(q.project_name, "—")}</td>
-                  <td className="px-5 py-3 text-right tabular-nums">
+                  <td className="whitespace-nowrap px-5 py-3 text-right tabular-nums">
                     {peso.format(n(q.total_cost))}
                   </td>
                   <td className="px-5 py-3 text-center text-[12px]">
@@ -14755,7 +14756,7 @@ function Quotations({
                       )}
                     </div>
                   </td>
-                  <td className="px-5 py-3 text-center text-[12px]">
+                  <td className="whitespace-nowrap px-5 py-3 text-center text-[12px]">
                     {day(q.approved_at)}
                   </td>
                   <td className="px-5 py-3 text-center"><TableActions>
@@ -15013,13 +15014,13 @@ function Quotations({
                       {lines.map((line) => (
                         <tr key={text(line.id)}>
                           <td className="px-5 py-3 font-medium">
-                            {text(line.description)}
+                            <LongText text={text(line.description)} />
                           </td>
                           <td className="px-5 py-3">{n(line.quantity)}</td>
-                          <td className="px-5 py-3">
+                          <td className="whitespace-nowrap px-5 py-3">
                             {peso.format(n(line.unit_cost))}
                           </td>
-                          <td className="px-5 py-3 font-semibold">
+                          <td className="whitespace-nowrap px-5 py-3 font-semibold">
                             {peso.format(n(line.line_total))}
                           </td>
                         </tr>
@@ -15308,18 +15309,12 @@ function Quotations({
                                 </td>
                                 <td className="px-4 py-3 align-middle">
                                   <div className="min-w-0">
-                                    <div
-                                      className="font-semibold text-[#202938]"
-                                      title={text(line.description)}
-                                    >
-                                      {text(line.description)}
+                                    <div className="font-semibold text-[#202938]">
+                                      <LongText text={text(line.description)} />
                                     </div>
                                     {text(line.details, "") && (
-                                      <div
-                                        className="mt-1 line-clamp-2 whitespace-pre-line text-[12px] leading-4 text-[#6b7485]"
-                                        title={text(line.details)}
-                                      >
-                                        {text(line.details)}
+                                      <div className="mt-1 text-[12px] leading-4 text-[#6b7485]">
+                                        <LongText text={text(line.details)} />
                                       </div>
                                     )}
                                   </div>
@@ -15327,10 +15322,10 @@ function Quotations({
                                 <td className="px-4 py-3 text-center align-middle tabular-nums">
                                   {n(line.quantity)}
                                 </td>
-                                <td className="px-4 py-3 text-center align-middle tabular-nums">
+                                <td className="whitespace-nowrap px-4 py-3 text-center align-middle tabular-nums">
                                   {peso.format(n(line.unit_cost))}
                                 </td>
-                                <td className="px-4 py-3 text-center align-middle font-semibold tabular-nums">
+                                <td className="whitespace-nowrap px-4 py-3 text-center align-middle font-semibold tabular-nums">
                                   {peso.format(n(line.line_total))}
                                 </td>
                                 <td className="px-4 py-3 text-center align-middle"><TableActions>
@@ -15962,11 +15957,11 @@ function PriceQuotationSubmissions({
             const party = quotationParty(quotation, store);
             return (
               <tr key={text(quotation.id)}>
-                <td className="px-5 py-3">{text(quotation.quotation_no, "—")}</td>
+                <td className="whitespace-nowrap px-5 py-3">{text(quotation.quotation_no, "—")}</td>
                 <td className="px-5 py-3"><ProjectIdentity projectName={quotation.project_name || lead?.project_name} clientName={party.clientName} companyName={party.companyName} className="block" projectClassName="font-medium" partyClassName="text-[10px] text-[var(--color-text-secondary)]" /></td>
                 <td className="px-5 py-3"><Status value={queueStage === "gm_revision" ? "gm revision" : submissionLabel(quotation)} /></td>
                 <td className="px-5 py-3">{officerName(quotation)}</td>
-                <td className="px-5 py-3">{day(queueStage === "gm_revision" ? quotation.revision_requested_at ?? quotation.updated_at ?? quotation.created_at : quotation.submitted_at)}</td>
+                <td className="whitespace-nowrap px-5 py-3">{day(queueStage === "gm_revision" ? quotation.revision_requested_at ?? quotation.updated_at ?? quotation.created_at : quotation.submitted_at)}</td>
                 <td className="px-5 py-3">
                   {text(quotation.revision_note, "").trim() ? (
                     <NoteAction
@@ -16892,7 +16887,7 @@ function PriceQuotationWorkspace({
               ).length;
             return (
               <tr key={text(quote.id)}>
-                <td className="px-5 py-3">{text(quote.quotation_no, "—")}</td>
+                <td className="whitespace-nowrap px-5 py-3">{text(quote.quotation_no, "—")}</td>
                 <td className="px-5 py-3"><ProjectIdentity projectName={quote.project_name || lead?.project_name} clientName={party.clientName} companyName={party.companyName} className="block" projectClassName="font-medium" partyClassName="text-[10px] text-[var(--color-text-secondary)]" /></td>
                 {!isProjectOfficerRole(role) && <td className="px-5 py-3">{preparedBy}</td>}
                 <td className="px-5 py-3"><Status value={quote.status} /></td>
@@ -16994,7 +16989,7 @@ function PriceQuotationWorkspace({
 function PriceQuotationReviewContentLegacy({ lines, prices, setPrices, subtotal, vatRate, setVatRate, tax, shipping, setShipping, total, terms, setTerms, bankDetails, setBankDetails, revisionNote, setRevisionNote, close, saving, working, review }: {
   lines: Row[]; prices: Record<string, string>; setPrices: (next: Record<string, string> | ((current: Record<string, string>) => Record<string, string>)) => void; subtotal: number; vatRate: string; setVatRate: (value: string) => void; tax: number; shipping: string; setShipping: (value: string) => void; total: number; terms: string[]; setTerms: (next: string[] | ((current: string[]) => string[])) => void; bankDetails: BankDetail[]; setBankDetails: (next: BankDetail[] | ((current: BankDetail[]) => BankDetail[])) => void; revisionNote: string; setRevisionNote: (value: string) => void; close: () => void; saving: boolean; working: boolean; review: (decision: "approved" | "needs_revision") => Promise<void>;
 }) {
-  return <div className="mt-5 space-y-5"><section className="overflow-hidden rounded-xl border border-[#e1e6ee]"><Table labels={["Item", "Description", "Quantity", "Selling Price / Unit", "Amount"]} minWidth={0}>{lines.map((line, index) => { const price = n(prices[text(line.id)]); return <tr key={text(line.id)}><td className="px-4 py-3 text-center">{index + 1}</td><td className="px-4 py-3 font-medium">{text(line.description)}</td><td className="px-4 py-3 text-center">{n(line.quantity)}</td><td className="px-4 py-2"><input aria-label={`Selling price for ${text(line.description)}`} type="number" min="0" step="any" value={prices[text(line.id)] ?? ""} onChange={(event) => setPrices((current) => ({ ...current, [text(line.id)]: event.target.value }))} className="input mt-0 text-right" /></td><td className="px-4 py-3 text-right font-semibold">{peso.format(n(line.quantity) * price)}</td></tr>; })}</Table><Table labels={["Quotation Total", "Amount"]} minWidth={0}><tr><td className="px-4 py-3">Subtotal</td><td className="px-4 py-3 text-right font-medium">{peso.format(subtotal)}</td></tr><tr><td className="px-4 py-2">Tax <input aria-label="Tax percentage" type="number" min="0" step="any" value={vatRate} onChange={(event) => setVatRate(event.target.value)} className="input ml-2 mt-0 w-20 px-2 py-1 text-right" />%</td><td className="px-4 py-3 text-right">{peso.format(tax)}</td></tr><tr><td className="px-4 py-2">Shipping / Handling</td><td className="px-4 py-2"><input aria-label="Shipping and handling" type="number" min="0" step="any" value={shipping} onChange={(event) => setShipping(event.target.value)} className="input mt-0 text-right" /></td></tr><tr className="bg-[#eff7f1] text-[15px] font-bold text-[#176b40]"><td className="px-4 py-3">Total</td><td className="px-4 py-3 text-right">{peso.format(total)}</td></tr></Table></section><section className="rounded-xl border border-[#e1e6ee] p-4"><div className="flex items-center justify-between"><h3 className="text-[14px] font-semibold">Terms and Conditions</h3><Button secondary onClick={() => setTerms((current) => [...current, ""])}><Plus size={13} /> Add term</Button></div><div className="mt-3 space-y-2">{terms.map((term, index) => <div key={`${index}-${term}`} className="flex gap-2"><span className="pt-2 text-[12px] text-[#7d8797]">{index + 1}.</span><input value={term} onChange={(event) => setTerms((current) => current.map((value, itemIndex) => itemIndex === index ? titleCaseEntry(event.target.value, "term") : value))} className="input mt-0 flex-1" /><button type="button" aria-label={`Remove term ${index + 1}`} onClick={() => setTerms((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="grid size-9 place-items-center rounded text-[#8a95a6] hover:bg-[#fff1f1] hover:text-[#b42318]"><Trash2 size={15} /></button></div>)}</div></section><section className="rounded-xl border border-[#e1e6ee] p-4"><div className="flex items-center justify-between"><h3 className="text-[14px] font-semibold">Bank Details</h3><Button secondary onClick={() => setBankDetails((current) => [...current, { bank_name: "", account_name: "", account_number: "" }])}><Plus size={13} /> Add bank</Button></div><div className="mt-3 space-y-2">{bankDetails.map((bank, index) => <div key={index} className="grid gap-2 sm:grid-cols-[.8fr_1fr_1fr_auto]"><input aria-label={`Bank ${index + 1} name`} value={bank.bank_name} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, bank_name: event.target.value } : value))} placeholder="Bank" className="input mt-0" /><input aria-label={`Bank ${index + 1} account name`} value={bank.account_name} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, account_name: event.target.value } : value))} placeholder="Account name" className="input mt-0" /><input aria-label={`Bank ${index + 1} account number`} value={bank.account_number} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, account_number: event.target.value } : value))} placeholder="Account number" className="input mt-0" /><button type="button" aria-label={`Remove bank ${index + 1}`} onClick={() => setBankDetails((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="grid size-9 place-items-center rounded text-[#8a95a6] hover:bg-[#fff1f1] hover:text-[#b42318]"><Trash2 size={15} /></button></div>)}</div></section><label className="block text-[12px] font-medium text-[#202938]">Revision note<textarea rows={3} value={revisionNote} onChange={(event) => setRevisionNote(titleCaseEntry(event.target.value, "revision_note"))} placeholder="Required only when returning for revision" className="input mt-1 min-h-[78px] resize-y" /></label><div className="flex justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Close</Button><Button secondary loading={saving || working} disabled={saving || working} onClick={() => void review("needs_revision")}><RotateCcw size={14} /> Return for revision</Button><Button tone="green" loading={saving || working} disabled={saving || working} onClick={() => void review("approved")}><Check size={14} /> Approve Price Quotation</Button></div></div>;
+  return <div className="mt-5 space-y-5"><section className="overflow-hidden rounded-xl border border-[#e1e6ee]"><Table labels={["Item", "Description", "Quantity", "Selling Price / Unit", "Amount"]} minWidth={0}>{lines.map((line, index) => { const price = n(prices[text(line.id)]); return <tr key={text(line.id)}><td className="px-4 py-3 text-center">{index + 1}</td><td className="px-4 py-3 font-medium"><LongText text={text(line.description)} /></td><td className="px-4 py-3 text-center">{n(line.quantity)}</td><td className="px-4 py-2"><input aria-label={`Selling price for ${text(line.description)}`} type="number" min="0" step="any" value={prices[text(line.id)] ?? ""} onChange={(event) => setPrices((current) => ({ ...current, [text(line.id)]: event.target.value }))} className="input mt-0 text-right" /></td><td className="whitespace-nowrap px-4 py-3 text-right font-semibold">{peso.format(n(line.quantity) * price)}</td></tr>; })}</Table><Table labels={["Quotation Total", "Amount"]} minWidth={0}><tr><td className="px-4 py-3">Subtotal</td><td className="whitespace-nowrap px-4 py-3 text-right font-medium">{peso.format(subtotal)}</td></tr><tr><td className="px-4 py-2">Tax <input aria-label="Tax percentage" type="number" min="0" step="any" value={vatRate} onChange={(event) => setVatRate(event.target.value)} className="input ml-2 mt-0 w-20 px-2 py-1 text-right" />%</td><td className="whitespace-nowrap px-4 py-3 text-right">{peso.format(tax)}</td></tr><tr><td className="px-4 py-2">Shipping / Handling</td><td className="px-4 py-2"><input aria-label="Shipping and handling" type="number" min="0" step="any" value={shipping} onChange={(event) => setShipping(event.target.value)} className="input mt-0 text-right" /></td></tr><tr className="bg-[#eff7f1] text-[15px] font-bold text-[#176b40]"><td className="px-4 py-3">Total</td><td className="whitespace-nowrap px-4 py-3 text-right">{peso.format(total)}</td></tr></Table></section><section className="rounded-xl border border-[#e1e6ee] p-4"><div className="flex items-center justify-between"><h3 className="text-[14px] font-semibold">Terms and Conditions</h3><Button secondary onClick={() => setTerms((current) => [...current, ""])}><Plus size={13} /> Add term</Button></div><div className="mt-3 space-y-2">{terms.map((term, index) => <div key={`${index}-${term}`} className="flex gap-2"><span className="pt-2 text-[12px] text-[#7d8797]">{index + 1}.</span><input value={term} onChange={(event) => setTerms((current) => current.map((value, itemIndex) => itemIndex === index ? titleCaseEntry(event.target.value, "term") : value))} className="input mt-0 flex-1" /><button type="button" aria-label={`Remove term ${index + 1}`} onClick={() => setTerms((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="grid size-9 place-items-center rounded text-[#8a95a6] hover:bg-[#fff1f1] hover:text-[#b42318]"><Trash2 size={15} /></button></div>)}</div></section><section className="rounded-xl border border-[#e1e6ee] p-4"><div className="flex items-center justify-between"><h3 className="text-[14px] font-semibold">Bank Details</h3><Button secondary onClick={() => setBankDetails((current) => [...current, { bank_name: "", account_name: "", account_number: "" }])}><Plus size={13} /> Add bank</Button></div><div className="mt-3 space-y-2">{bankDetails.map((bank, index) => <div key={index} className="grid gap-2 sm:grid-cols-[.8fr_1fr_1fr_auto]"><input aria-label={`Bank ${index + 1} name`} value={bank.bank_name} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, bank_name: event.target.value } : value))} placeholder="Bank" className="input mt-0" /><input aria-label={`Bank ${index + 1} account name`} value={bank.account_name} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, account_name: event.target.value } : value))} placeholder="Account name" className="input mt-0" /><input aria-label={`Bank ${index + 1} account number`} value={bank.account_number} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, account_number: event.target.value } : value))} placeholder="Account number" className="input mt-0" /><button type="button" aria-label={`Remove bank ${index + 1}`} onClick={() => setBankDetails((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="grid size-9 place-items-center rounded text-[#8a95a6] hover:bg-[#fff1f1] hover:text-[#b42318]"><Trash2 size={15} /></button></div>)}</div></section><label className="block text-[12px] font-medium text-[#202938]">Revision note<textarea rows={3} value={revisionNote} onChange={(event) => setRevisionNote(titleCaseEntry(event.target.value, "revision_note"))} placeholder="Required only when returning for revision" className="input mt-1 min-h-[78px] resize-y" /></label><div className="flex justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Close</Button><Button secondary loading={saving || working} disabled={saving || working} onClick={() => void review("needs_revision")}><RotateCcw size={14} /> Return for revision</Button><Button tone="green" loading={saving || working} disabled={saving || working} onClick={() => void review("approved")}><Check size={14} /> Approve Price Quotation</Button></div></div>;
 }
 
 /*
@@ -17194,7 +17189,7 @@ function PricingMarkupEditor({
                 {isDiscount && editable ? <SegmentedToggle ariaLabel={`${label} calculation basis`} value={rowCalculationType} options={markupBasisOptions} onChange={(value) => update({ ...costing, markups: costing.markups.map((item) => item.key === markup.key ? { ...item, calculationType: value as MarkupCalculationType } : item) })} size="compact" className="w-16" /> : <span className="block text-right text-[#687386]">{rowCalculationType === "fixed_amount" ? "Amount" : "Percent"}</span>}
               </td>}
               <td className="px-2 py-2">
-                {editable ? <div className="flex items-center justify-end gap-1"><input aria-label={`${label} ${rowCalculationType === "fixed_amount" ? "amount" : "percentage"}`} type={sensitiveValuesHidden ? "password" : "number"} min="0" max={isDiscount && rowCalculationType === "percentage" ? "100" : undefined} step="any" value={markupValue(markup)} onChange={(event) => update({ ...costing, markups: costing.markups.map((item) => item.key === markup.key ? { ...item, calculationType: isDiscount ? rowCalculationType : "percentage", value: event.target.value } : item) })} className="input mt-0 px-2 py-1.5 tabular-nums" style={{ width: "7rem", minWidth: "7rem", maxWidth: "7rem", textAlign: "center" }} /><span className="w-4 text-[11px] text-[#687386]">{sensitiveValuesHidden ? confidentialPricingValue : rowCalculationType === "fixed_amount" ? "₱" : "%"}</span></div> : <span className="block text-right tabular-nums text-[#687386]">{sensitiveValuesHidden ? confidentialPricingValue : rowCalculationType === "fixed_amount" ? peso.format(n(markupValue(markup))) : `${n(markupValue(markup))}%`}</span>}
+                {editable ? <div className="flex items-center justify-end gap-1"><input aria-label={`${label} ${rowCalculationType === "fixed_amount" ? "amount" : "percentage"}`} type={sensitiveValuesHidden ? "password" : "number"} min="0" max={isDiscount && rowCalculationType === "percentage" ? "100" : undefined} step="any" value={markupValue(markup)} onChange={(event) => update({ ...costing, markups: costing.markups.map((item) => item.key === markup.key ? { ...item, calculationType: isDiscount ? rowCalculationType : "percentage", value: event.target.value } : item) })} className="input mt-0 px-2 py-1.5 tabular-nums" style={{ width: "7rem", minWidth: 0, maxWidth: "100%", textAlign: "center" }} /><span className="w-4 text-[11px] text-[#687386]">{sensitiveValuesHidden ? confidentialPricingValue : rowCalculationType === "fixed_amount" ? "₱" : "%"}</span></div> : <span className="block text-right tabular-nums text-[#687386]">{sensitiveValuesHidden ? confidentialPricingValue : rowCalculationType === "fixed_amount" ? peso.format(n(markupValue(markup))) : `${n(markupValue(markup))}%`}</span>}
               </td>
               <td className="px-3 py-2 text-right font-medium tabular-nums">{sensitiveValuesHidden ? confidentialPricingValue : peso.format(amount)}</td>
               {canChangeRows && <td className="px-1 py-2 text-center"><div className="flex items-center justify-center gap-1">{canToggleLock && <button type="button" aria-label={`${markup.locked === true ? "Unlock" : "Lock"} ${label} for target selling price recomputation`} aria-pressed={markup.locked === true} title={`${markup.locked === true ? "Unlock" : "Lock"} ${label} for target selling price recomputation`} onClick={() => update({ ...costing, markups: costing.markups.map((item) => item.key === markup.key ? { ...item, locked: item.locked !== true } : item) })} className={`grid size-7 place-items-center rounded border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] ${markup.locked === true ? "border-[#ead7a8] bg-[#fff9e8] text-[#8a6500]" : "border-[#d9e0e9] bg-white text-[#687386] hover:bg-[#f5f7fa]"}`}>{markup.locked === true ? <Lock size={13} /> : <Unlock size={13} />}</button>}<ActionIcon label={`Remove ${label}`} tone="red" confirmationDescription={`Remove ${label} from this product costing? The quotation price will be recalculated when the quotation is approved.`} onClick={() => update({ ...costing, markups: costing.markups.filter((item) => item.key !== markup.key) })}><Trash2 size={14} /></ActionIcon></div></td>}
@@ -17648,9 +17643,9 @@ function ProductCostingsSectionWithPricing({
                             />
                           </td>
                           <td className="min-w-0 !whitespace-normal break-words px-2 py-2"><DraftTextInput aria-label={`Cost ${lineIndex + 1} description`} value={line.description} onCommit={(value) => updateLine({ description: titleCaseEntry(value, "description") })} className="input mt-0 min-w-0 max-w-full px-2" placeholder="Material, labor, logistics" /></td>
-                          <td className="min-w-0 px-2 py-2">{isFixedAmount ? <span className="flex min-h-9 items-center justify-end text-[#8b92a1]">—</span> : <input aria-label={`Cost ${lineIndex + 1} quantity`} type="number" min="0.001" step="any" value={line.quantity} onChange={(event) => updateLine({ quantity: event.target.value })} className="input mt-0 px-1" style={{ width: "7rem", minWidth: "7rem", maxWidth: "7rem", textAlign: "center" }} />}</td>
-                          <td className="min-w-0 px-2 py-2">{isFixedAmount ? <span className="flex min-h-9 items-center justify-end text-[#8b92a1]">—</span> : <input aria-label={`Cost ${lineIndex + 1} unit cost`} type="number" min="0" step="any" value={line.unitCost} onChange={(event) => updateLine({ unitCost: event.target.value })} className="input mt-0 px-1" style={{ width: "7rem", minWidth: "7rem", maxWidth: "7rem", textAlign: "center" }} />}</td>
-                          <td className="min-w-0 px-2 py-2">{isFixedAmount ? <input aria-label={`Cost ${lineIndex + 1} fixed amount`} type="number" min="0" step="any" value={line.amount} onChange={(event) => updateLine({ amount: event.target.value })} className="input mt-0 px-1" style={{ width: "7rem", minWidth: "7rem", maxWidth: "7rem", textAlign: "center" }} /> : <span className="flex min-h-9 items-center justify-end whitespace-nowrap font-medium">{peso.format(lineAmount)}</span>}</td>
+                          <td className="min-w-0 px-2 py-2">{isFixedAmount ? <span className="flex min-h-9 items-center justify-end text-[#8b92a1]">—</span> : <input aria-label={`Cost ${lineIndex + 1} quantity`} type="number" min="0.001" step="any" value={line.quantity} onChange={(event) => updateLine({ quantity: event.target.value })} className="input mt-0 px-1" style={{ width: "7rem", minWidth: 0, maxWidth: "100%", textAlign: "center" }} />}</td>
+                          <td className="min-w-0 px-2 py-2">{isFixedAmount ? <span className="flex min-h-9 items-center justify-end text-[#8b92a1]">—</span> : <input aria-label={`Cost ${lineIndex + 1} unit cost`} type="number" min="0" step="any" value={line.unitCost} onChange={(event) => updateLine({ unitCost: event.target.value })} className="input mt-0 px-1" style={{ width: "7rem", minWidth: 0, maxWidth: "100%", textAlign: "center" }} />}</td>
+                          <td className="min-w-0 px-2 py-2">{isFixedAmount ? <input aria-label={`Cost ${lineIndex + 1} fixed amount`} type="number" min="0" step="any" value={line.amount} onChange={(event) => updateLine({ amount: event.target.value })} className="input mt-0 px-1" style={{ width: "7rem", minWidth: 0, maxWidth: "100%", textAlign: "center" }} /> : <span className="flex min-h-9 items-center justify-end whitespace-nowrap font-medium">{peso.format(lineAmount)}</span>}</td>
                           <td className="px-1 py-2 text-left"><TableActions><ActionIcon label={`Remove cost ${lineIndex + 1}`} tone="red" disabled={costing.costLines.length === 1} onClick={() => updateCosting(costing.key, (current) => ({ ...current, costLines: current.costLines.filter((item) => item.key !== line.key) }))}><Trash2 size={14} /></ActionIcon></TableActions></td>
                         </tr>
                       );
@@ -17940,7 +17935,7 @@ function PriceQuotationReviewContent({
           <Table labels={["#", "Finished product", "Quantity", "Approved Selling Price / Unit"]} minWidth={680}>
             {lines.map((line, index) => <tr key={text(line.id)}>
               <td className="px-3 py-2 text-center font-medium">{index + 1}</td>
-              <td className="px-3 py-2 font-medium">{text(line.description, "Finished product")}</td>
+              <td className="px-3 py-2 font-medium"><LongText text={text(line.description, "Finished product")} /></td>
               <td className="px-3 py-2 text-center">{n(line.quantity)}</td>
               <td className="px-3 py-2">
                 {editableApprovedSellingPrices ? <div className="flex items-center justify-end gap-1"><span className="text-[12px] text-[#687386]">₱</span><input aria-label={`Approved selling price per unit for ${text(line.description, "finished product")}`} type="number" min="0" step="0.01" value={approvedSellingPrices[text(line.id)] ?? ""} onChange={(event) => setApprovedSellingPrices((current) => ({ ...current, [text(line.id)]: event.target.value }))} className="input mt-0 w-40 px-2 py-1.5 text-right tabular-nums" /></div> : <output className="block text-right font-semibold tabular-nums text-[#1769e8]">{approvedSellingPrices[text(line.id)]?.trim() ? peso.format(n(approvedSellingPrices[text(line.id)])) : "Not provided"}</output>}
@@ -18917,17 +18912,17 @@ function GeneralManagerCostingReview({
               {lines.map((line) => (
                 <tr key={text(line.id)}>
                   <td className="px-4 py-2">{text(line.image_url, "") ? <img src={text(line.image_url)} alt={text(line.description)} className="size-10 rounded border object-contain" /> : <span className="grid size-10 place-items-center rounded border border-dashed text-[#a0a9b7]"><ImageIcon size={15} /></span>}</td>
-                  <td className="px-4 py-2 font-medium">{text(line.description)}</td>
+                  <td className="px-4 py-2 font-medium"><LongText text={text(line.description)} /></td>
                   <td className="px-4 py-2 text-center">{n(line.quantity)}</td>
-                  <td className="px-4 py-2 text-right">{peso.format(n(line.unit_cost))}</td>
-                  <td className="px-4 py-2 text-right font-semibold">{peso.format(n(line.line_total))}</td>
+                  <td className="whitespace-nowrap px-4 py-2 text-right">{peso.format(n(line.unit_cost))}</td>
+                  <td className="whitespace-nowrap px-4 py-2 text-right font-semibold">{peso.format(n(line.line_total))}</td>
                 </tr>
               ))}
               <tr className="bg-[#f8fbff] text-[15px] font-bold text-[#202938]">
                 <td colSpan={4} className="px-4 py-3.5 text-right">
                   Total Estimated COGS
                 </td>
-                <td className="px-4 py-3.5 text-right tabular-nums">
+                <td className="whitespace-nowrap px-4 py-3.5 text-right tabular-nums">
                   {peso.format(cogs)}
                 </td>
               </tr>
@@ -18991,7 +18986,7 @@ function GeneralManagerCostingReview({
                         <span className="text-[#7d8797]">%</span>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-right tabular-nums">
+                    <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">
                       {peso.format(row.amount)}
                     </td>
                   </tr>
@@ -18999,7 +18994,7 @@ function GeneralManagerCostingReview({
                 <tr className="bg-[#f8fbff] font-semibold text-[#202938]">
                   <td className="px-4 py-3">Selling Price VAT Ex.</td>
                   <td className="px-4 py-3 text-center text-[#8b92a1]">—</td>
-                  <td className="px-4 py-3 text-right tabular-nums">
+                  <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">
                     {peso.format(sellingExVat)}
                   </td>
                 </tr>
@@ -19026,7 +19021,7 @@ function GeneralManagerCostingReview({
                         <span className="text-[#7d8797]">%</span>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-right tabular-nums">
+                    <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">
                       {peso.format(row.amount)}
                     </td>
                   </tr>
@@ -19034,7 +19029,7 @@ function GeneralManagerCostingReview({
                 <tr className="bg-[#eff7f1] font-semibold text-[#176b40]">
                   <td className="px-4 py-3">Selling Price VAT Inc.</td>
                   <td className="px-4 py-3 text-center">—</td>
-                  <td className="px-4 py-3 text-right tabular-nums">
+                  <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">
                     {peso.format(sellingExVat + vat)}
                   </td>
                 </tr>
@@ -19137,13 +19132,13 @@ function SubmissionReview({
               {lines.map((line) => (
                 <tr key={text(line.id)}>
                   <td className="px-5 py-3 font-medium">
-                    {text(line.description)}
+                    <LongText text={text(line.description)} />
                   </td>
                   <td className="px-5 py-3">{n(line.quantity)}</td>
-                  <td className="px-5 py-3">
+                  <td className="whitespace-nowrap px-5 py-3">
                     {peso.format(n(line.unit_cost))}
                   </td>
-                  <td className="px-5 py-3 font-semibold">
+                  <td className="whitespace-nowrap px-5 py-3 font-semibold">
                     {peso.format(n(line.line_total))}
                   </td>
                 </tr>
@@ -19280,8 +19275,8 @@ function ProjectEditRequestReview({
           {Object.entries(changes).map(([key, value]) => (
             <tr key={key}>
               <td className="px-4 py-3 font-medium text-[#344054]">{labels[key] ?? key}</td>
-              <td className="px-4 py-3 text-[#687386]">{key === "done_deal_status" ? doneDealStatusLabel(project?.[key]) : text(project?.[key], "—")}</td>
-              <td className="px-4 py-3 font-medium">{key === "done_deal_status" ? doneDealStatusLabel(value) : text(value, "—")}</td>
+              <td className="px-4 py-3 text-[#687386]"><LongText text={key === "done_deal_status" ? doneDealStatusLabel(project?.[key]) : text(project?.[key], "—")} /></td>
+              <td className="px-4 py-3 font-medium"><LongText text={key === "done_deal_status" ? doneDealStatusLabel(value) : text(value, "—")} /></td>
             </tr>
           ))}
         </Table>
@@ -19378,10 +19373,10 @@ function LeadChangeRequestReview({
                   {labels[key] ?? key}
                 </td>
                 <td className="px-4 py-3 text-[#687386]">
-                  {valueFor(key, lead ? lead[key] : snapshot[key])}
+                  <LongText text={valueFor(key, lead ? lead[key] : snapshot[key])} />
                 </td>
                 <td className="px-4 py-3 font-medium">
-                  {valueFor(key, value)}
+                  <LongText text={valueFor(key, value)} />
                 </td>
               </tr>
             ))}
@@ -19458,9 +19453,9 @@ function ProductionCashAdvanceReview({
           <tr>
             <td className="px-4 py-3">{text(request.project_name, "-")}</td>
             <td className="px-4 py-3 font-medium">{text(request.box_maker_name, "-")}</td>
-            <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(request.labor_cost))}</td>
-            <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(request.approved_cash_advance))}</td>
-            <td className="px-4 py-3 text-right font-semibold tabular-nums">{peso.format(n(request.requested_amount))}</td>
+            <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{peso.format(n(request.labor_cost))}</td>
+            <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{peso.format(n(request.approved_cash_advance))}</td>
+            <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums">{peso.format(n(request.requested_amount))}</td>
             <td className="px-4 py-3 text-right font-semibold text-[#218b55]">Awaiting Finance cashout</td>
           </tr>
         </Table>
@@ -19569,8 +19564,8 @@ function ProductionBoxEditReview({
           </tr>
           <tr>
             <td className="px-4 py-3 font-medium">Box name</td>
-            <td className="px-4 py-3">{text(request.box_name, "-")}</td>
-            <td className="px-4 py-3 font-medium">{isTransferRequest ? "Same box; new successor segment" : text(request.proposed_box_name, "-")}</td>
+            <td className="px-4 py-3"><LongText text={text(request.box_name, "-")} /></td>
+            <td className="px-4 py-3 font-medium"><LongText text={isTransferRequest ? "Same box; new successor segment" : text(request.proposed_box_name, "-")} /></td>
           </tr>
           <tr>
             <td className="px-4 py-3 font-medium">{isTransferRequest ? "Quantity to transfer" : "Planned quantity"}</td>
@@ -19579,7 +19574,7 @@ function ProductionBoxEditReview({
           </tr>
           <tr>
             <td className="px-4 py-3 font-medium">Labor cost / box</td>
-            <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(request.labor_cost))}</td>
+            <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{peso.format(n(request.labor_cost))}</td>
             <td className="px-4 py-3 text-right font-medium tabular-nums">{isTransferRequest ? (transferLaborCostValid ? peso.format(parsedTransferLaborCost) : "Invalid") : peso.format(n(request.proposed_labor_cost))}</td>
           </tr>
           <tr>
@@ -20924,7 +20919,7 @@ function Submissions({
                 <tr key={item.key}>
                   <td className="w-12 px-5 py-3">{selectionCheckbox(item)}</td>
                   <td className="whitespace-nowrap px-5 py-3">{item.category}</td>
-                  <td className="max-w-[260px] px-5 py-3 font-medium text-[var(--color-text-primary)]">{text(item.title, "—")}</td>
+                  <td className="max-w-[260px] px-5 py-3 font-medium text-[var(--color-text-primary)]"><LongText text={text(item.title, "—")} /></td>
                   <td className="max-w-[320px] px-5 py-3">
                     <ProjectIdentity projectName={item.detail} clientName={item.party} partyClassName="text-[11px] text-[var(--color-text-secondary)]" />
                   </td>
@@ -21182,7 +21177,7 @@ function Production({
                 );
               return (
                 <tr key={text(job.id)}>
-                  <td className="px-5 py-3">{text(job.job_no, "—")}</td>
+                  <td className="whitespace-nowrap px-5 py-3">{text(job.job_no, "—")}</td>
                   <td className="px-5 py-3">{text(job.title, "—")}</td>
                   <td className="px-5 py-3">{text(store.customers.find((c) => c.id === job.customer_id)?.company_name, "—")}</td>
                   <td className={`px-5 py-3 ${late ? "text-[#b42318]" : ""}`}>{day(job.due_date)}</td>
@@ -21240,7 +21235,7 @@ function Production({
             <Table labels={["When", "Job", "Action", "Note"]}>
             {visibleActivity.map((activity) => (
               <tr key={text(activity.id)}>
-                <td className="px-5 py-3">{day(activity.created_at)}</td>
+                <td className="whitespace-nowrap px-5 py-3">{day(activity.created_at)}</td>
                 <td className="px-5 py-3">
                   <b>
                     {text(
@@ -23318,7 +23313,7 @@ function ProductionOperator({
                   <Table labels={["Box", "Box Maker", "Completed", "Already Delivered", "Available", "Deliver Now"]} minWidth={820}>
                     {productionDeliveryBoxes.map((box) => (
                       <tr key={box.id}>
-                        <td className="px-4 py-3 font-medium">{box.box_name}</td>
+                        <td className="px-4 py-3 font-medium"><LongText text={box.box_name} /></td>
                         <td className="px-4 py-3 text-[var(--color-text-secondary)]">{box.box_maker_name}</td>
                         <td className="px-4 py-3 text-right tabular-nums">{box.completed_quantity}</td>
                         <td className="px-4 py-3 text-right tabular-nums">{box.delivered_quantity}</td>
@@ -23405,12 +23400,12 @@ function ProductionOperator({
                       <Table labels={["Box", "Boxes Finished", "Total Labor Cost", "Paid", "Pending", "Remaining", "Request Amount"]} minWidth={860}>
                         {boxes.map((box) => (
                           <tr key={box.id}>
-                            <td className="px-4 py-3 font-medium">{box.box_name}</td>
+                            <td className="px-4 py-3 font-medium"><LongText text={box.box_name} /></td>
                             <td className="px-4 py-3 tabular-nums">{box.completed_quantity.toLocaleString()} of {box.quantity.toLocaleString()}</td>
-                            <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(box.total_labor_cost))}</td>
-                            <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(box.paid_amount))}</td>
-                            <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(box.pending_amount))}</td>
-                            <td className="px-4 py-3 text-right font-medium tabular-nums">{peso.format(n(box.remaining_amount))}</td>
+                            <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{peso.format(n(box.total_labor_cost))}</td>
+                            <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{peso.format(n(box.paid_amount))}</td>
+                            <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{peso.format(n(box.pending_amount))}</td>
+                            <td className="whitespace-nowrap px-4 py-3 text-right font-medium tabular-nums">{peso.format(n(box.remaining_amount))}</td>
                             <td className="px-4 py-3">
                               <input
                                 type="number"
@@ -23613,7 +23608,7 @@ function ProductionOperator({
                   {activeBoxMakerAssignment.boxes?.length ? (
                     activeBoxMakerAssignment.boxes.map((box) => (
                       <tr key={box.id}>
-                        <td className="px-4 py-3 font-medium"><span>{box.box_name}</span></td>
+                        <td className="px-4 py-3 font-medium"><span><LongText text={box.box_name} /></span></td>
                         <td className="px-4 py-3 tabular-nums">
                           {box.completed_quantity}/{box.quantity}
                           <span className="block text-[10px] text-[var(--color-text-secondary)]">
@@ -23718,8 +23713,8 @@ function ProductionOperator({
                         return (
                           <tr key={payment.id}>
                             <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{day(payment.requested_at)}</td>
-                            <td className="px-4 py-3">{text(payment.box_name, "Project advance")}</td>
-                            <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(payment.requested_amount))}</td>
+                            <td className="px-4 py-3"><LongText text={text(payment.box_name, "Project advance")} /></td>
+                            <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{peso.format(n(payment.requested_amount))}</td>
                             <td className="px-4 py-3 text-right tabular-nums">{payment.approved_amount == null ? "—" : peso.format(n(payment.approved_amount))}</td>
                             <td className="px-4 py-3"><TableActions>
                               <Status value={paymentStatus} />
@@ -23739,7 +23734,7 @@ function ProductionOperator({
                             </td>
                             <td className="px-4 py-3">
                               <span>{payment.cashout_reference_number || payment.finance_reference_number || "—"}</span>
-                              {payment.cashout_note && <span className="block max-w-48 truncate text-[10px] text-[var(--color-text-secondary)]" title={payment.cashout_note}>{payment.cashout_note}</span>}
+                              {payment.cashout_note && <span className="block text-[10px] text-[var(--color-text-secondary)]"><LongText text={payment.cashout_note} /></span>}
                             </td>
                           </tr>
                         );
@@ -23758,10 +23753,10 @@ function ProductionOperator({
                       {boxRequestDecisions.map((decision) => (
                         <tr key={decision.id}>
                           <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{day(decision.decided_at)}</td>
-                          <td className="px-4 py-3">{decision.box_name}</td>
+                          <td className="px-4 py-3"><LongText text={decision.box_name} /></td>
                           <td className="px-4 py-3">{decision.request_type === "edit" ? "Box edit" : "Transfer"}</td>
                           <td className="px-4 py-3"><Status value={productionOperatorStatusLabel(decision.status)} /></td>
-                          <td className="max-w-[320px] whitespace-normal px-4 py-3 text-[var(--color-text-secondary)]">{text(decision.decision_note, "-")}</td>
+                          <td className="max-w-[320px] whitespace-normal px-4 py-3 text-[var(--color-text-secondary)]"><LongText text={text(decision.decision_note, "-")} /></td>
                         </tr>
                       ))}
                     </Table>
@@ -24013,7 +24008,7 @@ function ProductionOperator({
                     <Table labels={["Box", "Box Maker", "Completed", "Delivered", "Available", "Status"]} minWidth={820}>
                       {productionDeliveryBoxes.length ? productionDeliveryBoxes.map((box) => (
                         <tr key={box.id}>
-                          <td className="px-4 py-3 font-medium">{box.box_name}</td>
+                          <td className="px-4 py-3 font-medium"><LongText text={box.box_name} /></td>
                           <td className="px-4 py-3 text-[var(--color-text-secondary)]">{box.box_maker_name}</td>
                           <td className="px-4 py-3 text-right tabular-nums">{box.completed_quantity} / {box.quantity}</td>
                           <td className="px-4 py-3 text-right tabular-nums">{box.delivered_quantity}</td>
@@ -25143,14 +25138,14 @@ function ProductionOperator({
                   {filteredCashAdvanceHistoryRequests.map((request) => (
                     <tr key={request.id}>
                       <td className="px-4 py-3"><Status value={request.cashout_status === "paid" ? "Paid" : request.status} /></td>
-                      <td className="px-4 py-3 text-right tabular-nums">{peso.format(n(request.requested_amount))}</td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{peso.format(n(request.requested_amount))}</td>
                       <td className="px-4 py-3 text-right tabular-nums">{request.approved_amount == null ? "-" : peso.format(n(request.approved_amount))}</td>
                       <td className="px-4 py-3 text-right tabular-nums">{request.balance_after_payment == null ? "-" : peso.format(n(request.balance_after_payment))}</td>
                       <td className="px-4 py-3 whitespace-nowrap">{text(request.requester_name, "Team member")}</td>
                       <td className="px-4 py-3 whitespace-nowrap text-[var(--color-text-secondary)]">{day(request.requested_at)}</td>
                       <td className="px-4 py-3 whitespace-nowrap text-[var(--color-text-secondary)]">{request.payment_date ? day(request.payment_date) : "-"}</td>
-                      <td className="max-w-[280px] whitespace-normal px-4 py-3 text-[var(--color-text-secondary)]">{text(request.request_note, "-")}</td>
-                      <td className="max-w-[240px] whitespace-normal px-4 py-3 text-[var(--color-text-secondary)]">{text(request.decision_note, "-")}</td>
+                      <td className="max-w-[280px] whitespace-normal px-4 py-3 text-[var(--color-text-secondary)]"><LongText text={text(request.request_note, "-")} /></td>
+                      <td className="max-w-[240px] whitespace-normal px-4 py-3 text-[var(--color-text-secondary)]"><LongText text={text(request.decision_note, "-")} /></td>
                       <td className="px-4 py-3">
                         <div className="flex justify-center gap-2">
                           {request.decision_note && (
@@ -26203,7 +26198,7 @@ function BoxMakerPayroll({
             <>
               <header className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] p-4">
                 <div>
-                  <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">{selectedProject.project_name}</h2>
+                  <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)] [overflow-wrap:anywhere]">{selectedProject.project_name}</h2>
                   <ClientCompanyNames className="mt-1 text-[11px] text-[var(--color-text-secondary)]" clientName={selectedProject.client_name} companyName={selectedProject.company_name} excludeNames={[selectedProject.project_name, selectedProject.quotation_no]} />
                   <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{selectedProject.quotation_no} · Advance payment history</p>
                 </div>
@@ -26247,10 +26242,10 @@ function BoxMakerPayroll({
                               <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{day(form.requested_at)}</td>
                               <td className="px-4 py-3 text-center tabular-nums">{form.box_maker_count}</td>
                               <td className="px-4 py-3 text-center tabular-nums">{form.item_count}</td>
-                              <td className="px-4 py-3 text-right font-medium tabular-nums">{peso.format(form.total_requested)}</td>
+                              <td className="whitespace-nowrap px-4 py-3 text-right font-medium tabular-nums">{peso.format(form.total_requested)}</td>
                               <td className="px-4 py-3"><Status value={statusLabel(form.status)} /></td>
                               <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{form.cashout_date ? day(form.cashout_date) : "-"}</td>
-                              <td className="px-4 py-3">{form.cashout_reference_number || "-"}</td>
+                              <td className="whitespace-nowrap px-4 py-3">{form.cashout_reference_number || "-"}</td>
                               <td className="px-4 py-3"><TableActions>
                                 {form.pdf_storage_path ? (
                                   <div className="flex min-w-max gap-1.5">
@@ -26277,14 +26272,14 @@ function BoxMakerPayroll({
                           <Table labels={["Box Maker", "Box", "Form", "Requested", "Approved", "Status", "Payment Date", "Reference"]} minWidth={1080}>
                           {transactions.map((transaction) => (
                             <tr key={transaction.id}>
-                              <td className="px-4 py-3 font-medium">{transaction.box_maker_name}</td>
-                              <td className="px-4 py-3">{transaction.box_name || "Project advance"}</td>
+                              <td className="px-4 py-3 font-medium"><LongText text={transaction.box_maker_name || "-"} /></td>
+                              <td className="px-4 py-3"><LongText text={transaction.box_name || "Project advance"} /></td>
                               <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{transaction.control_number}</td>
-                              <td className="px-4 py-3 text-right tabular-nums">{peso.format(transaction.requested_amount)}</td>
+                              <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{peso.format(transaction.requested_amount)}</td>
                               <td className="px-4 py-3 text-right tabular-nums">{transaction.approved_amount == null ? "-" : peso.format(transaction.approved_amount)}</td>
                               <td className="px-4 py-3"><Status value={transactionStatus(transaction)} /></td>
                               <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{transaction.payment_date ? day(transaction.payment_date) : "-"}</td>
-                              <td className="px-4 py-3">{transaction.cashout_reference_number || transaction.finance_reference_number || "-"}</td>
+                              <td className="whitespace-nowrap px-4 py-3">{transaction.cashout_reference_number || transaction.finance_reference_number || "-"}</td>
                             </tr>
                           ))}
                           </Table>
@@ -26358,9 +26353,9 @@ function BoxMakerPayroll({
                   {visibleProjects.map((project) => (
                     <tr key={project.production_job_id}>
                       <td className="px-4 py-2.5">
-                        <div className="mx-auto max-w-60">
-                          <p className="truncate font-semibold" title={project.project_name}>{project.project_name}</p>
-                          <p className="truncate text-[10px] text-[var(--color-text-secondary)]" title={[project.quotation_no, project.client_name, project.company_name].filter(Boolean).join(" · ")}>
+                        <div className="mx-auto min-w-40 max-w-60 [overflow-wrap:anywhere]">
+                          <p className="font-semibold">{project.project_name}</p>
+                          <p className="text-[10px] text-[var(--color-text-secondary)]">
                             {project.quotation_no}
                             <ClientCompanyNames
                               className="[&>span]:inline [&>span]:before:mx-1 [&>span]:before:content-['·']"
@@ -26374,7 +26369,7 @@ function BoxMakerPayroll({
                       </td>
                       <td className="px-4 py-2.5">
                         <div className="mx-auto max-w-40">
-                          <p className="truncate" title={project.box_maker_names}>{project.box_maker_names || project.box_maker_count}</p>
+                          <p><LongText text={String(project.box_maker_names || project.box_maker_count)} /></p>
                           <p className="text-[10px] text-[var(--color-text-secondary)]">{project.form_count} {project.form_count === 1 ? "form" : "forms"}</p>
                         </div>
                       </td>
@@ -26514,7 +26509,7 @@ function Inventory({
             <Table labels={["Date", "Supply", "Type", "Change", "Unit cost"]}>
             {visibleMovements.map((m) => (
               <tr key={text(m.id)}>
-                <td className="px-5 py-3">{day(m.occurred_at)}</td>
+                <td className="whitespace-nowrap px-5 py-3">{day(m.occurred_at)}</td>
                 <td className="px-5 py-3">
                   <b>
                     {text(
@@ -26532,7 +26527,7 @@ function Inventory({
                   {n(m.quantity_change) > 0 ? "+" : ""}
                   {n(m.quantity_change)}
                 </td>
-                <td className="px-5 py-3">{peso.format(n(m.unit_cost))}</td>
+                <td className="whitespace-nowrap px-5 py-3">{peso.format(n(m.unit_cost))}</td>
               </tr>
             ))}
             </Table>
@@ -26663,7 +26658,7 @@ function FinishedStockIns({
           <Table labels={["Date", "Product", "Quantity", "Status", "Job"]}>
           {visibleStockIns.map((row) => (
             <tr key={text(row.id)}>
-              <td className="px-5 py-3">{day(row.stock_in_date)}</td>
+              <td className="whitespace-nowrap px-5 py-3">{day(row.stock_in_date)}</td>
               <td className="px-5 py-3">
                 <b>
                   {text(
@@ -26935,13 +26930,13 @@ function Sales({
                       )}
                     </b>
                   </td>
-                  <td className="px-5 py-3">{text(line.description)}</td>
+                  <td className="px-5 py-3"><LongText text={text(line.description)} /></td>
                   <td className="px-5 py-3">{n(line.quantity)}</td>
-                  <td className="px-5 py-3">{peso.format(n(line.unit_price))}</td>
-                  <td className="px-5 py-3">
+                  <td className="whitespace-nowrap px-5 py-3">{peso.format(n(line.unit_price))}</td>
+                  <td className="whitespace-nowrap px-5 py-3">
                     {peso.format(n(line.discount_amount))}
                   </td>
-                  <td className="px-5 py-3 font-semibold">
+                  <td className="whitespace-nowrap px-5 py-3 font-semibold">
                     {peso.format(n(line.line_total) - n(line.discount_amount))}
                   </td>
                 </tr>
@@ -26974,7 +26969,7 @@ function Sales({
                       "Walk-in",
                     )}
                   </td>
-                  <td className="px-5 py-3">
+                  <td className="whitespace-nowrap px-5 py-3">
                     {peso.format(n(invoice.total_amount))}
                   </td>
                   <td className="px-5 py-3">
@@ -27057,7 +27052,7 @@ function Sales({
             >
             {visibleSalesPayments.map((p) => (
               <tr key={text(p.id)}>
-                <td className="px-5 py-3">{day(p.paid_at)}</td>
+                <td className="whitespace-nowrap px-5 py-3">{day(p.paid_at)}</td>
                 <td className="px-5 py-3">
                   <b>
                     {text(
@@ -27067,8 +27062,8 @@ function Sales({
                   </b>
                 </td>
                 <td className="px-5 py-3">{text(p.method)}</td>
-                <td className="px-5 py-3">{peso.format(n(p.amount))}</td>
-                <td className="px-5 py-3">{text(p.reference_no)}</td>
+                <td className="whitespace-nowrap px-5 py-3">{peso.format(n(p.amount))}</td>
+                <td className="whitespace-nowrap px-5 py-3">{text(p.reference_no)}</td>
                 <td className="px-5 py-3"><TableActions>
                   {p.reversed_at ? (
                     <Status value="reversed" />
@@ -27259,21 +27254,21 @@ function PayslipDocument({
               <td className="px-5 py-3">
                 Days worked ({n(entry.days_worked)})
               </td>
-              <td className="px-5 py-3">
+              <td className="whitespace-nowrap px-5 py-3">
                 {peso.format(n(entry.days_worked) * n(entry.daily_rate))}
               </td>
             </tr>
             <tr>
               <td className="px-5 py-3">Allowances</td>
-              <td className="px-5 py-3">{peso.format(n(entry.allowances))}</td>
+              <td className="whitespace-nowrap px-5 py-3">{peso.format(n(entry.allowances))}</td>
             </tr>
             <tr>
               <td className="px-5 py-3">Deductions</td>
-              <td className="px-5 py-3">{peso.format(-n(entry.deductions))}</td>
+              <td className="whitespace-nowrap px-5 py-3">{peso.format(-n(entry.deductions))}</td>
             </tr>
             <tr>
               <td className="px-5 py-3 font-semibold">Net pay</td>
-              <td className="px-5 py-3 font-semibold">
+              <td className="whitespace-nowrap px-5 py-3 font-semibold">
                 {peso.format(n(entry.net_pay))}
               </td>
             </tr>
@@ -27528,8 +27523,8 @@ function PayrollLeave({
                   )}
                 </td>
                 <td className="px-5 py-3">{n(e.days_worked)}</td>
-                <td className="px-5 py-3">{peso.format(n(e.gross_pay))}</td>
-                <td className="px-5 py-3 font-semibold">
+                <td className="whitespace-nowrap px-5 py-3">{peso.format(n(e.gross_pay))}</td>
+                <td className="whitespace-nowrap px-5 py-3 font-semibold">
                   {peso.format(n(e.net_pay))}
                 </td>
                 <td className="px-5 py-3"><TableActions>
@@ -28392,7 +28387,7 @@ function Approvals({
                   {text(r.resource_type).replaceAll("_", " ")}
                 </span>
               </td>
-              <td className="px-5 py-3">{day(r.submitted_at)}</td>
+              <td className="whitespace-nowrap px-5 py-3">{day(r.submitted_at)}</td>
               <td className="px-5 py-3">
                 <Status value={r.status} />
               </td>
@@ -28658,9 +28653,9 @@ function CommissionSummaryView({
             rowKey={(summary) => text(summary.id)}
             minWidth={900}
             columns={[
-              { label: "Quotation", card: "title", cell: (summary) => <><span className="font-semibold">{text(summary.quotation_no, "—")}</span><span className="block text-[11px] text-[var(--color-text-secondary)]">{summaryDate(summary)}</span></> },
+              { label: "Quotation", card: "title", cell: (summary) => <><span className="whitespace-nowrap font-semibold">{text(summary.quotation_no, "—")}</span><span className="block text-[11px] text-[var(--color-text-secondary)]">{summaryDate(summary)}</span></> },
               { label: "Client / Company", cell: (summary) => <div className="mx-auto max-w-[240px] whitespace-normal in-[li]:mr-0"><ClientCompanyNames {...summaryParty(summary)} /></div> },
-              { label: "Officers", cell: (summary) => summaryOfficers(summary).map((officer, index) => <span key={officer.role + index} className="block">{officer.name}</span>) },
+              { label: "Officers", cell: (summary) => summaryOfficers(summary).map((officer, index) => <span key={officer.role + index} className="block min-w-[120px] [overflow-wrap:anywhere]">{officer.name}</span>) },
               { label: "Commission amount", align: "right", cell: (summary) => <span className="font-semibold text-[var(--color-success-text)]">{peso.format(totalCommissionAmount(summary))}</span> },
               { label: "Client payment", cell: (summary) => <Status value={summaryPaymentStatus(summary)} /> },
               { label: "Payout status", card: "status", cell: (summary) => <FinanceStatus {...payoutStatus(summary)} /> },

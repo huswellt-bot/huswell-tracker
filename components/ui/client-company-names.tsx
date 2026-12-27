@@ -24,6 +24,9 @@ const normalizePartyName = (value: unknown) => {
     : "";
 };
 
+/** Long names wrap inside their column, even when they have no spaces. */
+const nameWrap = (name: string) => (name.length > 24 ? "long-name" : "");
+
 export function ClientCompanyNames({
   clientName,
   companyName,
@@ -50,7 +53,7 @@ export function ClientCompanyNames({
   return (
     <span className={className}>
       {names.map((name, index) => (
-        <span key={`${index}-${name}`} className="block">
+        <span key={`${index}-${name}`} className={`block ${nameWrap(name)}`}>
           {name}
         </span>
       ))}
@@ -78,8 +81,8 @@ export function ProjectIdentity({
 
   return (
     <span className={className}>
-      <span className={`block ${projectClassName}`}>{primary}</span>
-      {secondaryNames.length > 0 && <span className={`block ${partyClassName}`}>{secondaryNames.join(" · ")}</span>}
+      <span className={`block ${nameWrap(primary)} ${projectClassName}`}>{primary}</span>
+      {secondaryNames.length > 0 && <span className={`block ${nameWrap(secondaryNames.join(" · "))} ${partyClassName}`}>{secondaryNames.join(" · ")}</span>}
     </span>
   );
 }

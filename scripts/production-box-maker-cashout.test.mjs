@@ -42,7 +42,7 @@ test("Box Maker cashout is a Finance-only, multi-selection posting boundary", ()
   assert.match(financeWorkspace, /confirmLabel: "Cash out",\s*run: \(\) => void postBoxMakerCashout/);
   assert.doesNotMatch(financeWorkspace, /Tuesdays and Fridays/);
   const boxMakerBranch = financeWorkspace.match(/const renderPayBoxMaker = \(\) => \(([\s\S]*?)\n {2}\);/)?.[1] ?? "";
-  assert.ok(boxMakerBranch, "Pay Box Maker should have its own page");
+  assert.ok(boxMakerBranch, "Pay Box Maker should have its own form");
   assert.match(boxMakerBranch, /receipt/i);
   assert.match(financeWorkspace, /Cashout receipt image/);
   assert.match(paymentFormMigration, /receipt_storage_path/);

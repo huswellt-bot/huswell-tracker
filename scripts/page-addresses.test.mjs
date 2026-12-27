@@ -118,7 +118,7 @@ test("a malformed record address opens nothing", () => {
     `/production/${job}/../../x`, `/production/${job}?x=1`, `//production/${job}`,
     `/bm-payroll/${job}/x`, `/leads/${job}`,
     "/project-monitoring/1", `/project-monitoring/${job}/x`, `/funds/${job}`, "/funds/nope",
-    "/finance-requests/pay-box-maker", "/finance-approval/request-working-funds", "/funds/pay-box-maker/",
+    "/finance-requests/pay-box-maker", "/finance-approval/request-working-funds", "/funds/pay-box-maker",
     "/price-quotations/edit", `/price-quotations/${job}`, `/price-quotations/${job}/new`, "/price-quotations/new/edit",
     "/quotation-review/1", `/quotation-review/${job}/edit`, `/quotation-costing/${job}/costing`,
     "/purchase-requests/1", `/purchase-requests/${job}/new`, "/purchase-requests/new/edit", `/purchase-requests/project/${job}/edit`,
@@ -146,7 +146,6 @@ test("Production and BM Payroll records open as pages, not popups", () => {
 test("a Finance project or long form has its own address and returns to its page", () => {
   for (const [path, view, record] of [
     [financeProjectPath(job), "Finance Monitoring", { projectFundId: job, form: null, parentPath: "/project-monitoring", parentTitle: "Projects" }],
-    [financeFormPath("Finance Overview", "pay-box-maker"), "Finance Overview", { projectFundId: null, form: "pay-box-maker", parentPath: "/funds", parentTitle: "Funds" }],
     [financeFormPath("Finance Overview", "request-working-funds"), "Finance Overview", { projectFundId: null, form: "request-working-funds", parentPath: "/funds", parentTitle: "Funds" }],
     [financeFormPath("Finance Requests", "request-working-funds"), "Finance Requests", { projectFundId: null, form: "request-working-funds", parentPath: "/finance-requests", parentTitle: "Requests" }],
     [financeFormPath("Finance Commissions", "request-working-funds"), "Finance Commissions", { projectFundId: null, form: "request-working-funds", parentPath: "/commission-payables", parentTitle: "Commissions" }],
@@ -162,11 +161,18 @@ test("a Finance project or long form has its own address and returns to its page
 const finance = read("../components/finance-revised-workspace.tsx");
 
 test("Finance pages warn before losing entries and only Accounting can use the forms", () => {
-  for (const form of ["renderPayBoxMaker", "renderWorkingFundRequest"]) {
-    assert.match(finance, new RegExp(`const ${form} = \\(\\) => \\(\\s*<form \\{\\.\\.\\.pageFormProps\\}`));
-  }
+  assert.match(finance, /const renderWorkingFundRequest = \(\) => \(\s*<form \{\.\.\.pageFormProps\}/);
   assert.match(finance, /record\.form \? requestClose : /);
-  assert.match(finance, /!canOperate \? <EmptyState>Only Accounting can use this form\.<\/EmptyState>\s*: record\.form === "pay-box-maker"/);
+  assert.match(finance, /!canOperate \? <EmptyState>Only Accounting can use this form\.<\/EmptyState>\s*: renderWorkingFundRequest\(\)/);
+});
+
+test("Pay Box Maker is a popup for Accounting, and its old address opens Funds", () => {
+  assert.match(finance, /dialog === "pay_box_maker" && canOperate \? <Modal wide title="Pay Box Maker"/);
+  assert.ok(
+    finance.indexOf('dialog === "pay_box_maker" && canOperate') < finance.indexOf("{paymentFormToReturn ? <Modal"),
+    "Return for revision opens on top of Pay Box Maker",
+  );
+  assert.match(read("../next.config.ts"), /source: "\/funds\/pay-box-maker", destination: "\/funds"/);
 });
 
 test("a payment form that is no longer listed is not paid", () => {

@@ -364,7 +364,7 @@ export function LaborPaymentSummary({
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--color-border)] pb-4">
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--color-accent-text)]">Labor Payment Summary</p>
-              <h2 className="mt-1 text-[18px] font-semibold text-[var(--color-text-primary)]">{summary.project_name}</h2>
+              <h2 className="mt-1 text-[18px] font-semibold text-[var(--color-text-primary)] [overflow-wrap:anywhere]">{summary.project_name}</h2>
               <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">{summary.quotation_no} - <ClientCompanyNames clientName={summary.client_name} emptyLabel="-" /></p>
             </div>
             <div className="text-right text-[11px] text-[var(--color-text-secondary)]"><p>Status: <span className="font-medium text-[var(--color-text-primary)]">{summary.status_label}</span></p><p>Report date: {dateLabel(summary.report_date)}</p></div>
@@ -374,7 +374,7 @@ export function LaborPaymentSummary({
           </div>
           <div className="mt-5 table-shell overflow-hidden">
             <div className="border-b border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 text-center">
-              <h3 className="text-[16px] font-semibold text-[var(--color-text-primary)]">{summary.project_name}{matrixTierLabel ? ` (${matrixTierLabel})` : ""}</h3>
+              <h3 className="text-[16px] font-semibold text-[var(--color-text-primary)] [overflow-wrap:anywhere]">{summary.project_name}{matrixTierLabel ? ` (${matrixTierLabel})` : ""}</h3>
             </div>
             <div className="overflow-x-auto">
               <table className="app-table w-full min-w-[1100px] border-collapse text-left text-[12px]">
@@ -383,7 +383,7 @@ export function LaborPaymentSummary({
                     <th scope="col" className="sticky left-0 z-20 w-[165px] min-w-[165px] border border-[var(--color-border-strong)] bg-[var(--color-surface-muted)] !whitespace-normal px-3 py-2.5 text-[10px] font-semibold uppercase tracking-[0.06em]">Payment summary</th>
                     {summary.box_makers.map((maker) => (
                       <th key={maker.assignment_id} scope="col" className="min-w-[160px] border border-[var(--color-border-strong)] bg-[var(--color-surface-muted)] !whitespace-normal px-3 py-2.5 text-center">
-                        <span className="block font-semibold">{maker.box_maker_name}</span>
+                        <span className="block font-semibold [overflow-wrap:anywhere]">{maker.box_maker_name}</span>
                         <span className="mt-1 block text-[10px] font-normal text-[var(--color-text-secondary)]">{maker.tiers.length ? maker.tiers.map((tier) => `T${tier.tier_number}`).join(", ") : "No tier"}</span>
                       </th>
                     ))}

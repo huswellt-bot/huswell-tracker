@@ -2,6 +2,7 @@
 
 import { X } from "lucide-react";
 import { createContext, useContext, type ReactNode } from "react";
+import { LongText } from "@/components/ui/long-text";
 import { Button } from "@/components/ui/button";
 import { RequiredMark } from "@/components/ui/required-mark";
 import { useDiscardGuard } from "@/components/ui/use-discard-guard";
@@ -179,6 +180,7 @@ export function Modal({
   close,
   children,
   dismissible = false,
+  wide = false,
 }: {
   title: string;
   detail?: string;
@@ -186,13 +188,15 @@ export function Modal({
   children: ReactNode;
   /** View-only windows close on an outside click; forms do not, so entries are not lost. */
   dismissible?: boolean;
+  /** Room for a table inside the window. */
+  wide?: boolean;
 }) {
   const { formRef, rememberStart, requestClose, discardDialog } = useDiscardGuard<HTMLDivElement>(close);
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-[#151922]/45 p-4" onMouseDown={(event) => {
       if (dismissible && event.target === event.currentTarget) requestClose();
     }}>
-      <div ref={formRef} onPointerDownCapture={rememberStart} onKeyDownCapture={rememberStart} onClickCapture={rememberStart} role="dialog" aria-modal="true" aria-label={title} className="max-h-[calc(100dvh-2rem)] w-full max-w-2xl overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-5">
+      <div ref={formRef} onPointerDownCapture={rememberStart} onKeyDownCapture={rememberStart} onClickCapture={rememberStart} role="dialog" aria-modal="true" aria-label={title} className={(wide ? "max-w-4xl" : "max-w-2xl") + " max-h-[calc(100dvh-2rem)] w-full overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-5"}>
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="text-[17px] font-semibold text-[var(--color-text-primary)]">{title}</h2>
@@ -214,8 +218,8 @@ export function EmptyState({ children }: { children: ReactNode }) {
 export function EntryDescription({ title, lines }: { title: string; lines: string[] }) {
   return (
     <div className="mx-auto max-w-[320px] in-[li]:mx-0">
-      <p className="break-words font-semibold text-[var(--color-text-primary)]">{title}</p>
-      {[...new Set(lines)].filter((line) => line && line !== title).map((line) => <p key={line} className="mt-0.5 break-words text-[11px] text-[var(--color-text-secondary)]">{line}</p>)}
+      <p className="font-semibold text-[var(--color-text-primary)]"><LongText text={title} /></p>
+      {[...new Set(lines)].filter((line) => line && line !== title).map((line) => <p key={line} className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]"><LongText text={line} /></p>)}
     </div>
   );
 }

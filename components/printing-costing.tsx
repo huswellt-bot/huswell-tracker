@@ -36,6 +36,7 @@ import {
   type PrintingFinal,
   type RequestRow,
 } from "@/components/printing-workspace";
+import { LongText } from "@/components/ui/long-text";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
@@ -133,8 +134,8 @@ function RequestIdentity({ request }: { request: RequestRow }) {
         <div className="mt-0.5 text-[11px] text-[var(--color-text-tertiary)]">{request.receipt_no ?? "—"}</div>
       </td>
       <td className="px-4 py-3 text-[var(--color-text-primary)]">{request.requester_name ?? "—"}</td>
-      <td className="px-4 py-3">
-        <div className="font-medium text-[var(--color-text-primary)]">{request.client_name ?? "—"}</div>
+      <td className="px-4 py-3 [overflow-wrap:anywhere]">
+        <div className="min-w-[160px] font-medium text-[var(--color-text-primary)]">{request.client_name ?? "—"}</div>
         <div className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">{request.company_name ?? "—"}</div>
       </td>
     </>
@@ -592,8 +593,8 @@ function CostTable({
             return (
               <tr key={index} className={bodyRow}>
                 <td className="px-3 py-2.5 text-[var(--color-text-primary)]">
-                  {line.description || "—"}
-                  {line.remarks ? <div className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">{line.remarks}</div> : null}
+                  <LongText text={line.description || "—"} />
+                  {line.remarks ? <div className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]"><LongText text={line.remarks} /></div> : null}
                 </td>
                 <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{line.quantity} {line.unit ?? ""}</td>
                 <td className="px-3 py-2 text-right tabular-nums">

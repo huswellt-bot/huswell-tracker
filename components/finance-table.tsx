@@ -2,6 +2,7 @@
 
 import { Fragment, useState, type ReactNode } from "react";
 import { TABLE_PAGE_SIZE, TablePagination } from "@/components/ui/table-pagination";
+import { LongText } from "@/components/ui/long-text";
 import { financeStatusLabel, financeStatusTone } from "@/lib/finance-ledger";
 
 export type FinanceColumn<T> = {
@@ -20,10 +21,16 @@ const toneClass = {
   neutral: "border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[var(--color-text-secondary)]",
 };
 
+// Dates, amounts and short words stay on one line; longer text wraps.
+const cellContent = (value: ReactNode) => typeof value !== "string" ? value
+  : value.length <= 20 ? <span className="whitespace-nowrap">{value}</span>
+  : <LongText text={value} />;
+
 export function FinanceStatus({ status, label }: { status: unknown; label?: string }) {
+  const shown = label ?? financeStatusLabel(status);
   return (
-    <span className={"inline-flex rounded-md border px-2 py-0.5 text-[11px] font-medium " + toneClass[financeStatusTone(status)]}>
-      {label ?? financeStatusLabel(status)}
+    <span className={(shown.length > 32 ? "whitespace-normal [overflow-wrap:anywhere]" : "whitespace-nowrap") + " inline-flex rounded-md border px-2 py-0.5 text-[11px] font-medium " + toneClass[financeStatusTone(status)]}>
+      {shown}
     </span>
   );
 }
@@ -110,7 +117,7 @@ export function FinanceTable<T>({
               <tr key={rowKey(row)} className="border-b border-[var(--color-border)] last:border-0">
                 {columns.map((column) => (
                   <td key={column.label} className={"px-3 py-2.5 " + (column.align === "right" ? "whitespace-nowrap text-right! tabular-nums" : "")}>
-                    {column.cell(row) ?? "—"}
+                    {cellContent(column.cell(row) ?? "—")}
                   </td>
                 ))}
                 {actions ? <td className="px-3 py-2.5"><div className="flex flex-wrap justify-center gap-1.5">{actions(row)}</div></td> : null}
@@ -132,7 +139,7 @@ export function FinanceTable<T>({
                 return value === null || value === undefined ? null : (
                   <Fragment key={column.label}>
                     <dt className="text-[var(--color-text-secondary)]">{column.label}</dt>
-                    <dd className="min-w-0 break-words text-right tabular-nums">{value}</dd>
+                    <dd className="min-w-0 break-words text-right tabular-nums">{cellContent(value)}</dd>
                   </Fragment>
                 );
               })}

@@ -482,24 +482,55 @@ textarea {
   margin-right: 0;
   text-align: center;
 }
-.app-table :is(th, td) {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  overflow-wrap: normal;
+/* Table text wraps, so long text can never stretch a table or be cut off.
+   Dates, amounts and reference numbers use whitespace-nowrap to stay on one
+   line, and free text uses the LongText component. */
+.app-table th {
   white-space: nowrap;
+}
+.app-table td {
+  min-width: 0;
+}
+/* In a layer, so whitespace-nowrap on a cell can still win. */
+@layer components {
+  .app-table td {
+    overflow-wrap: break-word;
+    white-space: normal;
+  }
+}
+.app-table tbody td:not([colspan], [class*="max-w-"], :has(input, select, textarea, table)) {
+  max-width: 320px;
+}
+.app-table tbody td:is(.tabular-nums, .text-right, .text-right\!) {
+  white-space: nowrap;
+}
+.app-table td > :is(span, button)[class*="rounded"]:not([class*="whitespace-normal"]) {
+  white-space: nowrap;
+}
+.long-text {
+  display: block;
+  white-space: normal;
+}
+.long-name {
+  overflow-wrap: anywhere;
+}
+.app-table :is(.long-text, .long-name) {
+  min-width: 160px;
+}
+.app-table:is(.table-fixed, .leads-table, .supplier-list-table, .modern-page-table, .commission-summary-table, .lead-change-request-table) :is(.long-text, .long-name) {
+  min-width: 0;
+}
+.long-text-body {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 table tbody td {
   text-align: center !important;
 }
-.app-table tbody td > :is(a, b, p, small):not([class*="whitespace-normal"]):not([class*="whitespace-pre"]),
-.app-table tbody td > .lead-cell-value,
-.app-table tbody td > .lead-cell-value :is(b, small, span) {
+.app-table tbody td > .lead-cell-value {
+  display: block;
   min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .app-table thead th,
 .app-table tbody td {
@@ -574,12 +605,6 @@ table tbody td {
 }
 .app-table textarea {
   white-space: pre-wrap;
-}
-.app-table .material-description-cell {
-  white-space: pre-line;
-  max-width: none;
-  overflow: visible;
-  text-overflow: clip;
 }
 .table-shell {
   max-width: 100%;
@@ -972,12 +997,8 @@ html.dark .huswell-brand-logo {
   overflow-wrap: normal;
   line-height: 1.25;
 }
-.huswell-workspace .leads-table th,
 .huswell-workspace .leads-table td {
-  white-space: nowrap !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
-  overflow-wrap: normal;
+  overflow-wrap: anywhere;
 }
 .huswell-workspace .leads-table th:nth-child(1),
 .huswell-workspace .leads-table td:nth-child(1) {
@@ -1046,12 +1067,8 @@ html.dark .huswell-brand-logo {
   overflow-wrap: normal;
   line-height: 1.25;
 }
-.huswell-workspace .supplier-list-table th,
 .huswell-workspace .supplier-list-table td {
-  white-space: nowrap !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
-  overflow-wrap: normal;
+  overflow-wrap: anywhere;
 }
 .huswell-workspace .supplier-list-table th:nth-child(1),
 .huswell-workspace .supplier-list-table td:nth-child(1) { width: 100px; }

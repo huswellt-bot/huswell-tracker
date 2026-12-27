@@ -279,10 +279,10 @@ test("the visible Finance flow is project-ledger based", () => {
   assert.doesNotMatch(workspace, /finance_account_id|finance_accounts/);
 });
 
-test("short money forms stay popups and paying a Box Maker opens its page", () => {
-  assert.match(workspace, /label: "Client paid us"[^\n]*setDialog\("cash_in"\)/);
-  assert.match(workspace, /label: "We paid an expense"[^\n]*onClick: openCashOut \}/);
-  assert.match(workspace, /label: "We paid a Box Maker"[^\n]*openForm\("pay-box-maker"\)/);
+test("every Record money choice opens a popup", () => {
+  assert.match(workspace, /label: "Client Payment"[^\n]*setDialog\("cash_in"\)/);
+  assert.match(workspace, /label: "Expense Payment"[^\n]*onClick: openCashOut \}/);
+  assert.match(workspace, /label: "Box Maker Payment"[^\n]*onClick: openPayBoxMaker \}/);
   assert.match(workspace, /dialog === "cash_in"/);
   assert.match(workspace, /dialog === "cash_out"/);
   assert.match(financeUi, /detail \? <p className=/);
@@ -321,7 +321,7 @@ test("fund balances never show under a period that is still loading", () => {
 test("each role gets only its own money buttons on Funds", () => {
   const page = workspace.slice(workspace.indexOf("const renderFunds"), workspace.indexOf("const fundRequestRows"));
   assert.match(page, /\{canOperate \? <button[^\n]*setDialog\("request"\)/);
-  assert.match(page, /\{canOperate \? <button[^\n]*setDialog\("record"\)/);
+  assert.match(page, /\{canOperate \? <button[^\n]*onClick=\{openRecordMoney\}/);
   assert.match(page, /\{gm \? <button[^\n]*setDialog\("move"\)/);
 });
 
@@ -393,7 +393,7 @@ test("Finance pages open where the menu says and never hide older pending items"
   assert.match(workspace, /,status\.in\.\(pending,revision_requested\)`/);
   // Returned entries of any month stay on Funds and on Requests.
   assert.match(workspace, /const renderFunds[\s\S]*?\[\.\.\.returnedTransactions, \.\.\.withoutReceipt\][\s\S]*?const renderRequests[\s\S]*?rows=\{returnedTransactions\}[\s\S]*?const renderCommissions/);
-  assert.match(workspace, /label: "Return Daily Fund"/);
+  assert.match(workspace, /label: "Daily Fund Return"/);
   assert.match(workspace, /setOpenTransactions\(enrichedTransactions\.data\.filter\(isPending\)\)/);
   // A failed refresh must not replace good numbers with zeros.
   assert.match(workspace, /setError\(errors\[0\]\);\s*return;\s*\}\s*setLoadedPeriod/);

@@ -1,5 +1,6 @@
 "use client";
 
+import { LongText } from "@/components/ui/long-text";
 import { TableActions, ActionIcon } from "@/components/ui/table-actions";
 import {
   Check,
@@ -591,7 +592,7 @@ export function PrintingFinalPriceTable({ final }: { final: PrintingFinal }) {
         <tbody>
           {final.lines.map((line, index) => (
             <tr key={index} className="border-b border-[var(--color-border)] text-[var(--color-text-secondary)]">
-              <td className="px-3 py-2.5 text-[var(--color-text-primary)]">{line.description || "—"}</td>
+              <td className="px-3 py-2.5 text-[var(--color-text-primary)]"><LongText text={line.description || "—"} /></td>
               <td className="whitespace-nowrap px-3 py-2.5 text-right">{line.quantity} {line.unit ?? ""}</td>
               <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{peso(line.final_unit_price)}</td>
               <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{peso(line.final_total)}</td>
@@ -601,17 +602,17 @@ export function PrintingFinalPriceTable({ final }: { final: PrintingFinal }) {
         <tfoot className="text-[var(--color-text-primary)]">
           <tr>
             <td colSpan={3} className="px-3 pt-2.5 text-right">Subtotal</td>
-            <td className="px-3 pt-2.5 text-right tabular-nums">{peso(final.subtotal)}</td>
+            <td className="whitespace-nowrap px-3 pt-2.5 text-right tabular-nums">{peso(final.subtotal)}</td>
           </tr>
           {final.vat_rate > 0 ? (
             <tr>
               <td colSpan={3} className="px-3 pt-1 text-right">VAT ({final.vat_rate}%)</td>
-              <td className="px-3 pt-1 text-right tabular-nums">{peso(final.vat_amount)}</td>
+              <td className="whitespace-nowrap px-3 pt-1 text-right tabular-nums">{peso(final.vat_amount)}</td>
             </tr>
           ) : null}
           <tr className="font-semibold">
             <td colSpan={3} className="px-3 py-2.5 text-right">Total</td>
-            <td className="px-3 py-2.5 text-right tabular-nums">{peso(final.total)}</td>
+            <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{peso(final.total)}</td>
           </tr>
         </tfoot>
       </table>
@@ -1545,8 +1546,8 @@ export function PrintingWorkspace({
                           <td className="whitespace-nowrap px-4 py-3 font-medium text-[var(--color-text-primary)]">{request.receipt_no ?? "—"}</td>
                           <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-secondary)]">{formatDateTime(request.reviewed_at)}</td>
                           <td className="whitespace-nowrap px-4 py-3 text-[var(--color-text-primary)]">{request.job_order_no ?? "—"}</td>
-                          <td className="px-4 py-3">
-                            <div className="font-medium text-[var(--color-text-primary)]">{request.client_name ?? "—"}</div>
+                          <td className="px-4 py-3 [overflow-wrap:anywhere]">
+                            <div className="min-w-[160px] font-medium text-[var(--color-text-primary)]">{request.client_name ?? "—"}</div>
                             <div className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">{request.company_name ?? "—"}</div>
                           </td>
                           <td className="px-4 py-3"><TableActions>
@@ -1604,8 +1605,8 @@ export function PrintingWorkspace({
                             {request.requester_name ?? "—"}
                           </td>
                         ) : null}
-                        <td className="px-4 py-3">
-                          <div className="font-medium text-[var(--color-text-primary)]">
+                        <td className="px-4 py-3 [overflow-wrap:anywhere]">
+                          <div className="min-w-[160px] font-medium text-[var(--color-text-primary)]">
                             {request.client_name ?? "—"}
                           </div>
                           <div className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">
@@ -1615,11 +1616,11 @@ export function PrintingWorkspace({
                         <td className="px-4 py-3">
                           <StageBadge request={request} />
                           {request.cancel_reason ? (
-                            <p className="mt-1 max-w-[220px] text-[11px] text-[var(--color-text-secondary)]">
+                            <p className="mt-1 max-w-[220px] [overflow-wrap:anywhere] text-[11px] text-[var(--color-text-secondary)]">
                               {request.cancel_reason}
                             </p>
                           ) : request.review_note ? (
-                            <p className="mt-1 max-w-[220px] text-[11px] text-[var(--color-warning-text)]">
+                            <p className="mt-1 max-w-[220px] [overflow-wrap:anywhere] text-[11px] text-[var(--color-warning-text)]">
                               {request.review_note}
                             </p>
                           ) : null}

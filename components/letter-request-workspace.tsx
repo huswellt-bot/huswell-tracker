@@ -1,5 +1,6 @@
 "use client";
 
+import { LongText } from "@/components/ui/long-text";
 import { TableActions, ActionIcon } from "@/components/ui/table-actions";
 import {
   useCallback,
@@ -699,7 +700,7 @@ export function LetterRequestWorkspace({
                         <td className="px-4 py-3"><StatusBadge status={status} /></td>
                         <td className="px-4 py-3 whitespace-nowrap text-[var(--color-text-secondary)]">{formatDateTime(request.updated_at ?? request.created_at)}</td>
                         <td className="max-w-[220px] px-4 py-3 text-[var(--color-text-secondary)]">
-                          <span className="line-clamp-2">{value(request.decision_note, "—")}</span>
+                          <LongText text={value(request.decision_note, "—")} />
                         </td>
                         <td className="px-4 py-3"><TableActions>
                           <div className="flex justify-end gap-1">

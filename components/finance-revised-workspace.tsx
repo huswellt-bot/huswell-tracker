@@ -1,5 +1,6 @@
 "use client";
 
+import { LongText } from "@/components/ui/long-text";
 import { TableActions, ActionIcon } from "@/components/ui/table-actions";
 import { RequiredMark } from "@/components/ui/required-mark";
 import { useDiscardGuard } from "@/components/ui/use-discard-guard";
@@ -80,7 +81,7 @@ import { financeFormPath, financeProjectPath, financePurchasePath, financeRecord
 
 type Row = Record<string, unknown>;
 type RevisedTab = "funds" | "daily_fund" | "requests" | "approvals" | "projects" | "commissions" | "history";
-type DialogKind = "capital" | "add_working" | "transfer" | "return_capital" | "daily_request" | "daily_return" | "cash_in" | "cash_out" | "record" | "request" | "move" | "return_support" | null;
+type DialogKind = "capital" | "add_working" | "transfer" | "return_capital" | "daily_request" | "daily_return" | "cash_in" | "cash_out" | "record" | "request" | "move" | "return_support" | "pay_box_maker" | null;
 type CategoryDirection = "income" | "expense";
 type FinanceDataPeriod = "month" | "all";
 type CategoryEditor = { direction: CategoryDirection; id: string | null; name: string };
@@ -710,7 +711,8 @@ function PageFormHeading({ title, detail }: { title: string; detail: string }) {
 
 const emptyBoxMakerCashout = {
   projectId: "",
-  requestIds: [] as string[],
+  // Null until Finance chooses, so a project with one form starts with it ticked.
+  requestIds: null as string[] | null,
   reference: "",
   note: "",
   receiptFile: null as File | null,
@@ -917,10 +919,7 @@ export function FinanceRevisedWorkspace({
   };
   const openForm = (form: FinanceRecordForm) => {
     setDialog(null);
-    openRecord(financeFormPath(
-      form === "pay-box-maker" ? "Finance Overview" : tabPages[tab],
-      form,
-    ));
+    openRecord(financeFormPath(tabPages[tab], form));
   };
 
   const cashInProjects = projects.filter((project) => ["open", "on_hold", "closed"].includes(textValue(project, "project_status")));
@@ -1190,8 +1189,7 @@ export function FinanceRevisedWorkspace({
     if (!recordForm) return;
     return () => {
       forgetEntries();
-      if (recordForm === "pay-box-maker") setBoxMakerCashout(emptyBoxMakerCashout);
-      else setRequestForm(emptyRequestForm);
+      setRequestForm(emptyRequestForm);
     };
   }, [forgetEntries, recordForm]);
 
@@ -1648,7 +1646,7 @@ export function FinanceRevisedWorkspace({
       setPaymentFormReturnNote("");
       setBoxMakerCashout((current) => ({
         ...current,
-        requestIds: current.requestIds.filter(
+        requestIds: current.requestIds && current.requestIds.filter(
           (requestId) => textValue(boxMakerCashoutRequests.find((request) => textValue(request, "id") === requestId), "payment_form_id") !== formId,
         ),
       }));
@@ -1671,7 +1669,7 @@ export function FinanceRevisedWorkspace({
         p_note: boxMakerCashout.note.trim() || null,
       });
       const formCount = selectedBoxMakerCashoutForms.length;
-      leaveSavedForm();
+      setDialog((current) => current === "pay_box_maker" ? null : current);
       await finish(`${formCount} payment form${formCount === 1 ? "" : "s"} cashed out. Daily Fund updated.`);
     } catch (caught) {
       showError(caught);
@@ -2236,9 +2234,8 @@ export function FinanceRevisedWorkspace({
   };
 
   /** Support that finished projects can return, whatever month it was given. */
-  const openReturnSupport = async () => {
+  const loadRepayableRequests = async () => {
     setRepayableRequests(null);
-    setDialog("return_support");
     const loaded = await fetchAllRows((from, to) => client
       .from("finance_revised_working_fund_request_feed")
       .select("*")
@@ -2247,18 +2244,34 @@ export function FinanceRevisedWorkspace({
       .order("requested_at", { ascending: true })
       .order("id", { ascending: true })
       .range(from, to));
-    if (loaded.error) {
-      setDialog((current) => current === "return_support" ? null : current);
-      showError(loaded.error);
-      return;
-    }
+    if (loaded.error) return loaded.error;
     const projectById = new Map(projects.map((project) => [textValue(project, "project_fund_id"), project]));
     setRepayableRequests(loaded.data.map((request) => withProjectContext(request, projectById)).filter(canRepay));
+    return null;
+  };
+
+  // Without an answer the choice has no badge. Opening it loads again and reports the problem.
+  const openRecordMoney = () => {
+    setDialog("record");
+    void loadRepayableRequests();
+  };
+
+  const openReturnSupport = async () => {
+    setDialog("return_support");
+    const error = await loadRepayableRequests();
+    if (!error) return;
+    setDialog((current) => current === "return_support" ? null : current);
+    showError(error);
   };
 
   const openCashOut = () => {
     setCashOut((current) => ({ ...current, source: "project" }));
     setDialog("cash_out");
+  };
+
+  const openPayBoxMaker = () => {
+    setBoxMakerCashout(emptyBoxMakerCashout);
+    setDialog("pay_box_maker");
   };
 
   const startRepayment = (request: Row) => {
@@ -2461,7 +2474,7 @@ export function FinanceRevisedWorkspace({
             <button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => void load()} disabled={loading}><RefreshCw size={14} className={loading ? "animate-spin" : undefined} /> Refresh</button>
             {canOperate ? <button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => setDialog("request")}><Send size={14} /> Request money</button> : null}
             {gm ? <button type="button" className="button-primary inline-flex items-center gap-2" onClick={() => setDialog("move")}><ArrowRightLeft size={14} /> Move money</button> : null}
-            {canOperate ? <button type="button" className="button-primary inline-flex items-center gap-2" onClick={() => setDialog("record")}><Plus size={14} /> Record money</button> : null}
+            {canOperate ? <button type="button" className="button-primary inline-flex items-center gap-2" onClick={openRecordMoney}><Plus size={14} /> Record money</button> : null}
         </div>
 
         <section aria-label="Total money" className="grid rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] sm:grid-cols-2">
@@ -2522,7 +2535,7 @@ export function FinanceRevisedWorkspace({
                     : missingReceipt(transaction) ? <FinanceStatus status="pending" label="No receipt yet" /> : <FinanceStatus status={transaction.status} /> },
                   { label: "Amount", align: "right", cell: ({ transaction }) => <strong>{amount(transaction ? transaction.amount : boxMakerPaymentFormGroups.reduce((total, form) => total + form.totalRequested, 0))}</strong> },
                 ]}
-                actions={({ transaction }) => !transaction ? <RowButton primary label="Pay" onClick={() => openForm("pay-box-maker")} /> : (
+                actions={({ transaction }) => !transaction ? <RowButton primary label="Pay" onClick={openPayBoxMaker} /> : (
                   <>
                     <RowButton label="Open" onClick={() => setSelectedTransaction(transaction)} />
                     {missingReceipt(transaction) ? <RowButton primary label="Add receipt" onClick={() => openReceiptForm(transaction)} /> : <RowButton primary label="Correct & resubmit" onClick={() => beginTransactionRevision(transaction)} />}
@@ -2951,12 +2964,14 @@ export function FinanceRevisedWorkspace({
   const visibleBoxMakerPaymentFormGroups = validBoxMakerCashoutProjectId
     ? boxMakerPaymentFormGroups.filter((form) => form.productionJobId === validBoxMakerCashoutProjectId)
     : [];
+  const selectedBoxMakerRequestIds = boxMakerCashout.requestIds
+    ?? (visibleBoxMakerPaymentFormGroups.length === 1 ? visibleBoxMakerPaymentFormGroups[0].requestIds : []);
   const selectedBoxMakerCashoutRequests = boxMakerCashoutRequests.filter((request) =>
-    boxMakerCashout.requestIds.includes(textValue(request, "id"))
+    selectedBoxMakerRequestIds.includes(textValue(request, "id"))
     && (!validBoxMakerCashoutProjectId || textValue(request, "production_job_id") === validBoxMakerCashoutProjectId),
   );
   const selectedBoxMakerCashoutForms = visibleBoxMakerPaymentFormGroups.filter((form) =>
-    form.requestIds.some((requestId) => boxMakerCashout.requestIds.includes(requestId)),
+    form.requestIds.some((requestId) => selectedBoxMakerRequestIds.includes(requestId)),
   );
   const selectedBoxMakerCashoutTotal = selectedBoxMakerCashoutRequests.reduce(
     (total, request) => total + numberValue(request, "payment_amount"),
@@ -2973,7 +2988,7 @@ export function FinanceRevisedWorkspace({
     ? textValue(selectedBoxMakerCashoutRequests[0], "production_job_id")
     : "";
   const toggleBoxMakerCashoutForm = (form: ProductionPaymentFormGroup) => {
-    const selected = form.requestIds.every((requestId) => boxMakerCashout.requestIds.includes(requestId));
+    const selected = form.requestIds.every((requestId) => selectedBoxMakerRequestIds.includes(requestId));
     if (!selected && selectedBoxMakerCashoutJobId && selectedBoxMakerCashoutJobId !== form.productionJobId) {
       showError("Select Box Maker payments from one project at a time.");
       return;
@@ -2981,8 +2996,8 @@ export function FinanceRevisedWorkspace({
     setBoxMakerCashout((current) => ({
       ...current,
       requestIds: selected
-        ? current.requestIds.filter((id) => !form.requestIds.includes(id))
-        : [...new Set([...current.requestIds, ...form.requestIds])],
+        ? selectedBoxMakerRequestIds.filter((id) => !form.requestIds.includes(id))
+        : [...new Set([...selectedBoxMakerRequestIds, ...form.requestIds])],
     }));
   };
   const selectedMovement = historyTransactionMovement(selectedTransaction ?? {}, textValue(selectedTransaction, "project_name", "Project"));
@@ -3097,15 +3112,14 @@ export function FinanceRevisedWorkspace({
   ) : <EmptyState>This project was not found. It may have been removed.</EmptyState>;
 
   const renderPayBoxMaker = () => (
-    <form {...pageFormProps} className="space-y-3" onSubmit={submitBoxMakerCashout}>
-      <PageFormHeading title="Pay Box Maker" detail="Select complete submitted payment forms from one project. The transaction date is always today." />
+    <form className="space-y-3" onSubmit={submitBoxMakerCashout}>
       <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
         <span>Project<RequiredMark /></span>
         <SearchableSelect
           options={boxMakerCashoutProjectOptions}
           value={validBoxMakerCashoutProjectId}
           onChange={(value) => {
-            setBoxMakerCashout((current) => ({ ...current, projectId: value, requestIds: [] }));
+            setBoxMakerCashout((current) => ({ ...current, projectId: value, requestIds: null }));
           }}
           placeholder={boxMakerCashoutProjectOptions.length ? "Select project" : "No projects with payment forms"}
           searchPlaceholder="Search project, client, or quotation"
@@ -3135,10 +3149,18 @@ export function FinanceRevisedWorkspace({
             rowKey={(form) => form.key}
             minWidth={820}
             columns={[
-              { label: "Select", card: "status", cell: (form) => <input type="checkbox" className="size-4" checked={form.requestIds.every((requestId) => boxMakerCashout.requestIds.includes(requestId))} onChange={() => toggleBoxMakerCashoutForm(form)} aria-label={`Select ${form.controlNumber || "Box Maker payment form"}`} /> },
+              { label: "Select", card: "status", cell: (form) => <input type="checkbox" className="size-4" checked={form.requestIds.every((requestId) => selectedBoxMakerRequestIds.includes(requestId))} onChange={() => toggleBoxMakerCashoutForm(form)} aria-label={`Select ${form.controlNumber || "Box Maker payment form"}`} /> },
               { label: "Payment form", card: "title", cell: (form) => <EntryDescription title={form.controlNumber || "Payment form"} lines={[dateLabel(form.requestedAt)]} /> },
-              { label: "Box Makers", cell: (form) => [...new Set(form.lines.map((line) => textValue(line, "box_maker_name")))].filter(Boolean).join(", ") || null },
-              { label: "Boxes", cell: (form) => <>{[...new Set(form.lines.map((line) => textValue(line, "box_name")))].filter(Boolean).join(", ") || "—"}<span className="block text-[11px] text-[var(--color-text-secondary)]">Boxes finished: {form.lines.reduce((total, line) => total + numberValue(line, "completed_quantity"), 0).toLocaleString()} of {form.lines.reduce((total, line) => total + numberValue(line, "planned_quantity"), 0).toLocaleString()}</span><span className="block text-[11px] text-[var(--color-text-secondary)]">{form.itemCount} box line{form.itemCount === 1 ? "" : "s"}</span></> },
+              { label: "Box Makers", cell: (form) => {
+                const names = [...new Set(form.lines.map((line) => textValue(line, "box_maker_name")).filter(Boolean))];
+                return names.length > 2 ? `${names.length} Box Makers` : names.map((name) => <span key={name} className="block">{name}</span>);
+              } },
+              { label: "Boxes", cell: (form) => {
+                const types = new Set(form.lines.map((line) => textValue(line, "box_name")).filter(Boolean)).size;
+                const finished = form.lines.reduce((total, line) => total + numberValue(line, "completed_quantity"), 0);
+                const planned = form.lines.reduce((total, line) => total + numberValue(line, "planned_quantity"), 0);
+                return <>{types} box {types === 1 ? "type" : "types"}<span className="block whitespace-nowrap text-[11px] text-[var(--color-text-secondary)]">{finished.toLocaleString()} of {planned.toLocaleString()} finished</span></>;
+              } },
               { label: "Total", align: "right", cell: (form) => <strong>{amount(form.totalRequested)}</strong> },
             ]}
             actions={(form) => (
@@ -3218,7 +3240,6 @@ export function FinanceRevisedWorkspace({
               {!loadedPeriod ? <><h2 className="mb-3 text-[17px] font-semibold text-[var(--color-text-primary)]">Finance data could not be loaded</h2><LoadFailed retry={() => void load()} /></>
                 : !record.form ? renderProjectRecord()
                 : !canOperate ? <EmptyState>Only Accounting can use this form.</EmptyState>
-                : record.form === "pay-box-maker" ? renderPayBoxMaker()
                 : renderWorkingFundRequest()}
             </div>
           </ModalCloseContext.Provider>
@@ -3332,6 +3353,11 @@ export function FinanceRevisedWorkspace({
         </form>
       </Modal> : null}
 
+      {dialog === "pay_box_maker" && canOperate ? <Modal wide title="Pay Box Maker" detail="Select complete submitted payment forms from one project. The transaction date is always today." close={() => setDialog(null)}>
+        {renderPayBoxMaker()}
+      </Modal> : null}
+
+      {/* Opens on top of Pay Box Maker, so it stays after it. */}
       {paymentFormToReturn ? <Modal title={`Return ${textValue(paymentFormToReturn, "control_number", "payment form")} for revision`} detail="Finance returns the complete form. Production must correct the request and submit a new form." close={() => { setPaymentFormToReturn(null); setPaymentFormReturnNote(""); }}>
         <form className="space-y-4" onSubmit={handleReturnPaymentForm}>
           <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px] leading-5 text-[var(--color-text-primary)]">
@@ -3396,13 +3422,13 @@ export function FinanceRevisedWorkspace({
         </form>
       </Modal> : null}
 
-      {dialog === "record" ? <Modal title="What happened?" close={() => setDialog(null)} dismissible>
+      {dialog === "record" ? <Modal title="Record Transaction" close={() => setDialog(null)} dismissible>
         <ChoiceList choices={[
-          { label: "Client paid us", detail: "Add a client payment to its project", onClick: () => setDialog("cash_in") },
-          { label: "We paid an expense", detail: "From project money or the Daily Fund", onClick: openCashOut },
-          { label: "We paid a Box Maker", detail: boxMakerPaymentFormGroups.length ? `${boxMakerPaymentFormGroups.length} payment ${boxMakerPaymentFormGroups.length === 1 ? "form is" : "forms are"} ready to pay` : "No payment forms are waiting", onClick: () => openForm("pay-box-maker") },
-          { label: "Return project support", detail: "A finished project gives money back to Working", onClick: () => void openReturnSupport() },
-          { label: "Return Daily Fund", detail: "Send unused daily money back to Working", disabled: numberValue(dailySnapshot, "daily_fund_balance") <= 0, onClick: () => { setDialog(null); setDailyFundReturnRequest({}); setDailyFundReturnAmount(String(numberValue(dailySnapshot, "daily_fund_balance"))); } },
+          { label: "Client Payment", detail: "Record a payment received for a project", onClick: () => setDialog("cash_in") },
+          { label: "Expense Payment", detail: "Pay from project funds or the Daily Fund", onClick: openCashOut },
+          { label: "Box Maker Payment", waiting: boxMakerPaymentFormGroups.length, detail: boxMakerPaymentFormGroups.length ? `${boxMakerPaymentFormGroups.length} payment ${boxMakerPaymentFormGroups.length === 1 ? "form" : "forms"} ready for payment` : "No payment forms are waiting", onClick: openPayBoxMaker },
+          { label: "Project Support Return", waiting: repayableRequests?.length, detail: "Return support from a completed project to Working", onClick: () => void openReturnSupport() },
+          { label: "Daily Fund Return", detail: "Return unused daily funds to Working", disabled: numberValue(dailySnapshot, "daily_fund_balance") <= 0, onClick: () => { setDialog(null); setDailyFundReturnRequest({}); setDailyFundReturnAmount(String(numberValue(dailySnapshot, "daily_fund_balance"))); } },
         ]} />
       </Modal> : null}
 
@@ -3623,7 +3649,7 @@ function CostingTable({ groups, total }: { groups: CostingGroup[]; total: number
             </tr>
             {group.lines.map((line) => (
               <tr key={textValue(line, "line_id")} className="border-b border-[var(--color-border)]">
-                <td className="text-left!">{textValue(line, "description")}</td>
+                <td className="text-left!"><LongText text={textValue(line, "description")} /></td>
                 <td className="text-right! tabular-nums">{textValue(line, "quantity")}</td>
                 <td className="whitespace-nowrap text-right! tabular-nums">{amount(line.unit_cost)}</td>
                 <td className="whitespace-nowrap text-right! tabular-nums">{amount(line.line_total)}</td>
@@ -3681,12 +3707,19 @@ function EntryStatus({ row }: { row: Row }) {
   );
 }
 
-function ChoiceList({ choices }: { choices: Array<{ label: string; detail: string; disabled?: boolean; onClick: () => void }> }) {
+function ChoiceList({ choices }: { choices: Array<{ label: string; detail: string; waiting?: number; disabled?: boolean; onClick: () => void }> }) {
   return (
     <div className="grid gap-2 sm:grid-cols-2">
       {choices.map((choice) => (
         <button key={choice.label} type="button" disabled={choice.disabled} onClick={choice.onClick} className="rounded-lg border border-[var(--color-border)] px-3 py-2.5 text-left transition-colors hover:border-[var(--color-accent-border)] hover:bg-[var(--color-accent-subtle)] disabled:cursor-not-allowed disabled:opacity-60">
-          <span className="block text-[13px] font-semibold text-[var(--color-text-primary)]">{choice.label}</span>
+          <span className="flex items-start justify-between gap-2">
+            <span className="min-w-0 text-[13px] font-semibold text-[var(--color-text-primary)]">{choice.label}</span>
+            {choice.waiting ? (
+              <span className="min-w-5 shrink-0 rounded-full bg-[var(--color-accent-subtle)] px-1.5 py-0.5 text-center text-[10px] font-semibold text-[var(--color-accent-text)]">
+                {choice.waiting > 99 ? "99+" : choice.waiting}<span className="sr-only"> waiting</span>
+              </span>
+            ) : null}
+          </span>
           <span className="mt-0.5 block text-[11px] leading-4 text-[var(--color-text-secondary)]">{choice.detail}</span>
         </button>
       ))}

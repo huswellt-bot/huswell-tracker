@@ -75,7 +75,7 @@ test("internal helpers are closed and new screens functions need a login", () =>
 });
 
 test("Finance sees finished boxes and BM Payroll shows unpaid labor", () => {
-  assert.match(finance, /Boxes finished: /);
+  assert.match(finance, /\{finished\.toLocaleString\(\)\} of \{planned\.toLocaleString\(\)\} finished/);
   assert.match(workspace, /"Unpaid Labor"/);
   assert.match(workspace, /No Payment Form/);
 });
