@@ -28,7 +28,7 @@ export function RecordPage({ backLabel, onBack, children }: { backLabel: string;
           <span className="max-w-[60vw] truncate sm:max-w-md">Back to {backLabel}</span>
         </Button>
       </div>
-      <div className="overflow-clip rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)]">
+      <div className="overflow-clip has-[[aria-haspopup=listbox][aria-expanded=true]]:overflow-visible rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)]">
         {children}
       </div>
     </div>
