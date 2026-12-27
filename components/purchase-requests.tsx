@@ -2,7 +2,7 @@
 
 import { ArrowUpFromLine, Ban, Check, Pencil, Plus, ReceiptText, RotateCcw, Save, Send, Trash2, Undo2, Wallet, XCircle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { FinanceFacts, FinanceStatus, FinanceTable, FinanceTotals } from "@/components/finance-table";
+import { FinanceFacts, FinanceStatus, FinanceTable } from "@/components/finance-table";
 import { amount, BalancePreview, dateLabel, EmptyState, EntryDescription, Field, Modal, ModalCancel, NoteBlock, Panel, RowButton, TextArea } from "@/components/finance-ui";
 import { FileUploadControl } from "@/components/ui/file-upload-control";
 import { LoadingState } from "@/components/ui/loading-state";
@@ -17,7 +17,7 @@ import { formatProjectOptionLabel } from "@/lib/project-option-label";
 import {
   availableToBuy, budgetFilters, budgetStatus, draftProblem, eventLabel, filterMaterials, filterProjects, filterRequests,
   goesOverCosting, itemNotFullyBought, leftoverReasons, lineTotal, materialFilters, materialStatus, needsAction,
-  purchaseStatus, requestFilters, startingLine,
+  purchaseStatus, requestFilters, spendingSummary, startingLine,
   type BudgetFilter, type DraftExtra, type DraftLine, type LeftoverReason, type MaterialFilter, type PurchaseMaterial,
   type PurchaseProject, type PurchaseProjectDetails, type PurchaseRequestDetails, type PurchaseRequestRow, type RequestFilter,
 } from "@/lib/purchase-requests";
@@ -113,31 +113,23 @@ export function BudgetStatus({ project }: { project: PurchaseProject }) {
   return <FinanceStatus {...budgetStatus(project, amount)} />;
 }
 
-/** The limit, what was spent against it, and what is left. */
+const spendingTone = {
+  good: "text-[var(--color-success-text)]",
+  bad: "text-[var(--color-danger-text)]",
+  neutral: "text-[var(--color-text-primary)]",
+};
+
+/** What is left of the limit first, then how it was spent. */
 export function PurchaseSummary({ project }: { project: PurchaseProject }) {
+  const summary = spendingSummary(project, amount);
   return (
-    <div className="overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]">
-      <div className="flex flex-wrap items-center gap-2 px-4 pt-3 sm:px-5">
-        <h3 className="text-[13px] font-semibold text-[var(--color-text-primary)]">Spending</h3>
-        <BudgetStatus project={project} />
-        {project.not_final ? <FinanceStatus status="pending" label="Not final yet" /> : null}
-        {project.may_be_incomplete ? <FinanceStatus status="neutral" label="May be incomplete" /> : null}
-      </div>
-      <FinanceTotals
-        items={[
-          { label: "Spending limit (total direct cost)", value: amount(project.spending_limit) },
-          { label: "Spent", value: amount(project.spent) },
-          { label: "Pending", value: amount(project.pending) },
-          { label: "Left to spend", value: amount(project.remaining), className: project.remaining < 0 ? "text-[var(--color-danger-text)]" : "text-[var(--color-success-text)]" },
-        ]}
-        note={`Spent: purchases ${amount(project.purchases_spent)} · Box Maker labor ${amount(project.labor_spent)} · other project cash-outs ${amount(project.other_spent)}.`}
-      />
-      {project.not_final || project.may_be_incomplete ? (
-        <p className="px-4 py-2 text-[11px] text-[var(--color-text-secondary)] sm:px-5">
-          {[project.not_final && "Payments are still pending or Box Maker labor is not fully paid.", project.may_be_incomplete && "This project started before Purchase Requests, so earlier spending may not be recorded."].filter(Boolean).join(" ")}
-        </p>
-      ) : null}
-    </div>
+    <section aria-label="Spending" className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 text-[12px] text-[var(--color-text-secondary)] sm:px-5">
+      <h3 className="text-[13px] font-semibold text-[var(--color-text-primary)]">Spending</h3>
+      <p className={"mt-1 font-semibold " + spendingTone[summary.tone]}><span className="text-[17px] tabular-nums">{summary.value}</span>{summary.label ? ` ${summary.label}` : ""}</p>
+      <p className="mt-0.5 tabular-nums">{summary.detail}</p>
+      {summary.breakdown ? <p className="mt-0.5 tabular-nums">{summary.breakdown}</p> : null}
+      {summary.notes.length ? <p className="mt-2 text-[11px]">{summary.notes.join(" ")}</p> : null}
+    </section>
   );
 }
 

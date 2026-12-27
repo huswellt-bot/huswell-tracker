@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   availableToBuy, budgetStatus, draftProblem, filterMaterials, filterProjects, filterRequests, goesOverCosting, lineTotal,
-  matchesBudget, materialStatus, startingLine,
+  matchesBudget, materialStatus, spendingSummary, startingLine,
 } from "../lib/purchase-requests.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -79,6 +79,25 @@ test("budget and item labels say what happened", () => {
   assert.equal(budgetStatus({ ...project, budget_status: "under_budget" }, money).label, "Under budget by P600");
   assert.equal(budgetStatus({ ...project, spent: 1200, budget_status: "over_budget" }, money).label, "Over budget by P200");
   assert.equal(materialStatus({ ...delivery, status: "over_quantity" }).label, "Over amount");
+});
+
+test("the spending box leads with one number and leaves out what is zero", () => {
+  const spending = { ...project, purchases_spent: 0, labor_spent: 0, other_spent: 400, pending: 0, not_final: false, may_be_incomplete: false };
+  const shown = (changes) => spendingSummary({ ...spending, ...changes }, money);
+  assert.deepEqual(shown({}), { value: "P600", label: "left to spend", tone: "good", detail: "P400 spent of P1000 limit", breakdown: "Other project cash-outs P400", notes: [] });
+  assert.equal(shown({ pending: 100, remaining: 500 }).detail, "P400 spent of P1000 limit · P100 pending");
+  assert.equal(shown({ purchases_spent: 150, labor_spent: 250, other_spent: 0 }).breakdown, "Purchases P150 · Box Maker labor P250");
+  assert.equal(shown({ spent: 0, other_spent: 0, remaining: 1000 }).breakdown, "");
+
+  const main = (changes) => { const { value, label, tone } = shown(changes); return [value, label, tone]; };
+  assert.deepEqual(main({ remaining: -50, budget_status: "over_limit" }), ["P50", "over the limit", "bad"]);
+  assert.deepEqual(main({ budget_status: "under_budget" }), ["P600", "under budget", "good"]);
+  assert.deepEqual(main({ spent: 1000, remaining: 0, budget_status: "on_budget" }), ["On budget", "", "good"]);
+  assert.deepEqual(main({ spent: 1200, remaining: -200, budget_status: "over_budget" }), ["P200", "over budget", "bad"]);
+
+  const noCosting = shown({ spending_limit: 0, remaining: -400, pending: 100, budget_status: "no_limit" });
+  assert.deepEqual([noCosting.value, noCosting.label, noCosting.tone, noCosting.detail], ["P400", "spent", "neutral", "No costing yet · P100 pending"]);
+  assert.equal(shown({ not_final: true, may_be_incomplete: true }).notes.length, 2);
 });
 
 test("the database checks access, and nobody reads or writes the tables directly", () => {

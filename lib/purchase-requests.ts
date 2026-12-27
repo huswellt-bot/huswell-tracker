@@ -183,6 +183,45 @@ export const budgetStatus = (project: PurchaseProject, money: (value: number) =>
   return labels[project.budget_status];
 };
 
+export type SpendingSummary = {
+  value: string;
+  label: string;
+  tone: "good" | "bad" | "neutral";
+  detail: string;
+  breakdown: string;
+  notes: string[];
+};
+
+/** One main number for the spending box. Zero amounts are left out. */
+export const spendingSummary = (project: PurchaseProject, money: (value: number) => string): SpendingSummary => {
+  const saved = cents(project.spending_limit - project.spent);
+  const main: Record<PurchaseProject["budget_status"], Pick<SpendingSummary, "value" | "label" | "tone">> = {
+    no_limit: { value: money(project.spent), label: "spent", tone: "neutral" },
+    within_limit: { value: money(project.remaining), label: "left to spend", tone: "good" },
+    over_limit: { value: money(-project.remaining), label: "over the limit", tone: "bad" },
+    under_budget: { value: money(saved), label: "under budget", tone: "good" },
+    on_budget: { value: "On budget", label: "", tone: "good" },
+    over_budget: { value: money(-saved), label: "over budget", tone: "bad" },
+  };
+  const sources: [string, number][] = [
+    ["Purchases", project.purchases_spent],
+    ["Box Maker labor", project.labor_spent],
+    ["Other project cash-outs", project.other_spent],
+  ];
+  return {
+    ...main[project.budget_status],
+    detail: [
+      project.budget_status === "no_limit" ? "No costing yet" : `${money(project.spent)} spent of ${money(project.spending_limit)} limit`,
+      project.pending ? `${money(project.pending)} pending` : "",
+    ].filter(Boolean).join(" · "),
+    breakdown: sources.filter(([, value]) => value).map(([label, value]) => `${label} ${money(value)}`).join(" · "),
+    notes: [
+      project.not_final ? "Not final: payments are pending or Box Maker labor is not fully paid." : "",
+      project.may_be_incomplete ? "Earlier spending may not be recorded." : "",
+    ].filter(Boolean),
+  };
+};
+
 export type MaterialFilter = "all" | "open" | "exceeded";
 export const materialFilters: { value: MaterialFilter; label: string }[] = [
   { value: "all", label: "All" },

@@ -3067,11 +3067,9 @@ export function FinanceRevisedWorkspace({
       </div>
       {numberValue(selectedProject, "working_fund_support") || numberValue(selectedProject, "outstanding_working_fund") ? (
         <p className="text-[12px] text-[var(--color-text-secondary)]">
-          Working Funds received <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.working_fund_support)}</strong>
-          <span className="mx-2" aria-hidden="true">·</span>
-          Repaid <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.working_fund_repaid)}</strong>
-          <span className="mx-2" aria-hidden="true">·</span>
-          Still due <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.outstanding_working_fund)}</strong>
+          {numberValue(selectedProject, "outstanding_working_fund") > 0
+            ? <>Working Funds: <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.outstanding_working_fund)}</strong> still due of {amount(selectedProject.working_fund_support)} received</>
+            : <>Working Funds <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.working_fund_support)}</strong>, fully repaid</>}
         </p>
       ) : null}
       {projectPurchases.data ? <PurchaseSummary project={projectPurchases.data.project} /> : projectPurchases.error ? purchasesFailed : null}
