@@ -3767,7 +3767,7 @@ function EntryStatus({ row }: { row: Row }) {
 function TransactionHeadline({ row, view, reviewing = false }: { row: Row; view: LedgerView; reviewing?: boolean }) {
   return (
     <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-      <p className="min-w-0 break-words text-[24px] font-semibold leading-tight tracking-tight tabular-nums text-[var(--color-text-primary)]">
+      <p className="min-w-0 break-words font-semibold leading-tight tracking-tight tabular-nums text-[var(--color-text-primary)]" style={{ fontSize: "clamp(18px, 2vw, 24px)" }}>
         <MovementAmount row={row} {...entryMovement(row, view)} reviewing={reviewing} />
       </p>
       {reviewing ? null : <div className="sm:text-right"><EntryStatus row={row} /></div>}
