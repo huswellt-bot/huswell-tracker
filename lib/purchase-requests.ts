@@ -22,6 +22,18 @@ export type PurchaseProject = {
   block_reason: string | null;
 };
 
+/** One costing line inside a product, to show where its cost comes from. */
+export type ProductCostLine = {
+  item_key: string;
+  description: string;
+  calculation_type: "quantity_unit_cost" | "fixed_amount";
+  quantity: number;
+  unit_cost: number;
+  line_total: number;
+  is_labor: boolean;
+};
+
+/** A quotation product, or something bought that is not one of them. */
 export type PurchaseMaterial = {
   item_key: string;
   product_description: string | null;
@@ -39,11 +51,14 @@ export type PurchaseMaterial = {
   remaining: number;
   cost_difference: number;
   leftover_reason: LeftoverReason | null;
+  /** Pesos in requests made from costing lines, before the list followed the quotation. */
+  earlier_amount: number;
+  costing: ProductCostLine[];
   purchases: {
     request_id: string; request_no: string; supplier_name: string; status: PurchaseRequestStatus; quantity: number;
     unit_price: number; line_total: number; reason: string | null; created_by_name: string; created_at: string;
   }[];
-  status: "labor" | "not_in_costing" | "over_quantity" | "higher_price" | "fully_bought" | "partly_bought" | "not_bought";
+  status: "labor" | "not_in_costing" | "over_quantity" | "higher_price" | "fully_bought" | "partly_bought" | "not_bought" | "earlier_request";
 };
 
 export type PurchaseRequestStatus =
@@ -77,6 +92,8 @@ export type PurchaseRequestItem = {
   unit_price: number;
   line_total: number;
   reason: string | null;
+  /** The product's costing now. Null for items that are not a quotation product. */
+  costing: ProductCostLine[] | null;
 };
 
 export type PurchaseRequestDetails = PurchaseRequestRow & {
@@ -183,6 +200,45 @@ export const budgetStatus = (project: PurchaseProject, money: (value: number) =>
   return labels[project.budget_status];
 };
 
+export type SpendingSummary = {
+  value: string;
+  label: string;
+  tone: "good" | "bad" | "neutral";
+  detail: string;
+  breakdown: string;
+  notes: string[];
+};
+
+/** One main number for the spending box. Zero amounts are left out. */
+export const spendingSummary = (project: PurchaseProject, money: (value: number) => string): SpendingSummary => {
+  const saved = cents(project.spending_limit - project.spent);
+  const main: Record<PurchaseProject["budget_status"], Pick<SpendingSummary, "value" | "label" | "tone">> = {
+    no_limit: { value: money(project.spent), label: "spent", tone: "neutral" },
+    within_limit: { value: money(project.remaining), label: "left to spend", tone: "good" },
+    over_limit: { value: money(-project.remaining), label: "over the limit", tone: "bad" },
+    under_budget: { value: money(saved), label: "under budget", tone: "good" },
+    on_budget: { value: "On budget", label: "", tone: "good" },
+    over_budget: { value: money(-saved), label: "over budget", tone: "bad" },
+  };
+  const sources: [string, number][] = [
+    ["Purchases", project.purchases_spent],
+    ["Box Maker labor", project.labor_spent],
+    ["Other project cash-outs", project.other_spent],
+  ];
+  return {
+    ...main[project.budget_status],
+    detail: [
+      project.budget_status === "no_limit" ? "No costing yet" : `${money(project.spent)} spent of ${money(project.spending_limit)} limit`,
+      project.pending ? `${money(project.pending)} pending` : "",
+    ].filter(Boolean).join(" · "),
+    breakdown: sources.filter(([, value]) => value).map(([label, value]) => `${label} ${money(value)}`).join(" · "),
+    notes: [
+      project.not_final ? "Not final: payments are pending or Box Maker labor is not fully paid." : "",
+      project.may_be_incomplete ? "Earlier spending may not be recorded." : "",
+    ].filter(Boolean),
+  };
+};
+
 export type MaterialFilter = "all" | "open" | "exceeded";
 export const materialFilters: { value: MaterialFilter; label: string }[] = [
   { value: "all", label: "All" },
@@ -192,19 +248,20 @@ export const materialFilters: { value: MaterialFilter; label: string }[] = [
 
 export const itemExceeded = (item: PurchaseMaterial) => ["over_quantity", "higher_price", "not_in_costing"].includes(item.status);
 /** Counts what the GM already released, so an item still waiting is not bought yet. */
-export const itemNotFullyBought = (item: PurchaseMaterial) => item.in_costing && !item.is_labor && item.bought < item.costed;
+export const itemNotFullyBought = (item: PurchaseMaterial) => item.in_costing && !item.is_labor && item.status !== "earlier_request" && item.bought < item.costed;
 
 export const filterMaterials = (rows: PurchaseMaterial[], filter: MaterialFilter) =>
   rows.filter((row) => filter === "all" || (filter === "open" ? itemNotFullyBought(row) : itemExceeded(row)));
 
 export const materialStatus = (item: PurchaseMaterial): StatusLabel => ({
   labor: { status: "neutral", label: "Labor" },
-  not_in_costing: { status: "rejected", label: "Not in costing" },
+  not_in_costing: { status: "rejected", label: "Not in quotation" },
   over_quantity: { status: "rejected", label: item.calculation_type === "fixed_amount" ? "Over amount" : "Over quantity" },
   higher_price: { status: "rejected", label: "Higher price" },
   fully_bought: { status: "approved", label: "Fully bought" },
   partly_bought: { status: "pending", label: "Partly bought" },
   not_bought: { status: "neutral", label: "Not bought" },
+  earlier_request: { status: "neutral", label: "Requested earlier" },
 } satisfies Record<PurchaseMaterial["status"], StatusLabel>)[item.status];
 
 export type LeftoverReason = "not_needed" | "existing_stock" | "not_recorded";
@@ -235,29 +292,34 @@ const eventLabels: Record<string, string> = {
 };
 export const eventLabel = (action: string) => eventLabels[action] ?? action.replaceAll("_", " ");
 
-/** One line of the form. Quantity is not used for a fixed cost. */
+/** One line of the form. */
 export type DraftLine = { quantity: string; price: string; reason: string };
 export type DraftExtra = DraftLine & { id: string; description: string };
 
-const isFixed = (item: Pick<PurchaseMaterial, "calculation_type">) => item.calculation_type === "fixed_amount";
+export const lineTotal = (line: DraftLine) => cents((Number(line.quantity) || 0) * (Number(line.price) || 0));
 
-export const lineTotal = (line: DraftLine, fixed = false) =>
-  cents((fixed ? 1 : Number(line.quantity) || 0) * (Number(line.price) || 0));
+/** Requests made from costing lines name the product they belong to. Quotation products do not. */
+export const isEarlierItem = (item: Pick<PurchaseRequestItem, "in_costing" | "product_description">) =>
+  item.in_costing && item.product_description !== null;
 
-/** What is left to take, giving back what the request being edited already holds. */
-export const availableToBuy = (item: PurchaseMaterial, original?: PurchaseRequestItem) => {
-  const held = !original ? 0 : isFixed(item) ? original.line_total : original.quantity;
-  return Math.max(Math.round((item.costed - item.bought - item.pending + held) * 1000) / 1000, 0);
+/** What other requests took for this product before the list followed the quotation. */
+export const earlierAmount = (item: PurchaseMaterial, original: PurchaseRequestItem[] = []) => {
+  const name = (value: string | null) => (value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  const own = original.filter((row) => isEarlierItem(row) && name(row.product_description) === name(item.description));
+  return Math.max(cents(item.earlier_amount - own.reduce((sum, row) => sum + row.line_total, 0)), 0);
 };
 
+/** What is left to take, giving back what the request being edited already holds. */
+export const availableToBuy = (item: PurchaseMaterial, original?: PurchaseRequestItem) =>
+  Math.max(Math.round((item.costed - item.bought - item.pending + (original?.quantity ?? 0)) * 1000) / 1000, 0);
+
 export const startingLine = (item: PurchaseMaterial, available: number, reason = ""): DraftLine => ({
-  quantity: isFixed(item) ? "1" : available > 0 ? String(available) : "",
-  price: isFixed(item) ? (available > 0 ? String(available) : "") : String(item.unit_cost),
+  quantity: available > 0 ? String(available) : "",
+  price: item.unit_cost > 0 ? String(item.unit_cost) : "",
   reason,
 });
 
-export const goesOverCosting = (item: PurchaseMaterial, line: DraftLine, available: number) =>
-  (isFixed(item) ? lineTotal(line, true) : Number(line.quantity) || 0) > available;
+export const goesOverQuotation = (line: DraftLine, available: number) => (Number(line.quantity) || 0) > available;
 
 /** The first thing to fix before sending, or null. The server checks again. */
 export const draftProblem = (draft: {
@@ -267,15 +329,15 @@ export const draftProblem = (draft: {
   overLimit: boolean;
   limitReason: string;
 }) => {
-  if (!draft.lines.length && !draft.extras.length) return "Select at least one item to buy.";
+  if (!draft.lines.length && !draft.extras.length) return "Select at least one product to buy.";
   for (const { item, line, available } of draft.lines) {
-    if ((!isFixed(item) && !(Number(line.quantity) > 0)) || !(Number(line.price) >= 0) || line.price.trim() === "" || (isFixed(item) && !(Number(line.price) > 0)))
-      return `Enter ${isFixed(item) ? "an amount" : "a quantity and price"} for "${item.description}".`;
-    if (goesOverCosting(item, line, available) && !line.reason.trim()) return `Add a reason for buying more of "${item.description}" than the costing.`;
+    if (!(Number(line.quantity) > 0) || !(Number(line.price) >= 0) || line.price.trim() === "")
+      return `Enter a quantity and cost for "${item.description}".`;
+    if (goesOverQuotation(line, available) && !line.reason.trim()) return `Add a reason for buying more of "${item.description}" than the quotation.`;
   }
   for (const extra of draft.extras) {
     if (!extra.description.trim() || !(Number(extra.quantity) > 0) || !(Number(extra.price) > 0)) return "Every added item needs a name, quantity and price.";
-    if (!extra.reason.trim()) return `Add a reason for "${extra.description.trim()}", which is not in the costing.`;
+    if (!extra.reason.trim()) return `Add a reason for "${extra.description.trim()}", which is not in the quotation.`;
   }
   if (!draft.supplier.trim()) return "Enter the supplier.";
   if (draft.overLimit && !draft.limitReason.trim()) return "Add a reason for going over the spending limit.";

@@ -68,6 +68,7 @@ import {
   financeStatusLabel,
   fundRunningBalances,
   ledgerTotals,
+  canAddReceipt,
   missingReceipt,
   movesLedger,
   projectMoney,
@@ -75,13 +76,13 @@ import {
 } from "@/lib/finance-ledger";
 import { isReceiptFile, openFinanceReceipt, receiptProblem, uploadFinanceReceipt } from "@/lib/finance-receipt";
 import { formatProjectOptionLabel } from "@/lib/project-option-label";
-import { budgetFilters, matchesBudget, type BudgetFilter, type PurchaseProject, type PurchaseProjectDetails } from "@/lib/purchase-requests";
+import { budgetFilters, matchesBudget, type BudgetFilter, type PurchaseProject, type PurchaseProjectDetails, type PurchaseRequestRow } from "@/lib/purchase-requests";
 import { createClient } from "@/lib/supabase/client";
 import { financeFormPath, financeProjectPath, financePurchasePath, financeRecord, purchaseRecord, workspacePagePath, workspacePageTitle, type FinanceRecordForm, type WorkspacePageView } from "@/lib/workspace-pages";
 
 type Row = Record<string, unknown>;
 type RevisedTab = "funds" | "daily_fund" | "requests" | "approvals" | "projects" | "commissions" | "history";
-type DialogKind = "capital" | "add_working" | "transfer" | "return_capital" | "daily_request" | "daily_return" | "cash_in" | "cash_out" | "record" | "request" | "move" | "return_support" | "pay_box_maker" | null;
+type DialogKind = "capital" | "add_working" | "transfer" | "return_capital" | "daily_request" | "daily_return" | "cash_in" | "cash_out" | "record" | "request" | "move" | "return_support" | "pay_box_maker" | "purchase_requests" | null;
 type CategoryDirection = "income" | "expense";
 type FinanceDataPeriod = "month" | "all";
 type CategoryEditor = { direction: CategoryDirection; id: string | null; name: string };
@@ -208,21 +209,27 @@ const titleCase = (value: unknown) =>
 
 const transactionLabel = (row: Row): string => {
   const kind = textValue(row, "transaction_kind");
-  if (kind === "project_cash_in") return "Client payment";
-  if (kind === "project_cash_out") return textValue(row, "source_purchase_request_id") ? "Purchase" : "Project expense";
+  if (kind === "project_cash_in") return "Cash In";
+  if (kind === "project_cash_out") return textValue(row, "source_purchase_request_id") ? "Purchase" : "Cash Out (Project Fund)";
   if (kind === "project_cash_out_return") return "Purchase money returned";
   if (kind === "commission_payout") return "Commission payout";
-  if (kind === "operating_cash_out" && (textValue(row, "source_production_cash_advance_id") || /box maker/i.test(textValue(row, "category")))) return "Box Maker Payment";
-  if (kind === "operating_cash_out") return "Daily expense";
-  if (kind === "daily_fund_allocation") return "Daily Fund refill";
-  if (kind === "daily_fund_return") return "Daily Fund return";
-  if (kind === "working_fund_support") return "Project support";
-  if (kind === "working_fund_repayment") return "Support returned";
+  if (kind === "operating_cash_out" && (textValue(row, "source_production_cash_advance_id") || /box maker/i.test(textValue(row, "category")))) return "Box Maker Payroll";
+  if (kind === "operating_cash_out") return "Cash Out (Daily Fund)";
+  if (kind === "daily_fund_allocation") return "Daily Fund Request (released)";
+  if (kind === "daily_fund_return") return "Daily Funds Return";
+  if (kind === "working_fund_support") return "Project Fund Request (released)";
+  if (kind === "working_fund_repayment") return "Working Funds Repayment";
   if (kind === "capital_contribution") return "Money added to Capital";
   if (kind === "capital_to_working") return "Capital to Working";
   if (kind === "working_to_capital") return "Working to Capital";
   if (kind === "adjustment") return textValue(row, "original_kind") ? "Reversal of " + transactionLabel({ ...row, transaction_kind: row.original_kind }) : "Reversal";
   return titleCase(kind);
+};
+
+/** Some entries are saved with a system category that only repeats the entry name, in its older wording. */
+const shownCategory = (row: Row) => {
+  const category = textValue(row, "category");
+  return /^(box maker payment|working fund (repayment|support))$/i.test(category) ? "" : category;
 };
 
 const canRequestTransactionRevision = (row: Row) =>
@@ -280,7 +287,7 @@ const historyTransactionMovement = (row: Row, projectName: string): { sourceAcco
   if (kind === "project_cash_out") return { sourceAccount: project, destinationAccount: expense };
   if (kind === "project_cash_out_return") return { sourceAccount: "Production", destinationAccount: project };
   if (kind === "commission_payout") return { sourceAccount: project, destinationAccount: "Commission payout" };
-  if (kind === "operating_cash_out") return { sourceAccount: "Daily Fund", destinationAccount: /box maker/i.test(textValue(row, "category")) ? "Box Maker payments" : expense };
+  if (kind === "operating_cash_out") return { sourceAccount: "Daily Fund", destinationAccount: /box maker/i.test(textValue(row, "category")) ? "Box Maker Payroll" : expense };
   if (kind === "daily_fund_allocation") return { sourceAccount: "Working Funds", destinationAccount: "Daily Fund" };
   if (kind === "daily_fund_return") return { sourceAccount: "Daily Fund", destinationAccount: "Working Funds" };
   if (kind === "working_fund_support") return { sourceAccount: "Working Funds", destinationAccount: project };
@@ -304,10 +311,9 @@ const personName = (row: Row, ...keys: string[]) => {
 /** What an entry is about, shown the same way when reviewing and when viewing it. */
 const transactionFacts = (row: Row): Array<[string, ReactNode]> => {
   const facts: Array<[string, ReactNode]> = [
-    ["Amount", amount(row.amount)],
     ["Date", dateLabel(row.transaction_date)],
     [textValue(row, "project_fund_id") ? "Project" : "Fund", compactDescription(transactionSourceLabel(row), row.client_name, row.company_name)],
-    ["Category", textValue(row, "category")],
+    ["Category", shownCategory(row)],
     ["Reference", textValue(row, "reference_number")],
     ["Submitted by", compactDescription(personName(row, "submitted_by"), dateLabel(row.submitted_at))],
   ];
@@ -394,8 +400,8 @@ const buildApprovalItems = (
     date: transaction.transaction_date,
     project: compactDescription(transactionSourceLabel(transaction), transaction.client_name, transaction.company_name),
     type: transactionLabel(transaction),
-    activity: textValue(transaction, "category") || transactionLabel(transaction),
-    category: textValue(transaction, "category", "—"),
+    activity: shownCategory(transaction) || transactionLabel(transaction),
+    category: shownCategory(transaction) || "—",
     amount: numberValue(transaction, "amount"),
     requestedBy: knownName(textValue(transaction, "submitted_by_name")) || "Unknown user",
     status: textValue(transaction, "status"),
@@ -405,10 +411,10 @@ const buildApprovalItems = (
     id: textValue(request, "id"),
     kind: "working_request" as const,
     bucket: "working_funds" as const,
-    type: "Working Fund request",
+    type: "Project Fund Request",
     date: request.requested_at,
     project: compactDescription(textValue(request, "project_name", "Project"), request.client_name, request.company_name),
-    activity: textValue(request, "purpose", "Working Fund request"),
+    activity: textValue(request, "purpose", "Project Fund Request"),
     category: `${textValue(request, "breakdown_line_count", "0")} lines`,
     amount: numberValue(request, "requested_amount"),
     requestedBy: knownName(textValue(request, "requested_by_name")) || "Unknown user",
@@ -419,10 +425,10 @@ const buildApprovalItems = (
     id: textValue(request, "id"),
     kind: "daily_request" as const,
     bucket: "daily_fund" as const,
-    type: "Daily Fund request",
+    type: "Daily Fund Request",
     date: request.requested_at ?? request.fund_date,
     project: "Daily Fund",
-    activity: textValue(request, "purpose", "Daily Fund request"),
+    activity: textValue(request, "purpose", "Daily Fund Request"),
     category: "Non-project expenses",
     amount: numberValue(request, "requested_amount"),
     requestedBy: knownName(textValue(request, "requested_by_name")) || "Unknown user",
@@ -672,12 +678,13 @@ function FinanceCategoryPicker({
 }
 
 /** The receipt of money going out, which may come after the payment. */
-function LaterReceiptField({ label, ariaLabel, file, keepsReceipt = false, onChange, onProblem }: {
+function LaterReceiptField({ label, ariaLabel, file, keepsReceipt = false, hint = "You can add this later. Write a note saying why there is no receipt yet.", onChange, onProblem }: {
   label: string;
   ariaLabel: string;
   file: File | null;
   /** A correction without a new image keeps the receipt already on file. */
   keepsReceipt?: boolean;
+  hint?: string;
   onChange: (file: File | null) => void;
   onProblem: (message: string) => void;
 }) {
@@ -689,7 +696,7 @@ function LaterReceiptField({ label, ariaLabel, file, keepsReceipt = false, onCha
         if (chosen && !isReceiptFile(chosen)) onProblem(receiptProblem);
         else onChange(chosen);
       }} />
-      {file ? null : <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">{keepsReceipt ? "Leave this empty to keep the current receipt." : "You can add this later. Write a note saying why there is no receipt yet."}</p>}
+      {file ? null : <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">{keepsReceipt ? "Leave this empty to keep the current receipt." : hint}</p>}
     </div>
   );
 }
@@ -812,6 +819,11 @@ export function FinanceRevisedWorkspace({
     recordProjectId ? { p_organization_id: organizationId, p_project_fund_id: recordProjectId } : null,
   );
   const reloadProjectPurchases = projectPurchases.reload;
+  const purchaseList = usePurchaseData<PurchaseRequestRow[]>(
+    "list_purchase_requests",
+    dialog === "purchase_requests" || dialog === "cash_out" ? { p_organization_id: organizationId } : null,
+  );
+  const waitingPurchases = (purchaseList.data ?? []).filter((request) => request.status === "waiting_finance");
   // Balances on the page follow each refresh.
   const selectedProject = projects.find((project) => textValue(project, "project_fund_id") === recordProjectId && recordProjectId !== "") ?? null;
   const [projectTab, setProjectTab] = useState<"transactions" | "purchases" | "costing">("transactions");
@@ -823,6 +835,8 @@ export function FinanceRevisedWorkspace({
   const [costingAttempt, setCostingAttempt] = useState(0);
   const detailLoading = loadedCostingLines === null && !costingError;
   const [selectedTransaction, setSelectedTransaction] = useState<Row | null>(null);
+  /** The list an entry was opened from, so its details show the same sign as its row. */
+  const [transactionView, setTransactionView] = useState<LedgerView>("company");
   const [selectedDailyHistoryRequest, setSelectedDailyHistoryRequest] = useState<Row | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<Row | null>(null);
   const [requestLines, setRequestLines] = useState<Row[] | null>(null);
@@ -845,6 +859,7 @@ export function FinanceRevisedWorkspace({
   const [decisionNote, setDecisionNote] = useState("");
   const [approvalAmount, setApprovalAmount] = useState("");
   const [repaymentAmount, setRepaymentAmount] = useState("");
+  const [returnReceiptFile, setReturnReceiptFile] = useState<File | null>(null);
   const [dailyFundReturnRequest, setDailyFundReturnRequest] = useState<Row | null>(null);
   const [dailyFundReturnAmount, setDailyFundReturnAmount] = useState("");
   const [dailyFundForm, setDailyFundForm] = useState({
@@ -1295,7 +1310,7 @@ export function FinanceRevisedWorkspace({
         activityDate,
         activityTime,
         activity: transactionLabel(transaction),
-        category: textValue(transaction, "category"),
+        category: shownCategory(transaction),
         amount: numberValue(transaction, "amount"),
         status: entryStatus(transaction),
         sourceAccount: movement.sourceAccount,
@@ -1341,7 +1356,7 @@ export function FinanceRevisedWorkspace({
           activityAt,
           activityDate,
           activityTime,
-          activity: "Working Fund request",
+          activity: "Project Fund Request",
           category: textValue(request, "purpose"),
           amount: numberValue(request, "approved_amount") || numberValue(request, "requested_amount"),
           status: textValue(request, "status", "unknown"),
@@ -1354,7 +1369,7 @@ export function FinanceRevisedWorkspace({
           submittedBy,
           approvedBy,
           searchText: [
-            "Working Fund request",
+            "Project Fund Request",
             textValue(request, "purpose"),
             details.projectName,
             details.clientName,
@@ -1382,7 +1397,7 @@ export function FinanceRevisedWorkspace({
           activityAt,
           activityDate,
           activityTime,
-          activity: "Daily Fund request",
+          activity: "Daily Fund Request",
           category: textValue(request, "purpose"),
           amount: numberValue(request, "approved_amount") || numberValue(request, "requested_amount"),
           status: textValue(request, "status", "unknown"),
@@ -1395,7 +1410,7 @@ export function FinanceRevisedWorkspace({
           submittedBy,
           approvedBy,
           searchText: [
-            "Daily Fund request",
+            "Daily Fund Request",
             textValue(request, "purpose"),
             "Non-project",
             "Working Funds",
@@ -1718,6 +1733,8 @@ export function FinanceRevisedWorkspace({
     ? purchaseProjects.find((project) => project.project_fund_id === cashOut.projectId && cashOut.projectId !== "" && project.spending_limit > 0)
     : undefined;
   const cashOutOverLimit = cashOutBudget ? Math.max((Number(cashOut.amount) || 0) - cashOutBudget.remaining, 0) : 0;
+  const cashOutWaitingPurchases = cashOut.source === "project" && cashOut.projectId
+    ? waitingPurchases.filter((request) => request.project_fund_id === cashOut.projectId).length : 0;
   const cashOutNeedsReceiptNote = !cashOut.receiptFile && !cashOutKeepsReceipt;
   const cashOutNoteRequired = cashOutNeedsReceiptNote || cashOutOverLimit > 0;
 
@@ -1871,7 +1888,7 @@ export function FinanceRevisedWorkspace({
       if (requestError) throw new Error(requestError.message);
       setDialog(null);
       setDailyFundForm({ amount: "", date: localDate(), purpose: "", note: "" });
-      finish("Daily Fund request was submitted for GM approval.");
+      finish("Daily Fund Request was submitted for GM approval.");
     } catch (caught) {
       showError(caught);
     } finally {
@@ -1897,7 +1914,7 @@ export function FinanceRevisedWorkspace({
       setReviewDailyFundRequest(null);
       setApprovalAmount("");
       setDecisionNote("");
-      finish(decision === "approved" ? "Daily Fund was approved and allocated." : "Daily Fund request was rejected. Finance can read your reason.");
+      finish(decision === "approved" ? "Daily Fund was approved and allocated." : "Daily Fund Request was rejected. Finance can read your reason.");
     } catch (caught) {
       showError(caught);
     } finally {
@@ -1910,16 +1927,15 @@ export function FinanceRevisedWorkspace({
     if (!dailyFundReturnRequest || Number(dailyFundReturnAmount) <= 0) return;
     setSaving(true);
     try {
-      const { error: requestError } = await client.rpc("create_finance_revised_daily_fund_pool_return", {
+      await callReceiptRpc(returnReceiptFile, "create_finance_revised_daily_fund_pool_return_with_receipt", {
         p_organization_id: organizationId,
         p_amount: Number(dailyFundReturnAmount),
         p_transaction_date: localDate(),
         p_note: "Daily Fund returned to Working Funds",
       });
-      if (requestError) throw new Error(requestError.message);
       setDailyFundReturnRequest(null);
       setDailyFundReturnAmount("");
-      finish("Unused Daily Fund return was submitted for GM approval.");
+      finish("Daily Funds Return was submitted for GM approval.");
     } catch (caught) {
       showError(caught);
     } finally {
@@ -2095,7 +2111,7 @@ export function FinanceRevisedWorkspace({
       });
       if (requestError) throw new Error(requestError.message);
       leaveSavedForm();
-      await finish("Working Fund request was submitted to the GM.");
+      await finish("Project Fund Request was submitted to the GM.");
     } catch (caught) {
       showError(caught);
     } finally {
@@ -2121,7 +2137,7 @@ export function FinanceRevisedWorkspace({
       setReviewRequest(null);
       setDecisionNote("");
       setApprovalAmount("");
-      finish(decision === "approved" ? "Working Fund support was approved and transferred." : "Working Fund request was rejected. Finance can read your reason.");
+      finish(decision === "approved" ? "Project Fund Request was approved and transferred." : "Project Fund Request was rejected. Finance can read your reason.");
     } catch (caught) {
       showError(caught);
     } finally {
@@ -2276,6 +2292,13 @@ export function FinanceRevisedWorkspace({
     setDialog("cash_out");
   };
 
+  const openDailyFundReturn = () => {
+    setDialog(null);
+    setReturnReceiptFile(null);
+    setDailyFundReturnRequest({});
+    setDailyFundReturnAmount(String(numberValue(dailySnapshot, "daily_fund_balance")));
+  };
+
   const openPayBoxMaker = () => {
     setBoxMakerCashout(emptyBoxMakerCashout);
     setDialog("pay_box_maker");
@@ -2283,6 +2306,7 @@ export function FinanceRevisedWorkspace({
 
   const startRepayment = (request: Row) => {
     setDialog(null);
+    setReturnReceiptFile(null);
     setRepaymentRequest(request);
     const project = projects.find((item) => textValue(item, "project_fund_id") === textValue(request, "project_fund_id"));
     const clientAvailableBalance = Math.max(
@@ -2300,16 +2324,15 @@ export function FinanceRevisedWorkspace({
     if (!repaymentRequest || Number(repaymentAmount) <= 0) return;
     setSaving(true);
     try {
-      const { error: requestError } = await client.rpc("create_finance_revised_repayment", {
+      await callReceiptRpc(returnReceiptFile, "create_finance_revised_repayment_with_receipt", {
         p_request_id: textValue(repaymentRequest, "id"),
         p_amount: Number(repaymentAmount),
         p_transaction_date: localDate(),
         p_note: "Completed project Working Fund repayment",
       });
-      if (requestError) throw new Error(requestError.message);
       setRepaymentRequest(null);
       setRepaymentAmount("");
-      finish("Working Fund repayment was submitted for GM approval.");
+      finish("Working Funds Repayment was submitted for GM approval.");
     } catch (caught) {
       showError(caught);
     } finally {
@@ -2361,7 +2384,7 @@ export function FinanceRevisedWorkspace({
     recordPath && record?.projectFundId ? recordPath : workspacePagePath(tabPages[tab]) ?? "",
     requestId,
   ));
-  const openTransactionReview = (transaction: Row) => {
+  const openTransactionReview = (transaction: Row, view: LedgerView = "company") => {
     // The GM decides on a purchase with its items and costing on screen.
     // Returned purchase money is a plain amount, so it keeps the popup.
     if (textValue(transaction, "source_purchase_request_id") && textValue(transaction, "transaction_kind") === "project_cash_out") {
@@ -2369,14 +2392,20 @@ export function FinanceRevisedWorkspace({
       return;
     }
     setReviewTransaction(transaction);
+    setTransactionView(view);
     setDecisionNote("");
   };
   // Pending work is listed whatever its month, so nothing waits unseen.
   const pendingItems = buildApprovalItems(openTransactions, openWorkingRequests, openDailyFundRequests);
 
+  const openTransaction = (transaction: Row, view: LedgerView = "company") => {
+    setTransactionView(view);
+    setSelectedTransaction(transaction);
+  };
+
   const activityTableProps = {
     canApprove: gm,
-    onOpen: setSelectedTransaction,
+    onOpen: openTransaction,
     onReview: openTransactionReview,
     onRevise: canOperate ? beginTransactionRevision : undefined,
     onAddReceipt: canOperate ? openReceiptForm : undefined,
@@ -2460,7 +2489,7 @@ export function FinanceRevisedWorkspace({
   ];
 
   const openPendingItem = (item: FinanceApprovalItem) => {
-    if (item.transaction) setSelectedTransaction(item.transaction);
+    if (item.transaction) openTransaction(item.transaction);
     else if (item.request) void openRequest(item.request);
     else if (item.dailyRequest) setSelectedDailyHistoryRequest(item.dailyRequest);
   };
@@ -2479,9 +2508,9 @@ export function FinanceRevisedWorkspace({
       <div className="space-y-5">
         <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => void load()} disabled={loading}><RefreshCw size={14} className={loading ? "animate-spin" : undefined} /> Refresh</button>
-            {canOperate ? <button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => setDialog("request")}><Send size={14} /> Request money</button> : null}
+            {canOperate ? <button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => setDialog("request")}><Send size={14} /> Request Fund</button> : null}
             {gm ? <button type="button" className="button-primary inline-flex items-center gap-2" onClick={() => setDialog("move")}><ArrowRightLeft size={14} /> Move money</button> : null}
-            {canOperate ? <button type="button" className="button-primary inline-flex items-center gap-2" onClick={openRecordMoney}><Plus size={14} /> Record money</button> : null}
+            {canOperate ? <button type="button" className="button-primary inline-flex items-center gap-2" onClick={openRecordMoney}><Plus size={14} /> Record Transaction</button> : null}
         </div>
 
         <section aria-label="Total money" className="grid rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] sm:grid-cols-2">
@@ -2535,7 +2564,7 @@ export function FinanceRevisedWorkspace({
                 columns={[
                   { label: "Date", cell: ({ transaction }) => transaction ? dateLabel(transaction.transaction_date) : null },
                   { label: "Description", card: "title", cell: ({ transaction }) => transaction
-                    ? <EntryDescription title={transactionLabel(transaction)} lines={[textValue(transaction, "category"), textValue(transaction, "project_name")]} />
+                    ? <EntryDescription title={transactionLabel(transaction)} lines={[shownCategory(transaction), textValue(transaction, "project_name")]} />
                     : <EntryDescription title="Box Makers to pay" lines={[`${boxMakerPaymentFormGroups.length} payment ${boxMakerPaymentFormGroups.length === 1 ? "form" : "forms"} from Production`]} /> },
                   { label: "What to do", card: "status", cell: ({ transaction }) => !transaction
                     ? <FinanceStatus status="pending" label="Ready to pay" />
@@ -2544,7 +2573,7 @@ export function FinanceRevisedWorkspace({
                 ]}
                 actions={({ transaction }) => !transaction ? <RowButton primary label="Pay" onClick={openPayBoxMaker} /> : (
                   <>
-                    <RowButton label="Open" onClick={() => setSelectedTransaction(transaction)} />
+                    <RowButton label="Open" onClick={() => openTransaction(transaction)} />
                     {missingReceipt(transaction) ? <RowButton primary label="Add receipt" onClick={() => openReceiptForm(transaction)} /> : <RowButton primary label="Correct & resubmit" onClick={() => beginTransactionRevision(transaction)} />}
                   </>
                 )}
@@ -2598,7 +2627,7 @@ export function FinanceRevisedWorkspace({
       minWidth={900}
       columns={[
         { label: "Date", cell: (row) => dateLabel(row.date) },
-        { label: "Type", cell: (row) => row.kind === "working" ? "Working Fund" : "Daily Fund" },
+        { label: "Type", cell: (row) => row.kind === "working" ? "Project Fund" : "Daily Fund" },
         {
           label: "Description",
           card: "title",
@@ -2623,12 +2652,12 @@ export function FinanceRevisedWorkspace({
       <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5">
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           <Metric label="Daily Fund" value={amount(dailySnapshot?.daily_fund_balance)} detail="Available for all non-project Cash Out." tone={numberValue(dailySnapshot, "daily_fund_balance") < 0 ? "negative" : "positive"} />
-          <Metric label="Working Funds" value={amount(dailySnapshot?.working_funds_balance)} detail="Source of approved Daily Fund requests." />
+          <Metric label="Working Funds" value={amount(dailySnapshot?.working_funds_balance)} detail="Source of approved Daily Fund Requests." />
           <Metric label="Pending requests" value={String(numberValue(dailySnapshot, "pending_requests"))} detail="Waiting for GM approval." tone={numberValue(dailySnapshot, "pending_requests") ? "warning" : "positive"} />
         </div>
       </div>
-      <Panel title="Daily Fund requests" action={<div className="flex flex-wrap items-end justify-end gap-3"><div>{financeDataPeriodControl}</div><button type="button" className="button-secondary inline-flex items-center gap-2" onClick={() => { setDailyFundReturnRequest({}); setDailyFundReturnAmount(String(numberValue(dailySnapshot, "daily_fund_balance"))); }} disabled={!canOperate || numberValue(dailySnapshot, "daily_fund_balance") <= 0}><Undo2 size={14} className="button-icon" aria-hidden="true" />Return Daily Fund</button><button type="button" className="button-primary inline-flex items-center gap-2" onClick={() => setDialog("daily_request")} disabled={!canOperate}><Plus size={14} /> Request Daily Fund</button></div>}>
-        {renderFundRequestTable(fundRequestRows.filter((row) => row.kind === "daily"), "No Daily Fund requests for this period.")}
+      <Panel title="Daily Fund Requests" action={<div className="flex flex-wrap items-end justify-end gap-3"><div>{financeDataPeriodControl}</div><button type="button" className="button-secondary inline-flex items-center gap-2" onClick={openDailyFundReturn} disabled={!canOperate || numberValue(dailySnapshot, "daily_fund_balance") <= 0}><Undo2 size={14} className="button-icon" aria-hidden="true" />Daily Funds Return</button><button type="button" className="button-primary inline-flex items-center gap-2" onClick={() => setDialog("daily_request")} disabled={!canOperate}><Plus size={14} /> Daily Fund Request</button></div>}>
+        {renderFundRequestTable(fundRequestRows.filter((row) => row.kind === "daily"), "No Daily Fund Requests for this period.")}
       </Panel>
       <Panel title="Daily Fund activity">
         <ActivityTable transactions={transactions.filter((transaction) => belongsToView(transaction, "daily"))} view="daily" {...activityTableProps} />
@@ -2641,7 +2670,7 @@ export function FinanceRevisedWorkspace({
     const tabs: Array<{ key: RequestTab; label: string; count: number }> = [
       { key: "waiting", label: "Waiting", count: pendingItems.length },
       { key: "returned", label: "Returned", count: returnedTransactions.length },
-      { key: "purchases", label: "Purchases", count: purchasesToCashOut },
+      { key: "purchases", label: "Purchases", count: 0 },
       { key: "done", label: "Done", count: 0 },
     ];
     return (
@@ -2658,7 +2687,7 @@ export function FinanceRevisedWorkspace({
           action={(
             <div className="flex flex-wrap items-end justify-end gap-3">
               {requestTab === "done" ? financeDataPeriodControl : null}
-              {canOperate ? <button type="button" className="button-primary inline-flex items-center gap-2" onClick={() => setDialog("request")}><Send size={14} /> Request money</button> : null}
+              {canOperate ? <button type="button" className="button-primary inline-flex items-center gap-2" onClick={() => setDialog("request")}><Send size={14} /> Request Fund</button> : null}
             </div>
           )}
         >
@@ -2672,13 +2701,13 @@ export function FinanceRevisedWorkspace({
                 rowKey={(transaction) => textValue(transaction, "id")}
                 columns={[
                   { label: "Date", cell: (transaction) => dateLabel(transaction.transaction_date) },
-                  { label: "Description", card: "title", cell: (transaction) => <EntryDescription title={transactionLabel(transaction)} lines={[textValue(transaction, "category"), textValue(transaction, "project_name")]} /> },
+                  { label: "Description", card: "title", cell: (transaction) => <EntryDescription title={transactionLabel(transaction)} lines={[shownCategory(transaction), textValue(transaction, "project_name")]} /> },
                   { label: "GM note", cell: (transaction) => textValue(transaction, "decision_note") || null },
                   { label: "Amount", align: "right", cell: (transaction) => <strong>{amount(transaction.amount)}</strong> },
                 ]}
                 actions={(transaction) => (
                   <>
-                    <RowButton label="Open" onClick={() => setSelectedTransaction(transaction)} />
+                    <RowButton label="Open" onClick={() => openTransaction(transaction)} />
                     {canOperate ? <RowButton primary label="Correct & resubmit" onClick={() => beginTransactionRevision(transaction)} /> : null}
                   </>
                 )}
@@ -2720,7 +2749,7 @@ export function FinanceRevisedWorkspace({
             const returned = returnedTransactions.find((transaction) => textValue(transaction, "commission_allocation_id") === textValue(commission, "allocation_id"));
             if (returned) return <RowButton primary label="Correct & resubmit" disabled={saving} onClick={() => beginTransactionRevision(returned)} />;
             if (commission.ready_for_payout) return <RowButton primary label="Request payout" disabled={saving} onClick={() => openCommissionPayout(commission)} />;
-            return insufficient ? <RowButton label="Request Working Funds" disabled={saving} onClick={() => requestWorkingFundsForCommission(commission)} /> : "—";
+            return insufficient ? <RowButton label="Request Project Fund" disabled={saving} onClick={() => requestWorkingFundsForCommission(commission)} /> : "—";
           }}
         />
       ) : <EmptyState>No unpaid commissions.</EmptyState>}
@@ -2890,7 +2919,7 @@ export function FinanceRevisedWorkspace({
             canApprove={gm}
             onFilterChange={(changes) => setHistoryFilters((current) => ({ ...current, ...changes }))}
             onOpen={(item) => {
-              if (item.kind === "transaction") setSelectedTransaction(item.sourceRow);
+              if (item.kind === "transaction") openTransaction(item.sourceRow);
               else if (item.kind === "working_request") void openRequest(item.sourceRow);
               else setSelectedDailyHistoryRequest(item.sourceRow);
             }}
@@ -3060,11 +3089,9 @@ export function FinanceRevisedWorkspace({
       </div>
       {numberValue(selectedProject, "working_fund_support") || numberValue(selectedProject, "outstanding_working_fund") ? (
         <p className="text-[12px] text-[var(--color-text-secondary)]">
-          Working Funds received <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.working_fund_support)}</strong>
-          <span className="mx-2" aria-hidden="true">·</span>
-          Repaid <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.working_fund_repaid)}</strong>
-          <span className="mx-2" aria-hidden="true">·</span>
-          Still due <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.outstanding_working_fund)}</strong>
+          {numberValue(selectedProject, "outstanding_working_fund") > 0
+            ? <>Working Funds: <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.outstanding_working_fund)}</strong> still due of {amount(selectedProject.working_fund_support)} received</>
+            : <>Working Funds <strong className="tabular-nums text-[var(--color-text-primary)]">{amount(selectedProject.working_fund_support)}</strong>, fully repaid</>}
         </p>
       ) : null}
       {projectPurchases.data ? <PurchaseSummary project={projectPurchases.data.project} /> : projectPurchases.error ? purchasesFailed : null}
@@ -3196,8 +3223,8 @@ export function FinanceRevisedWorkspace({
 
   const renderWorkingFundRequest = () => (
     <form {...pageFormProps} className="space-y-4" onSubmit={handleRequest}>
-      <PageFormHeading title="Request Working Funds" detail="Select one project and provide the exact breakdown the GM will review." />
-      <div className="grid gap-3 sm:grid-cols-2"><label className="block text-[11px] font-medium text-[var(--color-text-primary)]"><span>Project<RequiredMark /></span><SearchableSelect options={openProjectOptions} value={requestForm.projectId} onChange={(value) => setRequestForm((current) => ({ ...current, projectId: value }))} placeholder={openProjectOptions.length ? "Select project" : "No open projects available"} searchPlaceholder="Search project, client, or quotation" noResultsLabel="No matching project found." ariaLabel="Working Funds project" required clearable={false} disabled={!openProjectOptions.length} className="mt-1" /></label><Field label="Purpose" value={requestForm.purpose} onChange={(value) => setRequestForm((current) => ({ ...current, purpose: value }))} placeholder="Materials needed to continue..." required /></div>
+      <PageFormHeading title="Project Fund Request" detail="Select one project and provide the exact breakdown the GM will review." />
+      <div className="grid gap-3 sm:grid-cols-2"><label className="block text-[11px] font-medium text-[var(--color-text-primary)]"><span>Project<RequiredMark /></span><SearchableSelect options={openProjectOptions} value={requestForm.projectId} onChange={(value) => setRequestForm((current) => ({ ...current, projectId: value }))} placeholder={openProjectOptions.length ? "Select project" : "No open projects available"} searchPlaceholder="Search project, client, or quotation" noResultsLabel="No matching project found." ariaLabel="Project Fund Request project" required clearable={false} disabled={!openProjectOptions.length} className="mt-1" /></label><Field label="Purpose" value={requestForm.purpose} onChange={(value) => setRequestForm((current) => ({ ...current, purpose: value }))} placeholder="Materials needed to continue..." required /></div>
       <TextArea label="Request note" value={requestForm.note} onChange={(value) => setRequestForm((current) => ({ ...current, note: value }))} placeholder="Optional context for the GM" />
       <div className="rounded-lg border border-[var(--color-border)]">
         <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2"><p className="text-[11px] font-semibold text-[var(--color-text-primary)]">Expense breakdown</p><button type="button" className="button-secondary inline-flex items-center gap-1 text-[10px]" onClick={() => setRequestForm((current) => ({ ...current, lines: [...current.lines, { description: "", category: "", amount: "" }] }))}><Plus size={13} /> Add line</button></div>
@@ -3239,6 +3266,7 @@ export function FinanceRevisedWorkspace({
           onRequestWorkingFunds={canOperate && tab !== "approvals" ? requestWorkingFundsForPurchase : undefined}
           onChanged={() => void refresh()}
           notify={notifyPurchase}
+          cashOutHere={purchase.parentPath === workspacePagePath("Finance Overview")}
         />
       ) : record ? (
         <RecordPage backLabel={record.parentTitle} onBack={record.form ? requestClose : () => closeRecord(record.parentPath)}>
@@ -3259,7 +3287,7 @@ export function FinanceRevisedWorkspace({
 
       {discardDialog}
 
-      {dialog === "cash_in" ? <Modal title={revisionSource ? "Correct and resubmit client payment" : "Record client payment"} close={closeTransactionDialog}>
+      {dialog === "cash_in" ? <Modal title={revisionSource ? "Correct and resubmit Cash In" : "Cash In"} close={closeTransactionDialog}>
         <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={handleCashIn}>
           {revisionSource && textValue(revisionSource, "decision_note") ? <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px] sm:col-span-2"><p className="font-semibold text-[var(--color-warning-text)]">GM revision note</p><p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--color-text-primary)]">{textValue(revisionSource, "decision_note")}</p></div> : null}
           <label className="block text-[11px] font-medium text-[var(--color-text-primary)] sm:col-span-2"><span>Project<RequiredMark /></span><SearchableSelect options={cashInProjectOptions} value={cashIn.projectId} onChange={(value) => setCashIn((current) => ({ ...current, projectId: value }))} placeholder={cashInProjectOptions.length ? "Select project" : "No projects available"} searchPlaceholder="Search project, client, or quotation" noResultsLabel="No matching project found." ariaLabel="Cash In project" required clearable={false} disabled={!cashInProjectOptions.length} className="mt-1" /></label>
@@ -3298,7 +3326,7 @@ export function FinanceRevisedWorkspace({
         </form>
       </Modal> : null}
 
-      {dialog === "cash_out" && !commissionRevisionSource ? <Modal title={revisionSource ? "Correct and resubmit expense" : "Record expense"} close={closeTransactionDialog}>
+      {dialog === "cash_out" && !commissionRevisionSource ? <Modal title={revisionSource ? "Correct and resubmit Cash Out" : "Cash Out"} close={closeTransactionDialog}>
         <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={handleCashOut}>
           {revisionSource && textValue(revisionSource, "decision_note") ? <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px] sm:col-span-2"><p className="font-semibold text-[var(--color-warning-text)]">GM revision note</p><p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--color-text-primary)]">{textValue(revisionSource, "decision_note")}</p></div> : null}
           <div className="sm:col-span-2">
@@ -3317,7 +3345,7 @@ export function FinanceRevisedWorkspace({
                   disabled={Boolean(revisionSource)}
                   aria-pressed={cashOut.source === source}
                 >
-                  {source === "project" ? "Project money" : "Daily Fund"}
+                  {source === "project" ? "Project Fund" : "Daily Fund"}
                 </button>
               ))}
             </div>
@@ -3351,6 +3379,7 @@ export function FinanceRevisedWorkspace({
           <Field label="Amount" value={cashOut.amount} onChange={(value) => setCashOut((current) => ({ ...current, amount: value }))} type="number" min="0.01" step="0.01" required />
           <Field label="Cash Out date" value={cashOut.date} onChange={(value) => setCashOut((current) => ({ ...current, date: value }))} type="date" required />
           {cashOut.source === "project" && cashOut.projectId ? <BalancePreview currentLabel="Current project balance" current={cashOutCurrentBalance} afterLabel="Balance after Cash Out" after={cashOutAfterBalance} /> : null}
+          {cashOutWaitingPurchases ? <p role="status" className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-3 py-2 text-[12px] font-medium text-[var(--color-warning-text)] sm:col-span-2">This project has {cashOutWaitingPurchases} purchase {cashOutWaitingPurchases === 1 ? "request" : "requests"} waiting for Finance. To pay for {cashOutWaitingPurchases === 1 ? "it" : "one"}, use Purchase Request in Record Transaction so it is not recorded twice.</p> : null}
           {cashOutOverLimit > 0 ? <p role="status" className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-3 py-2 text-[12px] font-medium text-[var(--color-warning-text)] sm:col-span-2">This goes {amount(cashOutOverLimit)} over the project spending limit. You can continue. Write the reason for the GM in the note.</p> : null}
           {cashOut.source === "non_project" ? <BalancePreview currentLabel="Current Daily Fund balance" current={cashOutCurrentBalance} afterLabel="Balance after Cash Out" after={cashOutAfterBalance} /> : null}
           <LaterReceiptField label="Receipt image" ariaLabel="Choose Cash Out receipt image" file={cashOut.receiptFile} keepsReceipt={cashOutKeepsReceipt} onChange={(file) => setCashOut((current) => ({ ...current, receiptFile: file }))} onProblem={showError} />
@@ -3360,7 +3389,7 @@ export function FinanceRevisedWorkspace({
         </form>
       </Modal> : null}
 
-      {dialog === "pay_box_maker" && canOperate ? <Modal wide title="Pay Box Maker" detail="Select complete submitted payment forms from one project. The transaction date is always today." close={() => setDialog(null)}>
+      {dialog === "pay_box_maker" && canOperate ? <Modal wide title="Box Maker Payroll" detail="Select complete submitted payment forms from one project. The transaction date is always today." close={() => setDialog(null)}>
         {renderPayBoxMaker()}
       </Modal> : null}
 
@@ -3431,18 +3460,19 @@ export function FinanceRevisedWorkspace({
 
       {dialog === "record" ? <Modal title="Record Transaction" close={() => setDialog(null)} dismissible>
         <ChoiceList choices={[
-          { label: "Client Payment", detail: "Record a payment received for a project", onClick: () => setDialog("cash_in") },
-          { label: "Expense Payment", detail: "Pay from project funds or the Daily Fund", onClick: openCashOut },
-          { label: "Box Maker Payment", waiting: boxMakerPaymentFormGroups.length, detail: boxMakerPaymentFormGroups.length ? `${boxMakerPaymentFormGroups.length} payment ${boxMakerPaymentFormGroups.length === 1 ? "form" : "forms"} ready for payment` : "No payment forms are waiting", onClick: openPayBoxMaker },
-          { label: "Project Support Return", waiting: repayableRequests?.length, detail: "Return support from a completed project to Working", onClick: () => void openReturnSupport() },
-          { label: "Daily Fund Return", detail: "Return unused daily funds to Working", disabled: numberValue(dailySnapshot, "daily_fund_balance") <= 0, onClick: () => { setDialog(null); setDailyFundReturnRequest({}); setDailyFundReturnAmount(String(numberValue(dailySnapshot, "daily_fund_balance"))); } },
+          { label: "Cash In", detail: "Record a payment received for a project", onClick: () => setDialog("cash_in") },
+          { label: "Cash Out", detail: "Pay from the Project Fund or Daily Fund", onClick: openCashOut },
+          { label: "Purchase Request", waiting: purchasesToCashOut, detail: purchasesToCashOut ? `${purchasesToCashOut} ${purchasesToCashOut === 1 ? "request" : "requests"} from Production to cash out` : "No purchase requests are waiting", onClick: () => setDialog("purchase_requests") },
+          { label: "Box Maker Payroll", waiting: boxMakerPaymentFormGroups.length, detail: boxMakerPaymentFormGroups.length ? `${boxMakerPaymentFormGroups.length} payment ${boxMakerPaymentFormGroups.length === 1 ? "form" : "forms"} ready for payment` : "No payment forms are waiting", onClick: openPayBoxMaker },
+          { label: "Working Funds Repayment", waiting: repayableRequests?.length, detail: "Borrowed money from working funds", onClick: () => void openReturnSupport() },
+          { label: "Daily Funds Return", detail: "Return unused daily funds to working funds", disabled: numberValue(dailySnapshot, "daily_fund_balance") <= 0, onClick: openDailyFundReturn },
         ]} />
       </Modal> : null}
 
-      {dialog === "request" ? <Modal title="What do you need?" close={() => setDialog(null)} dismissible>
+      {dialog === "request" ? <Modal title="Request Fund" close={() => setDialog(null)} dismissible>
         <ChoiceList choices={[
-          { label: "Daily Fund refill", detail: "For everyday expenses and Box Makers", onClick: () => setDialog("daily_request") },
-          { label: "Project support", detail: "A project is short of money", onClick: () => openForm("request-working-funds") },
+          { label: "Daily Fund Request", detail: "For everyday expenses and Box Makers", onClick: () => setDialog("daily_request") },
+          { label: "Project Fund Request", detail: "A project is short of money", onClick: () => openForm("request-working-funds") },
         ]} />
       </Modal> : null}
 
@@ -3455,14 +3485,24 @@ export function FinanceRevisedWorkspace({
         ]} />
       </Modal> : null}
 
-      {dialog === "return_support" ? <Modal title="Return project support" detail="Only finished projects with client money can return support." close={() => setDialog(null)} dismissible>
+      {dialog === "purchase_requests" ? <Modal title="Cash out a purchase request" detail="Open a request to check its items, then cash it out or return it." close={() => setDialog(null)} dismissible>
+        {!purchaseList.data ? purchaseList.error ? <LoadFailed retry={purchaseList.reload} /> : <LoadingState variant="section" label="Loading purchase requests..." /> : waitingPurchases.length ? (
+          <ChoiceList choices={waitingPurchases.map((request) => ({
+            label: `${request.request_no} · ${amount(request.total_amount)}`,
+            detail: [request.project_name, request.supplier_name, dateLabel(request.created_at)].join(" · "),
+            onClick: () => { setDialog(null); openPurchase(request.id); },
+          }))} />
+        ) : <EmptyState>No purchase requests are waiting for Finance.</EmptyState>}
+      </Modal> : null}
+
+      {dialog === "return_support" ? <Modal title="Working Funds Repayment" detail="Only finished projects with client money can repay working funds." close={() => setDialog(null)} dismissible>
         {repayableRequests === null ? <LoadingState variant="section" label="Loading projects..." /> : repayableRequests.length ? (
           <ChoiceList choices={repayableRequests.map((request) => ({
             label: textValue(request, "project_name", "Project"),
-            detail: `${amount(request.outstanding_amount)} to return · ${textValue(request, "purpose")}`,
+            detail: `${amount(request.outstanding_amount)} to repay · ${textValue(request, "purpose")}`,
             onClick: () => startRepayment(request),
           }))} />
-        ) : <EmptyState>No finished project has support to return.</EmptyState>}
+        ) : <EmptyState>No finished project has working funds to repay.</EmptyState>}
       </Modal> : null}
 
       {fundMove ? <Modal title={fundMove.title} close={() => setDialog(null)}>
@@ -3475,25 +3515,26 @@ export function FinanceRevisedWorkspace({
         </form>
       </Modal> : null}
 
-      {dialog === "daily_request" ? <Modal title="Request Daily Fund" detail="Request a non-project expense budget. GM approval transfers the approved amount from Working Funds into Daily Fund." close={() => setDialog(null)}>
+      {dialog === "daily_request" ? <Modal title="Daily Fund Request" detail="Request a non-project expense budget. GM approval transfers the approved amount from Working Funds into Daily Fund." close={() => setDialog(null)}>
         <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={submitDailyFundRequest}>
           <Field label="Requested amount" value={dailyFundForm.amount} onChange={(value) => setDailyFundForm((current) => ({ ...current, amount: value }))} type="number" min="0.01" step="0.01" required />
           <Field label="Fund date" value={dailyFundForm.date} onChange={(value) => setDailyFundForm((current) => ({ ...current, date: value }))} type="date" required />
           <div className="sm:col-span-2"><Field label="Purpose" value={dailyFundForm.purpose} onChange={(value) => setDailyFundForm((current) => ({ ...current, purpose: value }))} placeholder="Daily office and operating expenses" required /></div>
           <div className="sm:col-span-2"><TextArea label="Note" value={dailyFundForm.note} onChange={(value) => setDailyFundForm((current) => ({ ...current, note: value }))} placeholder="Optional breakdown or context for the GM" /></div>
-          <div className="flex justify-end gap-2 sm:col-span-2"><ModalCancel /><button type="submit" className="button-primary" disabled={saving}><Send size={14} className="button-icon" aria-hidden="true" />Submit Daily Fund request</button></div>
+          <div className="flex justify-end gap-2 sm:col-span-2"><ModalCancel /><button type="submit" className="button-primary" disabled={saving}><Send size={14} className="button-icon" aria-hidden="true" />Submit Daily Fund Request</button></div>
         </form>
       </Modal> : null}
 
-      {dailyFundReturnRequest ? <Modal title="Return Daily Fund" detail="Return a chosen amount from the shared Daily Fund pool to Working Funds after GM approval." close={() => setDailyFundReturnRequest(null)}>
+      {dailyFundReturnRequest ? <Modal title="Daily Funds Return" detail="Return unused daily funds to working funds after GM approval." close={() => setDailyFundReturnRequest(null)}>
         <form className="space-y-4" onSubmit={submitDailyFundReturn}>
           <div className="grid gap-3 sm:grid-cols-2"><Metric label="Available Daily Fund" value={amount(dailySnapshot?.daily_fund_balance)} tone="warning" /><Field label="Return amount" value={dailyFundReturnAmount} onChange={setDailyFundReturnAmount} type="number" min="0.01" max={String(numberValue(dailySnapshot, "daily_fund_balance"))} step="0.01" required /></div>
+          <LaterReceiptField label="Upload Receipt (optional)" ariaLabel="Choose Daily Funds Return receipt image" file={returnReceiptFile} hint="You can add this later." onChange={setReturnReceiptFile} onProblem={showError} />
           <div className="flex justify-end gap-2"><ModalCancel /><button type="submit" className="button-primary" disabled={saving}><Send size={14} className="button-icon" aria-hidden="true" />Submit return</button></div>
         </form>
       </Modal> : null}
 
       {selectedRequest ? (
-        <Modal title="Working Fund request" close={() => setSelectedRequest(null)} dismissible>
+        <Modal title="Project Fund Request" close={() => setSelectedRequest(null)} dismissible>
           <div className="space-y-4">
             <FinanceFacts items={[
               ["Status", <FinanceStatus key="status" status={selectedRequest.status} />],
@@ -3514,7 +3555,7 @@ export function FinanceRevisedWorkspace({
       ) : null}
 
       {reviewRequest ? (
-        <Modal title="Review Working Fund request" close={() => setReviewRequest(null)}>
+        <Modal title="Review Project Fund Request" close={() => setReviewRequest(null)}>
           <div className="space-y-4">
             <FinanceFacts items={[
               ["Project", compactDescription(reviewRequest.project_name, reviewRequest.client_name, reviewRequest.company_name)],
@@ -3533,7 +3574,7 @@ export function FinanceRevisedWorkspace({
       ) : null}
 
       {reviewDailyFundRequest ? (
-        <Modal title="Review Daily Fund request" close={() => setReviewDailyFundRequest(null)}>
+        <Modal title="Review Daily Fund Request" close={() => setReviewDailyFundRequest(null)}>
           <div className="space-y-4">
             <FinanceFacts items={[
               ["Purpose", textValue(reviewDailyFundRequest, "purpose")],
@@ -3553,6 +3594,7 @@ export function FinanceRevisedWorkspace({
 
       {reviewTransaction ? <Modal title={"Review " + transactionLabel(reviewTransaction)} close={() => setReviewTransaction(null)}>
         <div className="space-y-4">
+          <TransactionHeadline row={reviewTransaction} view={transactionView} reviewing />
           <FinanceFacts items={transactionFacts(reviewTransaction)} />
           <NoteBlock label="Note" value={reviewTransaction.note} />
           <BalancePreview {...transactionImpact(reviewTransaction)} />
@@ -3563,7 +3605,7 @@ export function FinanceRevisedWorkspace({
         </div>
       </Modal> : null}
 
-      {selectedDailyHistoryRequest ? <Modal title="Daily Fund request" close={() => setSelectedDailyHistoryRequest(null)} dismissible>
+      {selectedDailyHistoryRequest ? <Modal title="Daily Fund Request" close={() => setSelectedDailyHistoryRequest(null)} dismissible>
         <div className="space-y-4">
           <FinanceFacts items={[
             ["Status", <FinanceStatus key="status" status={selectedDailyHistoryRequest.status} />],
@@ -3581,14 +3623,14 @@ export function FinanceRevisedWorkspace({
         </div>
       </Modal> : null}
 
-      {repaymentRequest ? <Modal title="Return Working Funds" detail="Only completed projects can return approved support. The repayment is an internal project-to-Working-Funds transfer." close={() => setRepaymentRequest(null)}>
-        <form className="space-y-4" onSubmit={submitRepayment}><div className="grid gap-3 sm:grid-cols-2"><Metric label="Project" value={textValue(repaymentRequest, "project_name")} /><Field label="Repayment amount" value={repaymentAmount} onChange={setRepaymentAmount} type="number" min="0.01" step="0.01" required /></div><div className="flex justify-end gap-2"><ModalCancel /><button type="submit" className="button-primary" disabled={saving}><Send size={14} className="button-icon" aria-hidden="true" />Submit repayment</button></div></form>
+      {repaymentRequest ? <Modal title="Working Funds Repayment" detail="The project repays the money it borrowed from working funds, after GM approval." close={() => setRepaymentRequest(null)}>
+        <form className="space-y-4" onSubmit={submitRepayment}><div className="grid gap-3 sm:grid-cols-2"><Metric label="Project" value={textValue(repaymentRequest, "project_name")} /><Field label="Repayment amount" value={repaymentAmount} onChange={setRepaymentAmount} type="number" min="0.01" step="0.01" required /></div><LaterReceiptField label="Upload Receipt (optional)" ariaLabel="Choose Working Funds Repayment receipt image" file={returnReceiptFile} hint="You can add this later." onChange={setReturnReceiptFile} onProblem={showError} /><div className="flex justify-end gap-2"><ModalCancel /><button type="submit" className="button-primary" disabled={saving}><Send size={14} className="button-icon" aria-hidden="true" />Submit repayment</button></div></form>
       </Modal> : null}
 
       {selectedTransaction ? <Modal title={transactionLabel(selectedTransaction)} close={() => setSelectedTransaction(null)} dismissible>
         <div className="space-y-4">
+          <TransactionHeadline row={selectedTransaction} view={transactionView} />
           <FinanceFacts items={[
-            ["Status", <EntryStatus key="status" row={selectedTransaction} />],
             ...transactionFacts(selectedTransaction),
             ["Money moves", selectedMovement.sourceAccount + " to " + selectedMovement.destinationAccount],
             ["Reviewed by", textValue(selectedTransaction, "status") === "pending" ? "" : compactDescription(personName(selectedTransaction, "reviewed_by", "approved_by"), dateLabel(selectedTransaction.reviewed_at ?? selectedTransaction.approved_at))],
@@ -3597,10 +3639,10 @@ export function FinanceRevisedWorkspace({
           <NoteBlock label="GM note" value={selectedTransaction.decision_note} />
           <div className="flex flex-wrap justify-end gap-2">
             {textValue(selectedTransaction, "source_purchase_request_id") ? <button type="button" className="button-secondary text-[11px]" onClick={() => openPurchase(textValue(selectedTransaction, "source_purchase_request_id"))}><Eye size={14} className="button-icon" aria-hidden="true" />View purchase request</button> : null}
-            {textValue(selectedTransaction, "working_fund_request_id") ? <button type="button" className="button-secondary text-[11px]" onClick={() => void openLinkedRequest("working", textValue(selectedTransaction, "working_fund_request_id"))}><Eye size={14} className="button-icon" aria-hidden="true" />View Working Fund request</button> : null}
-            {textValue(selectedTransaction, "daily_fund_request_id") ? <button type="button" className="button-secondary text-[11px]" onClick={() => void openLinkedRequest("daily", textValue(selectedTransaction, "daily_fund_request_id"))}><Eye size={14} className="button-icon" aria-hidden="true" />View Daily Fund request</button> : null}
+            {textValue(selectedTransaction, "working_fund_request_id") ? <button type="button" className="button-secondary text-[11px]" onClick={() => void openLinkedRequest("working", textValue(selectedTransaction, "working_fund_request_id"))}><Eye size={14} className="button-icon" aria-hidden="true" />View Project Fund Request</button> : null}
+            {textValue(selectedTransaction, "daily_fund_request_id") ? <button type="button" className="button-secondary text-[11px]" onClick={() => void openLinkedRequest("daily", textValue(selectedTransaction, "daily_fund_request_id"))}><Eye size={14} className="button-icon" aria-hidden="true" />View Daily Fund Request</button> : null}
             {textValue(selectedTransaction, "receipt_storage_path") ? <button type="button" className="button-secondary inline-flex items-center gap-1.5 text-[11px]" onClick={() => void openReceipt(textValue(selectedTransaction, "receipt_storage_path"))}><ReceiptText size={13} /> View receipt</button> : null}
-            {canOperate && (missingReceipt(selectedTransaction) || (textValue(selectedTransaction, "status") === "pending" && textValue(selectedTransaction, "receipt_storage_path"))) ? <button type="button" className="button-secondary text-[11px]" onClick={() => openReceiptForm(selectedTransaction)}><ReceiptText size={14} className="button-icon" aria-hidden="true" />{missingReceipt(selectedTransaction) ? "Add receipt" : "Replace receipt"}</button> : null}
+            {canOperate && (canAddReceipt(selectedTransaction) || (textValue(selectedTransaction, "status") === "pending" && textValue(selectedTransaction, "receipt_storage_path"))) ? <button type="button" className="button-secondary text-[11px]" onClick={() => openReceiptForm(selectedTransaction)}><ReceiptText size={14} className="button-icon" aria-hidden="true" />{canAddReceipt(selectedTransaction) ? "Add receipt" : "Replace receipt"}</button> : null}
             {cancelButton("transaction", selectedTransaction)}
             {gm && textValue(selectedTransaction, "status") === "approved" && textValue(selectedTransaction, "transaction_kind") !== "adjustment" && !textValue(selectedTransaction, "source_production_cash_advance_id") ? <button type="button" className="button-danger text-[11px]" onClick={() => { setVoidTransaction(selectedTransaction); setVoidReason(""); setSelectedTransaction(null); }}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Reverse posted transaction</button> : null}
           </div>
@@ -3671,37 +3713,37 @@ function CostingTable({ groups, total }: { groups: CostingGroup[]; total: number
 }
 
 const historyTypeOptions = [
-  { value: "project_cash_in", label: "Client payment" },
-  { value: "project_cash_out", label: "Project expense" },
+  { value: "project_cash_in", label: "Cash In" },
+  { value: "project_cash_out", label: "Cash Out (Project Fund)" },
   { value: "project_cash_out_return", label: "Purchase money returned" },
-  { value: "operating_cash_out", label: "Daily expense" },
+  { value: "operating_cash_out", label: "Cash Out (Daily Fund)" },
   { value: "commission_payout", label: "Commission payout" },
   { value: "capital_contribution", label: "Money added to Capital" },
   { value: "capital_to_working", label: "Capital to Working" },
   { value: "working_to_capital", label: "Working to Capital" },
-  { value: "working_fund_support", label: "Project support" },
-  { value: "working_fund_repayment", label: "Support returned" },
-  { value: "daily_fund_allocation", label: "Daily Fund refill" },
-  { value: "daily_fund_return", label: "Daily Fund return" },
+  { value: "working_fund_support", label: "Project Fund Request (released)" },
+  { value: "working_fund_repayment", label: "Working Funds Repayment" },
+  { value: "daily_fund_allocation", label: "Daily Fund Request (released)" },
+  { value: "daily_fund_return", label: "Daily Funds Return" },
   { value: "adjustment", label: "Reversal" },
-  { value: "working_fund_request", label: "Working Fund request" },
-  { value: "daily_fund_request", label: "Daily Fund request" },
+  { value: "working_fund_request", label: "Project Fund Request" },
+  { value: "daily_fund_request", label: "Daily Fund Request" },
 ];
 
 const totalsNote = "Totals count approved entries only. A reversed entry and its reversal cancel out.";
 
 /** Reversals and fund moves only have a system category, which their name already says. */
-const entryCategory = (row: Row) => textValue(row, "transaction_kind") !== "adjustment" && belongsToView(row, "cash") ? textValue(row, "category") : "";
+const entryCategory = (row: Row) => textValue(row, "transaction_kind") !== "adjustment" && belongsToView(row, "cash") ? shownCategory(row) : "";
 
 /** Amounts that do not count in the totals are shown lighter. */
 const entryAmount = (row: Row, value: number) =>
   value ? <span className={movesLedger(row) ? undefined : "text-[var(--color-text-secondary)]"}>{amount(value)}</span> : null;
 
 /** Green with a plus is money in, red with a minus is money out. A move between funds has neither, and an entry that is not posted is gray. */
-function MovementAmount({ row, in: moneyIn, out: moneyOut, transfer }: { row: Row; in: number; out: number; transfer: number }) {
-  if (transfer) return <>{entryAmount(row, Math.abs(transfer))}</>;
+function MovementAmount({ row, in: moneyIn, out: moneyOut, transfer, reviewing = false }: { row: Row; in: number; out: number; transfer: number; reviewing?: boolean }) {
+  if (transfer) return <>{reviewing ? amount(Math.abs(transfer)) : entryAmount(row, Math.abs(transfer))}</>;
   const change = moneyIn - moneyOut;
-  const tone = !movesLedger(row) ? "text-[var(--color-text-secondary)]" : "font-semibold " + (change > 0 ? "text-[var(--color-success-text)]" : "text-[var(--color-danger-text)]");
+  const tone = !reviewing && !movesLedger(row) ? "text-[var(--color-text-secondary)]" : "font-semibold " + (change > 0 ? "text-[var(--color-success-text)]" : "text-[var(--color-danger-text)]");
   return <span className={tone}>{change > 0 ? "+" : "−"}{amount(Math.abs(change))}</span>;
 }
 
@@ -3711,6 +3753,18 @@ function EntryStatus({ row }: { row: Row }) {
       <FinanceStatus status={entryStatus(row)} />
       {missingReceipt(row) ? <span className="mt-1 block text-[11px] text-[var(--color-warning-text)]">No receipt yet</span> : null}
     </>
+  );
+}
+
+/** The top of an entry's details: a large amount, with the status on the right. A review keeps the colors, as every entry in it is pending. */
+function TransactionHeadline({ row, view, reviewing = false }: { row: Row; view: LedgerView; reviewing?: boolean }) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      <p className="min-w-0 break-words text-[24px] font-semibold leading-tight tracking-tight tabular-nums text-[var(--color-text-primary)]">
+        <MovementAmount row={row} {...entryMovement(row, view)} reviewing={reviewing} />
+      </p>
+      {reviewing ? null : <div className="sm:text-right"><EntryStatus row={row} /></div>}
+    </div>
   );
 }
 
@@ -3863,8 +3917,8 @@ function ActivityTable({
   /** Set on the Funds page: the fund's balance at the start, at the end, and after each entry. */
   fund?: { balances: ReturnType<typeof fundRunningBalances>; startLabel: string; endLabel: string };
   canApprove: boolean;
-  onOpen: (transaction: Row) => void;
-  onReview: (transaction: Row) => void;
+  onOpen: (transaction: Row, view: LedgerView) => void;
+  onReview: (transaction: Row, view: LedgerView) => void;
   onRevise?: (transaction: Row) => void;
   onAddReceipt?: (transaction: Row) => void;
 }) {
@@ -3913,8 +3967,8 @@ function ActivityTable({
         ]}
         actions={(transaction) => (
           <>
-            <RowButton label="Open" onClick={() => onOpen(transaction)} />
-            {canApprove && textValue(transaction, "status") === "pending" ? <RowButton primary label="Review" onClick={() => onReview(transaction)} /> : null}
+            <RowButton label="Open" onClick={() => onOpen(transaction, view)} />
+            {canApprove && textValue(transaction, "status") === "pending" ? <RowButton primary label="Review" onClick={() => onReview(transaction, view)} /> : null}
             {onRevise && textValue(transaction, "status") === "revision_requested" && canRequestTransactionRevision(transaction) ? <RowButton primary label="Correct & resubmit" onClick={() => onRevise(transaction)} /> : null}
             {onAddReceipt && missingReceipt(transaction) ? <RowButton label="Add receipt" onClick={() => onAddReceipt(transaction)} /> : null}
           </>

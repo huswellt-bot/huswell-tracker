@@ -30369,9 +30369,9 @@ export function HuswellWorkspace({
     icon: typeof LayoutDashboard;
     badge?: number;
   }[] = [
-    { view: "Finance Overview", icon: Wallet, badge: sidebarBadge("box_maker_payments") },
+    { view: "Finance Overview", icon: Wallet, badge: (sidebarBadge("box_maker_payments") ?? 0) + purchaseCounts.finance || undefined },
     { view: "Finance Monitoring", icon: CalendarDays },
-    { view: "Finance Requests", icon: FileText, badge: purchaseCounts.finance || undefined },
+    { view: "Finance Requests", icon: FileText },
     { view: "Finance Commissions", icon: PhilippinePeso },
     { view: "Finance Transactions History", icon: ClipboardList },
   ];
@@ -30669,12 +30669,12 @@ export function HuswellWorkspace({
       detail: "Finance accounts are no longer used in the revised project-ledger flow.",
     },
     "Finance Budget": {
-      title: "Working Fund Requests",
+      title: "Project Fund Requests",
       detail: "Request itemized temporary Working Fund support for a selected project.",
     },
     "Finance Requests": {
       title: "Requests",
-      detail: "Request money and follow what is waiting, returned, or done.",
+      detail: "Request funds and follow what is waiting, returned, or done.",
     },
     "Finance Commissions": {
       title: "Commissions",
@@ -31188,7 +31188,7 @@ export function HuswellWorkspace({
               : view === "Finance Accounts"
                 ? "Accounting & Finance"
               : view === "Finance Budget"
-                ? "Working Fund requests"
+                ? "Project Fund Requests"
               : view === "Finance Supplier Costing"
                 ? "Project Monitoring"
               : view === "Finance Payables"

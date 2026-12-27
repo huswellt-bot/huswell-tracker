@@ -167,7 +167,7 @@ test("Finance pages warn before losing entries and only Accounting can use the f
 });
 
 test("Pay Box Maker is a popup for Accounting, and its old address opens Funds", () => {
-  assert.match(finance, /dialog === "pay_box_maker" && canOperate \? <Modal wide title="Pay Box Maker"/);
+  assert.match(finance, /dialog === "pay_box_maker" && canOperate \? <Modal wide title="Box Maker Payroll"/);
   assert.ok(
     finance.indexOf('dialog === "pay_box_maker" && canOperate') < finance.indexOf("{paymentFormToReturn ? <Modal"),
     "Return for revision opens on top of Pay Box Maker",

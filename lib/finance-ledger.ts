@@ -116,6 +116,13 @@ export const missingReceipt = (row: Row) =>
   && ["pending", "approved"].includes(String(row.status))
   && !row.receipt_storage_path;
 
+/** Repayments and returns move money between funds, so their receipt is optional and never shown as missing. */
+export const canAddReceipt = (row: Row) =>
+  missingReceipt(row)
+  || (["working_fund_repayment", "daily_fund_return"].includes(String(row.transaction_kind))
+    && ["pending", "approved"].includes(String(row.status))
+    && !row.receipt_storage_path);
+
 /** A returned entry that was resubmitted is done, and a cancelled one was not rejected. */
 export const entryStatus = (row: Row) => {
   if (row.status === "revision_requested" && row.has_active_revision_child === true) return "corrected";

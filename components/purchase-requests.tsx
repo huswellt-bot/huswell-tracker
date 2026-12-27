@@ -2,7 +2,7 @@
 
 import { ArrowUpFromLine, Ban, Check, Pencil, Plus, ReceiptText, RotateCcw, Save, Send, Trash2, Undo2, Wallet, XCircle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { FinanceFacts, FinanceStatus, FinanceTable, FinanceTotals } from "@/components/finance-table";
+import { FinanceFacts, FinanceStatus, FinanceTable } from "@/components/finance-table";
 import { amount, BalancePreview, dateLabel, EmptyState, EntryDescription, Field, Modal, ModalCancel, NoteBlock, Panel, RowButton, TextArea } from "@/components/finance-ui";
 import { FileUploadControl } from "@/components/ui/file-upload-control";
 import { LoadingState } from "@/components/ui/loading-state";
@@ -14,11 +14,11 @@ import { isReceiptFile, openFinanceReceipt, receiptProblem, uploadFinanceReceipt
 import { friendlyMessage } from "@/lib/friendly-message";
 import { formatProjectOptionLabel } from "@/lib/project-option-label";
 import {
-  availableToBuy, budgetFilters, budgetStatus, draftProblem, eventLabel, filterMaterials, filterProjects, filterRequests,
-  goesOverCosting, itemNotFullyBought, leftoverReasons, lineTotal, materialFilters, materialStatus, needsAction,
-  purchaseStatus, requestFilters, startingLine,
+  availableToBuy, budgetFilters, budgetStatus, draftProblem, earlierAmount, eventLabel, filterMaterials, filterProjects, filterRequests,
+  goesOverQuotation, isEarlierItem, itemNotFullyBought, leftoverReasons, lineTotal, materialFilters, materialStatus, needsAction,
+  purchaseStatus, requestFilters, spendingSummary, startingLine,
   type BudgetFilter, type DraftExtra, type DraftLine, type LeftoverReason, type MaterialFilter, type PurchaseMaterial,
-  type PurchaseProject, type PurchaseProjectDetails, type PurchaseRequestDetails, type PurchaseRequestRow, type RequestFilter,
+  type ProductCostLine, type PurchaseProject, type PurchaseProjectDetails, type PurchaseRequestDetails, type PurchaseRequestRow, type RequestFilter,
 } from "@/lib/purchase-requests";
 import { createClient } from "@/lib/supabase/client";
 import { purchaseFormPath, purchaseProjectPath, purchaseRecord, purchaseRequestPath } from "@/lib/workspace-pages";
@@ -112,31 +112,54 @@ export function BudgetStatus({ project }: { project: PurchaseProject }) {
   return <FinanceStatus {...budgetStatus(project, amount)} />;
 }
 
-/** The limit, what was spent against it, and what is left. */
+const spendingTone = {
+  good: "text-[var(--color-success-text)]",
+  bad: "text-[var(--color-danger-text)]",
+  neutral: "text-[var(--color-text-primary)]",
+};
+
+/** What is left of the limit first, then how it was spent. */
 export function PurchaseSummary({ project }: { project: PurchaseProject }) {
+  const summary = spendingSummary(project, amount);
   return (
-    <div className="overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]">
-      <div className="flex flex-wrap items-center gap-2 px-4 pt-3 sm:px-5">
-        <h3 className="text-[13px] font-semibold text-[var(--color-text-primary)]">Spending</h3>
-        <BudgetStatus project={project} />
-        {project.not_final ? <FinanceStatus status="pending" label="Not final yet" /> : null}
-        {project.may_be_incomplete ? <FinanceStatus status="neutral" label="May be incomplete" /> : null}
-      </div>
-      <FinanceTotals
-        items={[
-          { label: "Spending limit (total direct cost)", value: amount(project.spending_limit) },
-          { label: "Spent", value: amount(project.spent) },
-          { label: "Pending", value: amount(project.pending) },
-          { label: "Left to spend", value: amount(project.remaining), className: project.remaining < 0 ? "text-[var(--color-danger-text)]" : "text-[var(--color-success-text)]" },
-        ]}
-        note={`Spent: purchases ${amount(project.purchases_spent)} · Box Maker labor ${amount(project.labor_spent)} · other project cash-outs ${amount(project.other_spent)}.`}
-      />
-      {project.not_final || project.may_be_incomplete ? (
-        <p className="px-4 py-2 text-[11px] text-[var(--color-text-secondary)] sm:px-5">
-          {[project.not_final && "Payments are still pending or Box Maker labor is not fully paid.", project.may_be_incomplete && "This project started before Purchase Requests, so earlier spending may not be recorded."].filter(Boolean).join(" ")}
-        </p>
-      ) : null}
-    </div>
+    <section aria-label="Spending" className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 text-[12px] text-[var(--color-text-secondary)] sm:px-5">
+      <h3 className="text-[13px] font-semibold text-[var(--color-text-primary)]">Spending</h3>
+      <p className={"mt-1 font-semibold " + spendingTone[summary.tone]}><span className="text-[17px] tabular-nums">{summary.value}</span>{summary.label ? ` ${summary.label}` : ""}</p>
+      <p className="mt-0.5 tabular-nums">{summary.detail}</p>
+      {summary.breakdown ? <p className="mt-0.5 tabular-nums">{summary.breakdown}</p> : null}
+      {summary.notes.length ? <p className="mt-2 text-[11px]">{summary.notes.join(" ")}</p> : null}
+    </section>
+  );
+}
+
+/** Where a product's cost comes from. Finance can mark a line as labor. */
+function ProductCosting({ lines, quantity, saving = false, onLabor }: { lines: ProductCostLine[]; quantity: number; saving?: boolean; onLabor?: (key: string, isLabor: boolean) => void }) {
+  if (!lines.length) return <p className="text-[12px] text-[var(--color-text-secondary)]">This product has no costing.</p>;
+  const total = lines.reduce((sum, line) => sum + (line.is_labor ? 0 : line.line_total), 0);
+  return (
+    <section aria-label="Costing" className="text-[12px]">
+      <h3 className="font-semibold text-[var(--color-text-primary)]">What makes up the cost</h3>
+      <ul className="mt-2 divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)]">
+        {lines.map((line) => (
+          <li key={line.item_key} className="space-y-1.5 px-3 py-2.5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="break-words font-medium text-[var(--color-text-primary)]">{line.description}</p>
+                <p className="text-[11px] tabular-nums text-[var(--color-text-secondary)]">{[line.calculation_type === "fixed_amount" ? "Fixed cost" : `${quantityLabel(line, line.quantity)} at ${amount(line.unit_cost)}`, line.is_labor ? "Labor, paid through BM Payroll" : ""].filter(Boolean).join(" · ")}</p>
+              </div>
+              <span className={`shrink-0 tabular-nums ${line.is_labor ? "text-[var(--color-text-secondary)]" : "font-semibold text-[var(--color-text-primary)]"}`}>{amount(line.line_total)}</span>
+            </div>
+            {onLabor ? (
+              <label className="flex w-fit items-center gap-2 text-[11px] text-[var(--color-text-primary)]">
+                <input type="checkbox" className="size-4" checked={line.is_labor} disabled={saving} onChange={(event) => onLabor(line.item_key, event.target.checked)} />
+                This is labor
+              </label>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 flex justify-between gap-3 px-3 font-semibold text-[var(--color-text-primary)]"><span>{lines.some((line) => line.is_labor) ? "Cost without labor" : "Cost"} for {quantityLabel({ calculation_type: "quantity_unit_cost" }, quantity)}</span><span className="tabular-nums">{amount(total)}</span></p>
+    </section>
   );
 }
 
@@ -149,10 +172,10 @@ export function PurchaseMaterials({ details, reload, notify, onOpenRequest }: { 
   const item = details.materials.find((row) => row.item_key === openKey);
   const unexplained = details.can_mark_leftover ? details.materials.filter((row) => itemNotFullyBought(row) && !row.leftover_reason).length : 0;
 
-  const saveNote = async (change: { p_is_labor?: boolean; p_leftover_reason?: LeftoverReason }) => {
+  const saveNote = async (key: string, change: { p_is_labor?: boolean; p_leftover_reason?: LeftoverReason }) => {
     setSaving(true);
     try {
-      const { error } = await client.rpc("set_purchase_item_note", { p_project_fund_id: details.project.project_fund_id, p_item_key: openKey, ...change });
+      const { error } = await client.rpc("set_purchase_item_note", { p_project_fund_id: details.project.project_fund_id, p_item_key: key, ...change });
       if (error) throw new Error(error.message);
       reload();
     } catch (caught) {
@@ -171,33 +194,34 @@ export function PurchaseMaterials({ details, reload, notify, onOpenRequest }: { 
       {rows.length ? (
         <FinanceTable
           key={filter}
-          label="Materials"
+          label="Products"
           rows={rows}
           rowKey={(row) => row.item_key}
           minWidth={960}
           columns={[
-            { label: "Item", card: "title", cell: (row) => <EntryDescription title={row.description} lines={[row.product_description ?? "", row.leftover_reason && itemNotFullyBought(row) ? leftoverReasons[row.leftover_reason] : ""]} /> },
-            { label: "Costed", align: "right", cell: (row) => row.in_costing ? quantityLabel(row, row.costed) : null },
+            { label: "Item", card: "title", cell: (row) => <EntryDescription title={row.description} lines={[row.product_description ?? "", row.earlier_amount ? `${amount(row.earlier_amount)} already requested earlier` : "", row.leftover_reason && itemNotFullyBought(row) ? leftoverReasons[row.leftover_reason] : ""]} /> },
+            { label: "Quantity", align: "right", cell: (row) => row.in_costing ? quantityLabel(row, row.costed) : null },
             { label: "Bought", align: "right", cell: (row) => row.is_labor ? null : quantityLabel(row, row.bought) },
             { label: "Pending", align: "right", cell: (row) => row.pending ? quantityLabel(row, row.pending) : null },
             { label: "Remaining", align: "right", cell: (row) => row.in_costing && !row.is_labor ? <strong>{quantityLabel(row, row.remaining)}</strong> : null },
             { label: "Costed cost", align: "right", cell: (row) => amount(row.costed_total) },
             { label: "Actual cost", align: "right", cell: (row) => row.is_labor ? null : amount(row.bought_cost) },
-            { label: "Difference", align: "right", cell: (row) => row.is_labor || !row.cost_difference ? null : <span className={row.cost_difference > 0 ? "text-[var(--color-danger-text)]" : undefined}>{amount(Math.abs(row.cost_difference))} {row.cost_difference > 0 ? "over" : "not spent"}</span> },
+            { label: "Difference", align: "right", cell: (row) => row.is_labor || row.status === "earlier_request" || !row.cost_difference ? null : <span className={row.cost_difference > 0 ? "text-[var(--color-danger-text)]" : undefined}>{amount(Math.abs(row.cost_difference))} {row.cost_difference > 0 ? "over" : "not spent"}</span> },
             { label: "Status", card: "status", cell: (row) => <FinanceStatus {...materialStatus(row)} /> },
           ]}
           actions={(row) => <RowButton label="Open" onClick={() => setOpenKey(row.item_key)} />}
         />
-      ) : details.materials.length ? <NoMatches clear={() => setFilter("all")} /> : <EmptyState>This quotation has no costing items.</EmptyState>}
+      ) : details.materials.length ? <NoMatches clear={() => setFilter("all")} /> : <EmptyState>This quotation has no products.</EmptyState>}
 
       {item ? (
         <Modal title={item.description} detail={item.product_description ?? undefined} close={() => setOpenKey("")} dismissible>
           <div className="space-y-4">
             <FinanceFacts items={[
               ["Status", <FinanceStatus key="status" {...materialStatus(item)} />],
-              ["Costed", item.in_costing ? (item.calculation_type === "fixed_amount" ? amount(item.costed) : `${quantityLabel(item, item.costed)} at ${amount(item.unit_cost)}`) : "Not in the current costing"],
+              ["In quotation", item.in_costing ? `${quantityLabel(item, item.costed)} at ${amount(item.unit_cost)}` : item.status === "earlier_request" ? "From an earlier request" : "Not in the current quotation"],
+              ...(item.earlier_amount ? [["Requested earlier", amount(item.earlier_amount)] as [string, ReactNode]] : []),
             ]} />
-            {item.is_labor ? <p className="text-[12px] text-[var(--color-text-secondary)]">Labor is paid through BM Payroll, so it cannot be bought here. The spending summary counts it as one total.</p> : null}
+            {item.in_costing ? <ProductCosting lines={item.costing} quantity={item.costed} saving={saving} onLabor={details.can_mark_labor ? (key, isLabor) => void saveNote(key, { p_is_labor: isLabor }) : undefined} /> : null}
             {item.purchases.length ? (
               <ul className="divide-y divide-[var(--color-border)] rounded-lg border border-[var(--color-border)] text-[12px]">
                 {item.purchases.map((purchase) => (
@@ -212,20 +236,14 @@ export function PurchaseMaterials({ details, reload, notify, onOpenRequest }: { 
                   </li>
                 ))}
               </ul>
-            ) : item.is_labor ? null : <p className="text-[12px] text-[var(--color-text-secondary)]">Nothing was requested for this item yet.</p>}
+            ) : item.is_labor ? null : <p className="text-[12px] text-[var(--color-text-secondary)]">Nothing was requested for this yet.</p>}
             {details.can_mark_leftover && itemNotFullyBought(item) ? (
               <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
                 <span>Why was this not fully bought?</span>
-                <select className="input mt-1 w-full" value={item.leftover_reason ?? ""} disabled={saving} onChange={(event) => void saveNote({ p_leftover_reason: event.target.value as LeftoverReason })}>
+                <select className="input mt-1 w-full" value={item.leftover_reason ?? ""} disabled={saving} onChange={(event) => void saveNote(openKey, { p_leftover_reason: event.target.value as LeftoverReason })}>
                   <option value="" disabled>Select a reason</option>
                   {Object.entries(leftoverReasons).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
-              </label>
-            ) : null}
-            {details.can_mark_labor && item.in_costing ? (
-              <label className="flex items-center gap-2 text-[12px] text-[var(--color-text-primary)]">
-                <input type="checkbox" className="size-4" checked={item.is_labor} disabled={saving} onChange={(event) => void saveNote({ p_is_labor: event.target.checked })} />
-                This item is labor
               </label>
             ) : null}
           </div>
@@ -289,7 +307,7 @@ export function FinancePurchaseRequests({ organizationId, onOpen }: { organizati
 type RequestDialog = "cancel" | "return" | "cash_out" | "undo_cash_out" | "receipt" | "leftover" | "reverse" | null;
 
 /** One request as a page. Production, Finance and the GM see the same details and only their own buttons. */
-export function PurchaseRequestPage({ organizationId, requestId, backLabel, onBack, onEdit, onRequestWorkingFunds, onChanged, notify }: {
+export function PurchaseRequestPage({ organizationId, requestId, backLabel, onBack, onEdit, onRequestWorkingFunds, onChanged, notify, cashOutHere = false }: {
   organizationId: string;
   requestId: string;
   backLabel: string;
@@ -298,16 +316,20 @@ export function PurchaseRequestPage({ organizationId, requestId, backLabel, onBa
   onRequestWorkingFunds?: (projectFundId: string, shortage: number) => void;
   onChanged: () => void;
   notify: Notify;
+  /** Finance cashes out and returns only from Record Transaction. Other pages just show the request. */
+  cashOutHere?: boolean;
 }) {
   const client = useMemo(() => createClient(), []);
   const source = usePurchaseData<PurchaseRequestDetails>("get_purchase_request", { p_request_id: requestId });
   const request = source.data;
+  const canCashOut = cashOutHere && Boolean(request?.can_cash_out);
   const categories = usePurchaseData<{ category_id: string; name: string; direction: string }[]>(
     "list_finance_revised_categories",
-    request?.can_cash_out ? { p_organization_id: organizationId } : null,
+    canCashOut ? { p_organization_id: organizationId } : null,
   );
   const expenseCategories = (categories.data ?? []).filter((category) => category.direction === "expense");
   const [dialog, setDialog] = useState<RequestDialog>(null);
+  const [openItemId, setOpenItemId] = useState("");
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState("");
   const [decisionNote, setDecisionNote] = useState("");
@@ -367,7 +389,7 @@ export function PurchaseRequestPage({ organizationId, requestId, backLabel, onBa
     if (!request) return;
     if (dialog === "cancel") void run(() => client.rpc("cancel_purchase_request", { p_request_id: requestId, p_note: note.trim() || null }), "The request was cancelled.");
     else if (dialog === "return") void run(() => client.rpc("return_purchase_request", { p_request_id: requestId, p_note: note.trim() }), "The request was returned to Production.");
-    else if (dialog === "cash_out") void run(() => client.rpc("cashout_purchase_request", { p_request_id: requestId, p_version: request.version, p_category_id: categoryId || null, p_reference_number: reference.trim() || null }), "The cash out was submitted for GM approval.");
+    else if (dialog === "cash_out") void run(() => client.rpc("cashout_purchase_request", { p_request_id: requestId, p_version: request.version, p_category_id: categoryId || null, p_reference_number: reference.trim() || null, p_remark: note.trim() || null }), "The cash out was submitted for GM approval.");
     else if (dialog === "undo_cash_out") void run(() => client.rpc("cancel_finance_revised_entry", { p_kind: "transaction", p_id: request.transaction_id }), "The cash out was cancelled. The request is waiting for Finance again.");
     else if (dialog === "leftover") void run(() => client.rpc("return_purchase_leftover", { p_request_id: requestId, p_amount: Number(returned), p_note: note.trim() }), "The returned money was submitted for GM approval.");
     else if (dialog === "reverse") void run(() => client.rpc("void_finance_revised_transaction", { p_transaction_id: request.transaction_id, p_reason: note.trim() }), "The purchase was reversed and the money returned to the project fund.");
@@ -387,6 +409,7 @@ export function PurchaseRequestPage({ organizationId, requestId, backLabel, onBa
     reverse: { title: "Reverse this purchase?", detail: "An opposite entry returns the money to the project fund, and the items can be requested again.", button: "Reverse purchase", danger: true, ready: Boolean(note.trim()) },
   };
   const shownDialog = dialog ? dialogs[dialog] : null;
+  const openItem = request?.items.find((item) => item.id === openItemId && item.costing);
 
   return (
     <>
@@ -398,12 +421,13 @@ export function PurchaseRequestPage({ organizationId, requestId, backLabel, onBa
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2"><h2 className="text-[17px] font-semibold text-[var(--color-text-primary)]">{details.request_no}</h2><FinanceStatus {...purchaseStatus(details.status)} /></div>
                   <p className="break-words text-[12px] text-[var(--color-text-secondary)]">{[details.project_name, details.quotation_no, details.client_name].filter(Boolean).join(" · ")}</p>
+                  {details.can_cash_out && !canCashOut ? <p className="text-[12px] text-[var(--color-text-secondary)]">To cash out or return this request, open Funds, then Record Transaction.</p> : null}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {details.can_edit && onEdit ? <button type="button" className="button-secondary" onClick={onEdit}><Pencil size={14} className="button-icon" aria-hidden="true" />Edit</button> : null}
                   {details.can_edit ? <button type="button" className="button-secondary" onClick={() => openDialog("cancel")}><Ban size={14} className="button-icon" aria-hidden="true" />Cancel request</button> : null}
-                  {details.can_cash_out ? <button type="button" className="button-secondary" onClick={() => openDialog("return")}><Undo2 size={14} className="button-icon" aria-hidden="true" />Return</button> : null}
-                  {details.can_cash_out ? <button type="button" className="button-primary" onClick={() => openDialog("cash_out")}><ArrowUpFromLine size={14} className="button-icon" aria-hidden="true" />Cash out</button> : null}
+                  {canCashOut ? <button type="button" className="button-secondary" onClick={() => openDialog("return")}><Undo2 size={14} className="button-icon" aria-hidden="true" />Return</button> : null}
+                  {canCashOut ? <button type="button" className="button-primary" onClick={() => openDialog("cash_out")}><ArrowUpFromLine size={14} className="button-icon" aria-hidden="true" />Cash out</button> : null}
                   {details.can_undo_cash_out ? <button type="button" className="button-secondary" onClick={() => openDialog("undo_cash_out")}><Ban size={14} className="button-icon" aria-hidden="true" />Cancel cash out</button> : null}
                   {details.receipt_storage_path ? <button type="button" className="button-secondary" onClick={() => void openFinanceReceipt(client, details.receipt_storage_path ?? "").catch((caught) => notify(errorText(caught), "error"))}><ReceiptText size={14} className="button-icon" aria-hidden="true" />View receipt</button> : null}
                   {details.can_add_receipt ? <button type="button" className="button-primary" onClick={() => openDialog("receipt")}><ReceiptText size={14} className="button-icon" aria-hidden="true" />Add receipt</button> : null}
@@ -430,12 +454,13 @@ export function PurchaseRequestPage({ organizationId, requestId, backLabel, onBa
                   rowKey={(item) => item.id}
                   pageSize={200}
                   columns={[
-                    { label: "Item", card: "title", cell: (item) => <EntryDescription title={item.description} lines={[item.product_description ?? "", item.in_costing ? "" : "Not in costing", item.reason ? `Reason: ${item.reason}` : ""]} /> },
+                    { label: "Item", card: "title", cell: (item) => <EntryDescription title={item.description} lines={[item.product_description ?? "", item.in_costing ? "" : "Not in quotation", item.reason ? `Reason: ${item.reason}` : ""]} /> },
                     { label: "Quantity", align: "right", cell: (item) => item.calculation_type === "fixed_amount" ? "Fixed cost" : quantityLabel(item, item.quantity) },
                     { label: "Costing price", align: "right", cell: (item) => item.in_costing ? amount(item.costed_unit_cost) : null },
                     { label: "Actual price", align: "right", cell: (item) => <span className={item.calculation_type !== "fixed_amount" && item.in_costing && item.unit_price > item.costed_unit_cost ? "font-semibold text-[var(--color-danger-text)]" : undefined}>{amount(item.unit_price)}</span> },
                     { label: "Total", align: "right", cell: (item) => <strong>{amount(item.line_total)}</strong> },
                   ]}
+                  actions={details.items.some((item) => item.costing) ? (item) => item.costing ? <RowButton label="View cost" onClick={() => setOpenItemId(item.id)} /> : null : undefined}
                 />
                 <p className="flex justify-end gap-4 border-t border-[var(--color-border)] px-4 py-3 text-[13px] font-semibold text-[var(--color-text-primary)]"><span>Total</span><span className="tabular-nums">{amount(details.total_amount)}</span></p>
               </div>
@@ -470,6 +495,12 @@ export function PurchaseRequestPage({ organizationId, requestId, backLabel, onBa
         </Loaded>
       </RecordPage>
 
+      {openItem?.costing ? (
+        <Modal title={openItem.description} detail="From the quotation's current costing." close={() => setOpenItemId("")} dismissible>
+          <ProductCosting lines={openItem.costing} quantity={openItem.costed_quantity} />
+        </Modal>
+      ) : null}
+
       {request && dialog && shownDialog ? (
         <Modal title={shownDialog.title} detail={shownDialog.detail} close={() => setDialog(null)}>
           <form className="space-y-4" onSubmit={submitDialog}>
@@ -478,7 +509,7 @@ export function PurchaseRequestPage({ organizationId, requestId, backLabel, onBa
                 <FinanceFacts items={[["Request", request.request_no], ["Supplier", request.supplier_name], ["Project", request.project_name], ["Amount", amount(request.total_amount)]]} />
                 {request.project.remaining < 0 ? <Warning>With this request, the project is {amount(-request.project.remaining)} over its spending limit. You can continue. The GM will see this.</Warning> : null}
                 <BalancePreview currentLabel="Project balance now" current={balance} afterLabel="After approval" after={balance - request.total_amount} />
-                {shortage > 0 && onRequestWorkingFunds ? <button type="button" className="button-secondary" onClick={() => onRequestWorkingFunds(request.project_fund_id, shortage)}><Wallet size={14} className="button-icon" aria-hidden="true" />Request Working Funds</button> : null}
+                {shortage > 0 && onRequestWorkingFunds ? <button type="button" className="button-secondary" onClick={() => onRequestWorkingFunds(request.project_fund_id, shortage)}><Wallet size={14} className="button-icon" aria-hidden="true" />Request Project Fund</button> : null}
                 <label className="block text-[11px] font-medium text-[var(--color-text-primary)]">
                   <span>Category<RequiredMark /></span>
                   <select className="input mt-1 w-full" required value={categoryId} onChange={(event) => setChosenCategory(event.target.value)}>
@@ -487,6 +518,7 @@ export function PurchaseRequestPage({ organizationId, requestId, backLabel, onBa
                   </select>
                 </label>
                 <Field label="Reference" value={reference} onChange={setReference} maxLength={160} placeholder={`Voucher number (optional, ${request.request_no} is used if empty)`} />
+                <TextArea label="Remark" value={note} onChange={setNote} maxLength={2000} placeholder="Optional. The GM and Production can read this" />
               </>
             ) : null}
             {dialog === "leftover" ? <Field label="Returned amount" type="number" min="0.01" max={String(returnable)} step="0.01" value={returned} onChange={setReturned} required /> : null}
@@ -512,6 +544,10 @@ export function PurchaseRequestPage({ organizationId, requestId, backLabel, onBa
     </>
   );
 }
+
+/** Checkbox, description, quantity, cost and amount, in the quotation's order. */
+const productRow = "grid-cols-[auto_1fr_1fr_1fr] gap-x-3 gap-y-2 sm:grid-cols-[1rem_minmax(0,1fr)_110px_130px_120px]";
+const productInput = "input mt-0 w-full text-right tabular-nums";
 
 function PurchaseRequestFields({ organizationId, details, original, children, onSaved, notify }: {
   organizationId: string;
@@ -539,9 +575,10 @@ function PurchaseRequestFields({ organizationId, details, original, children, on
 
   const costing = details.materials.filter((item) => item.in_costing);
   const dropped = (original?.items ?? []).filter((item) => item.in_costing && !costing.some((row) => row.item_key === item.item_key));
+  const fromCostingLines = dropped.some(isEarlierItem);
   const selected = costing.filter((item) => lines[item.item_key] && !item.is_labor)
     .map((item) => ({ item, line: lines[item.item_key], available: availableToBuy(item, originalItem(item.item_key)) }));
-  const total = Math.round((selected.reduce((sum, { item, line }) => sum + lineTotal(line, item.calculation_type === "fixed_amount"), 0)
+  const total = Math.round((selected.reduce((sum, { line }) => sum + lineTotal(line), 0)
     + extras.reduce((sum, extra) => sum + lineTotal(extra), 0)) * 100) / 100;
   const leftBefore = details.project.remaining + (original?.total_amount ?? 0);
   const leftAfter = Math.round((leftBefore - total) * 100) / 100;
@@ -569,7 +606,7 @@ function PurchaseRequestFields({ organizationId, details, original, children, on
         p_project_fund_id: details.project.project_fund_id,
         p_supplier_name: supplier.trim(),
         p_items: [
-          ...selected.map(({ item, line }) => ({ item_key: item.item_key, quantity: item.calculation_type === "fixed_amount" ? 1 : Number(line.quantity), unit_price: Number(line.price), reason: line.reason.trim() || null })),
+          ...selected.map(({ item, line }) => ({ item_key: item.item_key, quantity: Number(line.quantity), unit_price: Number(line.price), reason: line.reason.trim() || null })),
           ...extras.map((extra) => ({ item_key: null, description: extra.description.trim(), quantity: Number(extra.quantity), unit_price: Number(extra.price), reason: extra.reason.trim() })),
         ],
         p_note: note.trim() || null,
@@ -585,65 +622,66 @@ function PurchaseRequestFields({ organizationId, details, original, children, on
     }
   };
 
-  const products = [...new Set(costing.map((item) => item.product_description ?? "Items"))];
   const numberInput = "input mt-1 w-full text-right tabular-nums";
   return (
     <>
       <form onSubmit={submit} noValidate>
         <div className="space-y-5 p-4 sm:p-5">
           {children}
-          {dropped.length ? <Warning>The quotation was revised. These items are no longer in the costing and were taken out: {dropped.map((item) => item.description).join(", ")}.</Warning> : null}
-          {products.map((product) => (
-            <fieldset key={product} className="overflow-hidden rounded-lg border border-[var(--color-border)]">
-              <legend className="sr-only">{product}</legend>
-              <p aria-hidden="true" className="border-b border-[var(--color-border)] bg-[var(--color-surface-muted)] px-4 py-2 text-[12px] font-semibold text-[var(--color-text-primary)]">{product}</p>
-              <ul className="divide-y divide-[var(--color-border)]">
-                {costing.filter((item) => (item.product_description ?? "Items") === product).map((item) => {
-                  const line = lines[item.item_key];
-                  const available = availableToBuy(item, originalItem(item.item_key));
-                  const fixed = item.calculation_type === "fixed_amount";
-                  const locked = !item.is_labor && !line && available <= 0;
-                  const over = Boolean(line) && goesOverCosting(item, line, available);
-                  return (
-                    <li key={item.item_key} className="space-y-3 px-4 py-3 text-[12px]">
-                      <div className="flex items-start gap-3">
-                        <input id={`buy-${item.item_key}`} type="checkbox" className="mt-0.5 size-4 shrink-0" checked={Boolean(line) && !item.is_labor} disabled={saving || item.is_labor || locked} onChange={(event) => toggle(item, event.target.checked)} />
-                        <label htmlFor={`buy-${item.item_key}`} className="min-w-0 flex-1">
-                          <span className="block break-words font-semibold text-[var(--color-text-primary)]">{item.description}</span>
-                          <span className="mt-0.5 block text-[11px] text-[var(--color-text-secondary)]">
-                            {item.is_labor ? `${amount(item.costed_total)} · Paid through BM Payroll`
-                              : `Costed ${quantityLabel(item, item.costed)}${fixed ? "" : ` at ${amount(item.unit_cost)}`} · Bought ${quantityLabel(item, item.bought)}${item.pending ? ` · Pending ${quantityLabel(item, item.pending)}` : ""} · Remaining `}
-                            {item.is_labor ? null : <strong className="text-[var(--color-text-primary)]">{quantityLabel(item, available)}</strong>}
-                          </span>
-                        </label>
-                        {item.is_labor ? <FinanceStatus status="neutral" label="Labor" /> : locked ? (
-                          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-                            <FinanceStatus status="approved" label={item.bought >= item.costed ? "Fully bought" : "Fully requested"} />
-                            <RowButton label="Buy more" disabled={saving} onClick={() => { setBuyMoreReason(""); setBuyMore(item); }} />
-                          </div>
-                        ) : null}
-                      </div>
-                      {line && !item.is_labor ? (
-                        <div className="grid grid-cols-2 gap-3 pl-7 sm:grid-cols-[120px_140px_1fr]">
-                          {fixed ? null : <label className="text-[11px] font-medium">Quantity<input type="number" inputMode="decimal" min="0" step="any" className={numberInput} value={line.quantity} disabled={saving} onChange={(event) => setLine(item.item_key, { quantity: event.target.value })} /></label>}
-                          <label className="text-[11px] font-medium">{fixed ? "Amount" : "Unit price"}<input type="number" inputMode="decimal" min="0" step="0.01" className={numberInput} value={line.price} disabled={saving} onChange={(event) => setLine(item.item_key, { price: event.target.value })} /></label>
-                          <p className="col-span-2 self-end pb-2 text-right font-semibold tabular-nums sm:col-span-1 sm:col-start-3">{amount(lineTotal(line, fixed))}</p>
-                          {over || line.reason ? <label className="col-span-2 text-[11px] font-medium sm:col-span-3">Reason for buying more than the costing<RequiredMark /><input className="input mt-1 w-full" maxLength={500} value={line.reason} disabled={saving} onChange={(event) => setLine(item.item_key, { reason: event.target.value })} placeholder="Damaged, wasted, or short materials" /></label> : null}
+          {dropped.length ? <Warning>{fromCostingLines ? "Purchase requests now use the quotation's product list. Choose the products again. These items were taken out: " : "The quotation was revised. These products are no longer in it and were taken out: "}{dropped.map((item) => item.description).join(", ")}.</Warning> : null}
+          <fieldset className="overflow-hidden rounded-lg border border-[var(--color-border)]">
+            <legend className="sr-only">Products in the quotation</legend>
+            <div aria-hidden="true" className={`${productRow} hidden border-b border-[var(--color-border)] bg-[var(--color-surface-muted)] px-4 py-2 text-[11px] font-semibold text-[var(--color-text-secondary)] sm:grid`}>
+              <span className="col-start-2">Description</span><span className="text-right">Quantity</span><span className="text-right">Cost / unit</span><span className="text-right">Amount</span>
+            </div>
+            <ul className="divide-y divide-[var(--color-border)]">
+              {costing.map((item) => {
+                const line = item.is_labor ? undefined : lines[item.item_key];
+                const available = availableToBuy(item, originalItem(item.item_key));
+                const locked = !item.is_labor && !line && available <= 0;
+                const over = line ? goesOverQuotation(line, available) : false;
+                const earlier = earlierAmount(item, original?.items);
+                const used = [item.bought ? `Bought ${quantityLabel(item, item.bought)}` : "", item.pending ? `Pending ${quantityLabel(item, item.pending)}` : ""].filter(Boolean);
+                const details = item.is_labor ? "Labor only, paid through BM Payroll"
+                  : [...used, used.length ? `Remaining ${quantityLabel(item, available)}` : "", earlier ? `${amount(earlier)} already requested earlier` : ""].filter(Boolean).join(" · ");
+                return (
+                  <li key={item.item_key} className={`${productRow} grid items-center px-4 py-3 text-[12px]`}>
+                    <input id={`buy-${item.item_key}`} type="checkbox" className="size-4 self-start sm:self-center" checked={Boolean(line)} disabled={saving || item.is_labor || locked} onChange={(event) => toggle(item, event.target.checked)} />
+                    <div className="col-span-3 min-w-0 sm:col-span-1">
+                      <label htmlFor={`buy-${item.item_key}`} className="block break-words font-semibold text-[var(--color-text-primary)]">{item.description}</label>
+                      {details ? <p className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]">{details}</p> : null}
+                      {locked ? (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                          <FinanceStatus status="approved" label={item.bought >= item.costed ? "Fully bought" : "Fully requested"} />
+                          <RowButton label="Buy more" disabled={saving} onClick={() => { setBuyMoreReason(""); setBuyMore(item); }} />
                         </div>
                       ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            </fieldset>
-          ))}
+                    </div>
+                    <div className="col-start-2 text-right tabular-nums sm:col-start-3">
+                      <span aria-hidden="true" className="block text-[11px] text-[var(--color-text-secondary)] sm:hidden">Quantity</span>
+                      {line ? <input type="number" inputMode="decimal" min="0" step="any" aria-label={`Quantity of ${item.description}`} className={productInput} value={line.quantity} disabled={saving} onChange={(event) => setLine(item.item_key, { quantity: event.target.value })} /> : quantityLabel(item, item.costed)}
+                    </div>
+                    <div className="text-right tabular-nums">
+                      <span aria-hidden="true" className="block text-[11px] text-[var(--color-text-secondary)] sm:hidden">Cost / unit</span>
+                      {line ? <input type="number" inputMode="decimal" min="0" step="0.01" aria-label={`Cost per unit of ${item.description}`} className={productInput} value={line.price} disabled={saving} onChange={(event) => setLine(item.item_key, { price: event.target.value })} /> : amount(item.unit_cost)}
+                    </div>
+                    <div className="text-right tabular-nums">
+                      <span aria-hidden="true" className="block text-[11px] text-[var(--color-text-secondary)] sm:hidden">Amount</span>
+                      {line ? <strong className="text-[var(--color-text-primary)]">{amount(lineTotal(line))}</strong> : amount(item.costed_total)}
+                    </div>
+                    {line && (over || line.reason) ? <label className="col-span-3 col-start-2 text-[11px] font-medium sm:col-span-4">Reason for buying more than the quotation<RequiredMark /><input className="input mt-1 w-full" maxLength={500} value={line.reason} disabled={saving} onChange={(event) => setLine(item.item_key, { reason: event.target.value })} placeholder="Damaged, wasted, or short materials" /></label> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </fieldset>
 
           {extras.map((extra, index) => {
             const change = (changes: Partial<DraftExtra>) => setExtras((current) => current.map((row) => row.id === extra.id ? { ...row, ...changes } : row));
             return (
               <fieldset key={extra.id} className="grid grid-cols-2 gap-3 rounded-lg border border-[var(--color-border)] p-4 text-[11px] font-medium sm:grid-cols-[1fr_120px_140px]">
                 <legend className="sr-only">Added item {index + 1}</legend>
-                <div className="col-span-2 flex items-center justify-between sm:col-span-3"><FinanceStatus status="rejected" label="Not in costing" /><button type="button" className="button-secondary" disabled={saving} onClick={() => setExtras((current) => current.filter((row) => row.id !== extra.id))}><Trash2 size={14} className="button-icon" aria-hidden="true" />Remove</button></div>
+                <div className="col-span-2 flex items-center justify-between sm:col-span-3"><FinanceStatus status="rejected" label="Not in quotation" /><button type="button" className="button-secondary" disabled={saving} onClick={() => setExtras((current) => current.filter((row) => row.id !== extra.id))}><Trash2 size={14} className="button-icon" aria-hidden="true" />Remove</button></div>
                 <label className="col-span-2 sm:col-span-1">Item<RequiredMark /><input className="input mt-1 w-full" maxLength={500} value={extra.description} disabled={saving} onChange={(event) => change({ description: event.target.value })} /></label>
                 <label>Quantity<RequiredMark /><input type="number" inputMode="decimal" min="0" step="any" className={numberInput} value={extra.quantity} disabled={saving} onChange={(event) => change({ quantity: event.target.value })} /></label>
                 <label>Unit price<RequiredMark /><input type="number" inputMode="decimal" min="0" step="0.01" className={numberInput} value={extra.price} disabled={saving} onChange={(event) => change({ price: event.target.value })} /></label>
@@ -651,7 +689,7 @@ function PurchaseRequestFields({ organizationId, details, original, children, on
               </fieldset>
             );
           })}
-          <button type="button" className="button-secondary" disabled={saving} onClick={() => setExtras((current) => [...current, { id: crypto.randomUUID(), description: "", quantity: "", price: "", reason: "" }])}><Plus size={14} className="button-icon" aria-hidden="true" />Add item not in costing</button>
+          <button type="button" className="button-secondary" disabled={saving} onClick={() => setExtras((current) => [...current, { id: crypto.randomUUID(), description: "", quantity: "", price: "", reason: "" }])}><Plus size={14} className="button-icon" aria-hidden="true" />Add item not in quotation</button>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Supplier" value={supplier} onChange={setSupplier} maxLength={160} required placeholder="One supplier for each request" />
@@ -678,7 +716,7 @@ function PurchaseRequestFields({ organizationId, details, original, children, on
       </form>
 
       {buyMore ? (
-        <Modal title={`Buy more of "${buyMore.description}"?`} detail="The costed amount is already bought or requested. Finance and the GM will see your reason." close={() => setBuyMore(null)}>
+        <Modal title={`Buy more of "${buyMore.description}"?`} detail="The quoted quantity is already bought or requested. Finance and the GM will see your reason." close={() => setBuyMore(null)}>
           <div className="space-y-4">
             <TextArea label="Reason" value={buyMoreReason} onChange={setBuyMoreReason} maxLength={500} required placeholder="Damaged, wasted, or short materials" />
             <div className="flex justify-end gap-2"><ModalCancel /><button type="button" className="button-primary" disabled={!buyMoreReason.trim()} onClick={() => {
@@ -714,7 +752,7 @@ function PurchaseRequestForm({ organizationId, projectFundId, requestId, backLab
     <div className="space-y-4">
       <div>
         <h2 className="text-[17px] font-semibold text-[var(--color-text-primary)]">{requestId ? `Edit ${request.data?.request_no ?? "purchase request"}` : "New purchase request"}</h2>
-        <p className="mt-1 text-[12px] leading-5 text-[var(--color-text-secondary)]">{project.data ? [project.data.project.project_name, project.data.project.quotation_no, project.data.project.client_name].filter(Boolean).join(" · ") : requestId || projectFundId ? "" : "Choose a project, then select what to buy from its costing."}</p>
+        <p className="mt-1 text-[12px] leading-5 text-[var(--color-text-secondary)]">{project.data ? [project.data.project.project_name, project.data.project.quotation_no, project.data.project.client_name].filter(Boolean).join(" · ") : requestId || projectFundId ? "" : "Choose a project, then select what to buy from its quotation."}</p>
       </div>
       {requestId || projectFundId ? null : (
         <div>
@@ -734,7 +772,7 @@ function PurchaseRequestForm({ organizationId, projectFundId, requestId, backLab
     <>
       <RecordPage backLabel={backLabel} onBack={requestClose}>
         <div ref={formRef} onPointerDownCapture={rememberStart} onKeyDownCapture={rememberStart} onClickCapture={rememberStart}>
-          {waitingFor ? <><div className="p-4 sm:p-5">{heading}</div><Loaded<unknown> source={waitingFor} label="Loading costing...">{() => null}</Loaded></>
+          {waitingFor ? <><div className="p-4 sm:p-5">{heading}</div><Loaded<unknown> source={waitingFor} label="Loading quotation...">{() => null}</Loaded></>
             : blockReason ? <><div className="p-4 sm:p-5">{heading}</div><EmptyState>{blockReason}</EmptyState></>
               : project.data ? (
                 <PurchaseRequestFields key={fundId} organizationId={organizationId} details={project.data} original={request.data} notify={notify} onSaved={(id) => { forgetEntries(); onSaved(id); }}>{heading}</PurchaseRequestFields>
@@ -762,7 +800,7 @@ function ProjectPurchasesPage({ organizationId, projectFundId, onBack, openRecor
             {details.project.block_reason ? <p className="text-[12px] text-[var(--color-text-secondary)]">{details.project.block_reason}</p> : null}
             <PurchaseSummary project={details.project} />
             <div>
-              <Tabs label="Project purchases" value={tab} onChange={setTab} tabs={[{ key: "materials", label: "Materials" }, { key: "requests", label: "Requests" }]} />
+              <Tabs label="Project purchases" value={tab} onChange={setTab} tabs={[{ key: "materials", label: "Products" }, { key: "requests", label: "Requests" }]} />
               <div className="overflow-hidden rounded-b-lg border border-t-0 border-[var(--color-border)]">
                 {tab === "materials" ? <PurchaseMaterials details={details} reload={source.reload} notify={notify} onOpenRequest={openRequest} />
                   : <PurchaseRequestTable rows={details.requests} showProject={false} onOpen={openRequest} />}

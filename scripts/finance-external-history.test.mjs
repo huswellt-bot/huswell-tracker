@@ -178,14 +178,14 @@ test("quotation payment notes remain optional and are shown only from the real p
 test("retired quotation payment receipts cannot write the legacy payment flow", () => {
   assert.match(paymentRoute, /isSameOrigin/);
   assert.match(paymentRoute, /Quotation payment receipts are retired/);
-  assert.match(paymentRoute, /Finance > Funds > Record money/);
+  assert.match(paymentRoute, /Finance > Funds > Record Transaction/);
   assert.match(paymentRoute, /\{ status: 410 \}/);
   assert.doesNotMatch(paymentRoute, /MAX_NOTES_LENGTH|quotation_payment_records/);
 });
 
 test("Finance actions sit on the Funds page, not in the top navbar", () => {
   assert.doesNotMatch(topHeader, /Finance Transactions|Cash In|Cash Out/);
-  assert.match(revisedWorkspace, /Record money<\/button>/);
+  assert.match(revisedWorkspace, /Record Transaction<\/button>/);
   assert.doesNotMatch(transactionTable, /Record Cash In|Submit Cash Out/);
 });
 
@@ -245,7 +245,7 @@ test("the revised Finance sidebar exposes the unified workflow", () => {
   const navStart = workspaceShell.indexOf("const navBase", accountingStart);
   assert.ok(accountingStart >= 0 && navStart > accountingStart);
   assert.doesNotMatch(workspaceShell.slice(accountingStart, navStart), /Finance Accounts|Finance Supplier Costing|Finance Payables/);
-  assert.match(workspaceShell, /view: "Finance Overview", icon: Wallet, badge: sidebarBadge\("box_maker_payments"\)/);
+  assert.match(workspaceShell, /view: "Finance Overview", icon: Wallet, badge: \(sidebarBadge\("box_maker_payments"\) \?\? 0\) \+ purchaseCounts\.finance \|\| undefined/);
 });
 
 test("sidebar Finance sections do not render the old top-level tab bar", () => {

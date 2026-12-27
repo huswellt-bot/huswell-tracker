@@ -9,6 +9,7 @@ import {
   entryStatus,
   financeStatusLabel,
   ledgerTotals,
+  canAddReceipt,
   missingReceipt,
   movesLedger,
   projectMoney, commissionRoleLabel } from "../lib/finance-ledger.ts";
@@ -82,6 +83,19 @@ test("commission shares use the words shown in the CRM", () => {
   assert.equal(commissionRoleLabel("team_main_se"), "Pricing team (main)");
   assert.equal(commissionRoleLabel("team_se"), "Pricing team");
   assert.equal(commissionRoleLabel("self_handled_se"), "Sales Origin (self-handled)");
+});
+
+test("repayments and returns take an optional receipt without a missing warning", () => {
+  for (const kind of ["working_fund_repayment", "daily_fund_return"]) {
+    for (const status of ["pending", "approved"]) {
+      assert.equal(canAddReceipt(row(kind, 1, status)), true);
+      assert.equal(missingReceipt(row(kind, 1, status)), false);
+    }
+    assert.equal(canAddReceipt(row(kind, 1, "rejected")), false);
+    assert.equal(canAddReceipt(row(kind, 1, "approved", { receipt_storage_path: "a.png" })), false);
+  }
+  assert.equal(canAddReceipt(row("project_cash_out", 1)), true);
+  assert.equal(canAddReceipt(row("capital_to_working", 1)), false);
 });
 
 test("only money going out can still be missing its receipt", () => {

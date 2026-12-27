@@ -250,7 +250,8 @@ test("the visible Finance flow is project-ledger based", () => {
   assert.match(workspace, /<CostingTable /);
   assert.match(workspace, /title="Commissions"/);
   assert.match(workspace, /create_finance_revised_commission_payout/);
-  assert.match(workspace, /Request Working Funds/);
+  assert.match(workspace, /label: "Project Fund Request", detail/);
+  assert.match(workspace, /label: "Daily Fund Request", detail/);
   assert.match(workspace, /Generate PDF/);
   assert.match(workspace, /create_finance_revised_cash_in/);
   assert.match(workspace, /create_finance_revised_cash_out/);
@@ -264,7 +265,8 @@ test("the visible Finance flow is project-ledger based", () => {
   assert.match(workspace, /Remove Capital Funds/);
   assert.match(workspace, /label: "Working to Capital"/);
   assert.match(workspace, /create_finance_revised_daily_fund_request/);
-  assert.match(workspace, /create_finance_revised_daily_fund_pool_return/);
+  assert.match(workspace, /callReceiptRpc\(returnReceiptFile, "create_finance_revised_daily_fund_pool_return_with_receipt"/);
+  assert.match(workspace, /callReceiptRpc\(returnReceiptFile, "create_finance_revised_repayment_with_receipt"/);
   assert.match(workspace, /<section aria-label="Total money"/);
   assert.doesNotMatch(workspace, /Open commission payables/);
   assert.match(workspace, /submitted_by_name/);
@@ -279,10 +281,10 @@ test("the visible Finance flow is project-ledger based", () => {
   assert.doesNotMatch(workspace, /finance_account_id|finance_accounts/);
 });
 
-test("every Record money choice opens a popup", () => {
-  assert.match(workspace, /label: "Client Payment"[^\n]*setDialog\("cash_in"\)/);
-  assert.match(workspace, /label: "Expense Payment"[^\n]*onClick: openCashOut \}/);
-  assert.match(workspace, /label: "Box Maker Payment"[^\n]*onClick: openPayBoxMaker \}/);
+test("every Record Transaction choice opens a popup", () => {
+  assert.match(workspace, /label: "Cash In"[^\n]*setDialog\("cash_in"\)/);
+  assert.match(workspace, /label: "Cash Out"[^\n]*onClick: openCashOut \}/);
+  assert.match(workspace, /label: "Box Maker Payroll"[^\n]*onClick: openPayBoxMaker \}/);
   assert.match(workspace, /dialog === "cash_in"/);
   assert.match(workspace, /dialog === "cash_out"/);
   assert.match(financeUi, /detail \? <p className=/);
@@ -312,6 +314,18 @@ test("money in is green and money out is red in one Amount column", () => {
   assert.match(cell, /change > 0 \? "text-\[var\(--color-success-text\)\]" : "text-\[var\(--color-danger-text\)\]"/);
   assert.equal(workspace.match(/label: "Amount", align: "right", cell: \([a-z]+\) => <MovementAmount /g).length, 2);
   assert.doesNotMatch(workspace, /label: "(In|Out|Fund transfer)", align/);
+});
+
+test("an entry's details lead with the amount as its list shows it, and the status on the right", () => {
+  const headline = workspace.slice(workspace.indexOf("function TransactionHeadline"), workspace.indexOf("function ChoiceList"));
+  assert.match(headline, /<MovementAmount row=\{row\} \{\.\.\.entryMovement\(row, view\)\} reviewing=\{reviewing\} \/>[\s\S]*<EntryStatus row=\{row\} \/>/);
+  assert.match(workspace, /<TransactionHeadline row=\{selectedTransaction\} view=\{transactionView\} \/>/);
+  assert.match(workspace, /<TransactionHeadline row=\{reviewTransaction\} view=\{transactionView\} reviewing \/>/);
+  // Every way in sets the view, so a sign never carries over from the entry opened before.
+  assert.match(workspace, /onClick=\{\(\) => onOpen\(transaction, view\)\}/);
+  assert.equal(workspace.match(/setSelectedTransaction\((?!null)/g).length, 1);
+  const facts = workspace.slice(workspace.indexOf("const transactionFacts"), workspace.indexOf("const commissionStatus"));
+  assert.doesNotMatch(facts, /"Amount"/);
 });
 
 test("fund balances never show under a period that is still loading", () => {
@@ -393,7 +407,7 @@ test("Finance pages open where the menu says and never hide older pending items"
   assert.match(workspace, /,status\.in\.\(pending,revision_requested\)`/);
   // Returned entries of any month stay on Funds and on Requests.
   assert.match(workspace, /const renderFunds[\s\S]*?\[\.\.\.returnedTransactions, \.\.\.withoutReceipt\][\s\S]*?const renderRequests[\s\S]*?rows=\{returnedTransactions\}[\s\S]*?const renderCommissions/);
-  assert.match(workspace, /label: "Daily Fund Return"/);
+  assert.match(workspace, /label: "Daily Funds Return"/);
   assert.match(workspace, /setOpenTransactions\(enrichedTransactions\.data\.filter\(isPending\)\)/);
   // A failed refresh must not replace good numbers with zeros.
   assert.match(workspace, /setError\(errors\[0\]\);\s*return;\s*\}\s*setLoadedPeriod/);
@@ -578,4 +592,14 @@ test("Finance Monitoring reads the submitted direct-cost payload by quotation pr
   assert.match(workspace, /Total direct cost/);
   assert.match(workspace, /Pricing Officer direct costs only/);
   assert.match(workspace, /Markups, VAT, commission, and profit are not included/);
+});
+
+test("repayments and Daily Funds returns save an optional receipt through the existing checks", () => {
+  const sql = readFileSync(new URL("../supabase/migrations/20261227130000_fund_return_receipts.sql", import.meta.url), "utf8");
+  for (const name of ["create_finance_revised_repayment", "create_finance_revised_daily_fund_pool_return"]) {
+    assert.match(sql, new RegExp(`v_id := public\\.${name}\\(`), name);
+    assert.match(sql, new RegExp(`revoke all on function public\\.${name}_with_receipt\\([^)]*\\) from public, anon;`), name);
+  }
+  assert.match(sql, /'commission_payout', 'working_fund_repayment', 'daily_fund_return'\) then/);
+  assert.equal(workspace.match(/label="Upload Receipt \(optional\)"/g).length, 2);
 });

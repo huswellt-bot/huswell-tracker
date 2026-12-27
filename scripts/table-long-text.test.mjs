@@ -43,10 +43,11 @@ test("Pay Box Maker ticks a single form and never picks between several", () => 
   assert.match(source, /boxMakerCashout\.requestIds\s*\?\? \(visibleBoxMakerPaymentFormGroups\.length === 1 \? visibleBoxMakerPaymentFormGroups\[0\]\.requestIds : \[\]\)/);
 });
 
-test("Record money shows a count only where work is waiting", () => {
+test("Record Transaction shows a count only where work is waiting", () => {
   const source = read("components/finance-revised-workspace.tsx");
-  const record = source.slice(source.indexOf('title="Record Transaction"'), source.indexOf('title="What do you need?"'));
-  assert.equal(record.match(/waiting:/g)?.length, 2);
-  assert.match(record, /Box Maker Payment", waiting: boxMakerPaymentFormGroups\.length/);
-  assert.match(record, /Project Support Return", waiting: repayableRequests\?\.length/);
+  const record = source.slice(source.indexOf('title="Record Transaction"'), source.indexOf('title="Request Fund"'));
+  assert.equal(record.match(/waiting:/g)?.length, 3);
+  assert.match(record, /Purchase Request", waiting: purchasesToCashOut/);
+  assert.match(record, /Box Maker Payroll", waiting: boxMakerPaymentFormGroups\.length/);
+  assert.match(record, /Working Funds Repayment", waiting: repayableRequests\?\.length/);
 });
