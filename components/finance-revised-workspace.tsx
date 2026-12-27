@@ -873,6 +873,7 @@ export function FinanceRevisedWorkspace({
   });
   const [paymentFormSearch, setPaymentFormSearch] = useState("");
   const loadRequestVersion = useRef(0);
+  const loadsRunning = useRef(0);
 
   const changeReportingMonth = (nextMonth: string) => {
     // Clearing the field sends an empty month.
@@ -986,6 +987,7 @@ export function FinanceRevisedWorkspace({
 
   const load = useCallback(async () => {
     const requestVersion = ++loadRequestVersion.current;
+    loadsRunning.current += 1;
     setLoading(true);
     setError(null);
     try {
@@ -1148,6 +1150,7 @@ export function FinanceRevisedWorkspace({
           : "Accounting and Finance data could not be loaded.",
       );
     } finally {
+      loadsRunning.current -= 1;
       if (requestVersion === loadRequestVersion.current) {
         setLoading(false);
       }
@@ -1248,7 +1251,8 @@ export function FinanceRevisedWorkspace({
 
   useEffect(() => {
     const refreshWhenVisible = () => {
-      if (document.visibilityState === "visible") void load();
+      // A slow load is left to finish. Starting another would slow both.
+      if (document.visibilityState === "visible" && !loadsRunning.current) void load();
     };
     const timer = window.setInterval(refreshWhenVisible, 60_000);
     document.addEventListener("visibilitychange", refreshWhenVisible);

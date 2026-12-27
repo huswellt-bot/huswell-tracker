@@ -1280,6 +1280,19 @@ const leadOwnerId = (lead: Row) =>
 const isPricingOfficerRevision = (quote: Row) =>
   text(quote.status, "") === "needs_revision" &&
   text(quote.revision_requested_to, "") === "pricing_officer";
+/** The Sales & Pricing Officer who prices this quotation, and so fixes what the General Manager returns. */
+const isPricedByOfficer = (quote: Row, userId: string | null, projectTypes: Row[]) => {
+  if (!userId) return false;
+  const assignedOfficerId = text(quote.assigned_pricing_officer_user_id, "");
+  const isOwn = assignedOfficerId
+    ? assignedOfficerId === userId
+    : [quote.created_by, quote.prepared_by_user_id, quote.submitted_by]
+        .some((ownerId) => text(ownerId, "") === userId);
+  return isOwn && projectTypes.some((assignment) =>
+    text(assignment.pricing_officer_user_id, "") === userId &&
+    pricingProjectTypeKey(assignment.project_type) === pricingProjectTypeKey(quote.project_types),
+  );
+};
 const isAssignedPricingOfficerVisible = (quote: Row, userId: string | null) => {
   if (!userId || text(quote.assigned_pricing_officer_user_id, "") !== userId) {
     return false;
@@ -15809,32 +15822,22 @@ function PriceQuotationSubmissions({
       .filter((assignment) => text(assignment.pricing_officer_user_id, "") === currentUserId)
       .map((assignment) => pricingProjectTypeKey(assignment.project_type)),
   );
-  const isOwnQuotation = (quotation: Row) => {
-    if (role !== "sales_pricing_officer") return true;
-    if (!currentUserId) return false;
-    const assignedOfficerId = text(quotation.assigned_pricing_officer_user_id, "");
-    if (assignedOfficerId) return assignedOfficerId === currentUserId;
-    return [quotation.created_by, quotation.prepared_by_user_id, quotation.submitted_by]
-      .some((userId) => text(userId, "") === currentUserId);
-  };
-  const isAssignedProjectType = (quotation: Row) => {
-    return assignedProjectTypes.has(pricingProjectTypeKey(quotation.project_types));
-  };
+  const isInReviewQueue = (quotation: Row) => role === "sales_pricing_officer"
+    ? isPricedByOfficer(quotation, currentUserId, store.pricing_officer_project_types)
+    : assignedProjectTypes.has(pricingProjectTypeKey(quotation.project_types));
   const pendingPriceQuotations = store.quotations.filter(
     (quotation) =>
       text(quotation.status) === "pending" &&
       text(quotation.document_type) === "price_quotation" &&
       !quotation.costing_source_id &&
-      isOwnQuotation(quotation) &&
-      isAssignedProjectType(quotation),
+      isInReviewQueue(quotation),
   ).sort(newestActivityFirst);
   const gmRevisionPriceQuotations = store.quotations.filter(
     (quotation) =>
       isPricingOfficerRevision(quotation) &&
       text(quotation.document_type) === "price_quotation" &&
       !quotation.costing_source_id &&
-      isOwnQuotation(quotation) &&
-      isAssignedProjectType(quotation),
+      isInReviewQueue(quotation),
   ).sort(newestActivityFirst);
   useEffect(() => {
     if (queueTabAutoResolved.current) return;
@@ -16898,6 +16901,9 @@ function PriceQuotationWorkspace({
                 <td className="px-5 py-3"><TableActions><div className="flex items-center gap-1">
                   {editable && canPrepare && (
                     <ActionIcon label="Edit Price Quotation" onClick={() => openRecord(quotationFormPath(text(quote.id)))}><Pencil size={15} /></ActionIcon>
+                  )}
+                  {role === "sales_pricing_officer" && !isLegacy && isPricingOfficerRevision(quote) && isPricedByOfficer(quote, currentUserId, store.pricing_officer_project_types) && (
+                    <ActionIcon label="Open GM revision" tone="amber" confirm={false} onClick={() => openRecord(quotationReviewPath("Price Quotation Review", text(quote.id)))}><Pencil size={15} /></ActionIcon>
                   )}
                   {isProjectOfficerRole(role) && editable && (
                     <ActionIcon label="Submit to Sales & Pricing Officer" tone="green" loading={saving} disabled={saving} onClick={() => void submit(quote)}><Send size={15} /></ActionIcon>
@@ -18683,6 +18689,12 @@ function PriceQuotationReview({
             <p className="mt-1 text-[12px] text-[#687386]">{text(quotation.quotation_no)} - {text(quotation.client_name)} - {readOnly ? "Read-only costing computation." : pricingRevision ? "Address the General Manager's instructions and resubmit." : finalApproval ? "Finalize approval." : `Complete pricing and submit ${documentLabel} to the General Manager.`}</p>
           </div>
         </div>
+        {pricingRevision && text(quotation.revision_note, "").trim() ? (
+          <div role="note" className="mt-4 rounded-[var(--radius-control)] border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-3 py-2 text-[12px] text-[var(--color-warning-text)]">
+            <p className="font-medium">General Manager instructions</p>
+            <p className="mt-1 whitespace-pre-wrap break-words">{text(quotation.revision_note, "")}</p>
+          </div>
+        ) : null}
         {productCostingsLoading ? (
           <LoadingState variant="section" label="Loading quotation costing data..." className="mt-5" />
         ) : productCostingsError ? (
@@ -29815,8 +29827,11 @@ export function HuswellWorkspace({
   const openRecord = useCallback((path: string) => {
     scrollPositions.current.set(window.location.pathname, window.scrollY);
     scrollPositions.current.delete(path);
+    // A record shows only on its own page, so that page opens first.
+    const view = workspacePageView(path);
+    if (view && view !== active) navigate(view);
     setRequestedRecordPath(path);
-  }, []);
+  }, [active, navigate]);
   // Return to the page a record was opened from, without adding history entries.
   const closeRecord = useCallback((path: string) => {
     if (goingBack.current || window.location.pathname === path) return;
@@ -30011,7 +30026,8 @@ export function HuswellWorkspace({
         requestId: number;
         result: TableRequestResult;
       }> = [];
-      const batchSize = 1;
+      // A few at a time: one by one is slow, and all at once overloads the database.
+      const batchSize = 4;
       for (let index = 0; index < batch.length; index += batchSize) {
         const slice = batch.slice(index, index + batchSize);
         results.push(
@@ -30196,10 +30212,16 @@ export function HuswellWorkspace({
     setSidebarQueueCounts(null);
     if (!currentUserLoaded || !currentUserId) return;
     void refreshSidebarQueueCounts();
-    const interval = window.setInterval(() => {
-      void refreshSidebarQueueCounts();
-    }, 30_000);
-    return () => window.clearInterval(interval);
+    // A tab nobody is looking at does not ask the database. It catches up when opened.
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") void refreshSidebarQueueCounts();
+    };
+    const interval = window.setInterval(refreshWhenVisible, 30_000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
   }, [currentUserId, currentUserLoaded, refreshSidebarQueueCounts]);
   useEffect(() => {
     const isManagement = memberRole(role);
