@@ -530,7 +530,7 @@ test("Sales & Pricing can receive an explicit combined Finance capability", () =
 });
 
 test("GM approval is separate from Accountant operational Finance writes", () => {
-  assert.match(workspace, /const canOperate = role === "accountant" \|\| internalFinanceEnabled === true/);
+  assert.match(workspace, /const isAccounting = role === "accountant" \|\| internalFinanceEnabled === true;\r?\n\s*const canOperate = isAccounting && !closedMonth;/);
   assert.match(accountantWriteMigration, /finance_revised_is_accountant/);
   assert.match(accountantWriteMigration, /create_finance_revised_cash_in_with_category_accountant_legacy/);
   assert.match(accountantWriteMigration, /create_finance_revised_cash_out_with_category_accountant_legacy/);
