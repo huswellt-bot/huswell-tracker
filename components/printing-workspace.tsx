@@ -40,6 +40,7 @@ import {
   SearchableLeadSelect,
   type SearchableLeadOption,
 } from "@/components/ui/searchable-lead-select";
+import { loadAllRows } from "@/lib/load-all-rows";
 import { printingStage } from "@/lib/printing-costing";
 import { createClient } from "@/lib/supabase/client";
 
@@ -752,13 +753,15 @@ export function PrintingWorkspace({
           .select("*")
           .eq("organization_id", organizationId)
           .order("updated_at", { ascending: false }),
-        client
+        loadAllRows((from, to) => client
           .from("leads")
           .select(
             "id,lead_no,client_name,contact_name,phone,email,project_name,address,status",
           )
           .eq("organization_id", organizationId)
-          .order("created_at", { ascending: false }),
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
+          .range(from, to)),
       ]);
       if (schemaResult?.error) {
         notice(schemaResult.error.message);

@@ -21,7 +21,7 @@ test("Finance realtime and query hardening migration is present", async () => {
 
 test("runtime hardening avoids unauthenticated sidebar retries and portable PDF defaults", async () => {
   const workspace = await read("components/huswell-workspace.tsx");
-  const pdfRoute = await read("app/api/quotation-pdf/route.ts");
+  const pdfRoute = await read("app/api/printing-job-order-pdf/route.ts");
   assert.match(workspace, /if \(!currentUserLoaded \|\| !currentUserId\)/);
   assert.match(workspace, /error as typeof error & \{ status\?: number \}/);
   assert.match(pdfRoute, /process\.platform === "win32"/);

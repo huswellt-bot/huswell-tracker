@@ -186,6 +186,7 @@ import {
   quotationProjectTypeColors,
   quotationProjectTypes,
 } from "@/lib/quotation-project-types";
+import { loadAllRows } from "@/lib/load-all-rows";
 import { formatProjectOptionLabel } from "@/lib/project-option-label";
 import { workspaceAccountLabel } from "@/lib/role-labels";
 
@@ -29948,21 +29949,19 @@ export function HuswellWorkspace({
         "invoice_items",
         "payroll_entries",
       ];
-      if (table === "leads") {
-        return client
-          .from(table)
-          .select("*")
-          .eq("organization_id", organizationId)
-          .order("created_at", { ascending: false })
-          .order("id", { ascending: false });
-      }
-      return childTables.includes(table)
-        ? client.from(table).select("*").order("created_at", { ascending: false })
-        : client
-            .from(table)
-            .select("*")
-            .eq("organization_id", organizationId)
-            .order("created_at", { ascending: false });
+      // Rows made at the same moment need a second, unique order to page correctly.
+      const uniqueColumns: Partial<Record<TableName, string[]>> = {
+        business_settings: ["organization_id"],
+        organization_members: ["user_id"],
+        pricing_officer_project_types: ["pricing_officer_user_id", "project_type"],
+      };
+      return loadAllRows((from, to) => {
+        let query = client.from(table).select("*");
+        if (!childTables.includes(table)) query = query.eq("organization_id", organizationId);
+        query = query.order("created_at", { ascending: false });
+        for (const column of uniqueColumns[table] ?? ["id"]) query = query.order(column, { ascending: false });
+        return query.range(from, to);
+      });
     },
     [client, organizationId],
   );
