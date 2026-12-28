@@ -706,9 +706,10 @@ export function PrintingWorkspace({
   const isHpOperator = role === "hp_operator";
   const canReviewPrinting = isHpOperator || printingOperatorEnabled;
   const isGm = ["admin", "owner", "super_admin"].includes(role);
-  // A General Manager who is not a reviewer sees every Job Order but creates none.
+  // Reviewers and management see every Job Order. Of these, only the GM also creates them.
   const seesAll = canReviewPrinting || isGm;
-  const canCreate = !seesAll;
+  const canCreate = role === "admin" || !seesAll;
+  const [userId, setUserId] = useState<string | null>(null);
   const [schema, setSchema] = useState<PrintingSchema>({
     version: 1,
     columns: [],
@@ -741,13 +742,13 @@ export function PrintingWorkspace({
   const load = useCallback(
     async (silent = false) => {
       if (!silent) setLoading(true);
-      const [schemaResult, requestResult, leadResult] = await Promise.all([
-        // View-only General Managers cannot read the form setup; saved requests carry their own columns.
-        isGm && !canReviewPrinting
-          ? null
-          : client.rpc("get_printing_form_schema", {
+      const [schemaResult, requestResult, leadResult, sessionResult] = await Promise.all([
+        // View-only accounts cannot read the form setup; saved requests carry their own columns.
+        canCreate || canReviewPrinting
+          ? client.rpc("get_printing_form_schema", {
               p_organization_id: organizationId,
-            }),
+            })
+          : null,
         client
           .from("printing_job_requests")
           .select("*")
@@ -762,7 +763,9 @@ export function PrintingWorkspace({
           .order("created_at", { ascending: false })
           .order("id", { ascending: false })
           .range(from, to)),
+        client.auth.getSession(),
       ]);
+      setUserId(sessionResult.data.session?.user.id ?? null);
       if (schemaResult?.error) {
         notice(schemaResult.error.message);
       } else if (schemaResult) {
@@ -781,7 +784,7 @@ export function PrintingWorkspace({
       }
       if (!silent) setLoading(false);
     },
-    [canReviewPrinting, client, isGm, notice, organizationId],
+    [canCreate, canReviewPrinting, client, notice, organizationId],
   );
 
   useEffect(() => {
@@ -913,7 +916,7 @@ export function PrintingWorkspace({
 
   const openNewForm = () => {
     if (!canCreate) {
-      notice("Printing reviewers cannot create Job Orders.");
+      notice("Your account cannot create Job Orders.");
       return;
     }
     if (!schema.columns.length) {
@@ -1147,8 +1150,13 @@ export function PrintingWorkspace({
         p_request_id: requestId,
       });
       if (error) throw new Error(error.message);
-      const jobOrderNo = value(asRecord(data).job_order_no, "Job Order");
-      notice(jobOrderNo + " submitted to the HP Operator.");
+      const submitted = asRecord(data);
+      notice(
+        value(submitted.job_order_no, "Job Order") +
+          (submitted.status === "approved"
+            ? " approved and sent for costing."
+            : " submitted to the HP Operator."),
+      );
       closeForm();
       await load();
     } catch (error) {
@@ -1242,7 +1250,9 @@ export function PrintingWorkspace({
     notice(
       noteAction.kind === "cancel"
         ? "Job Order cancelled."
-        : "Revision request sent to the requestor.",
+        : noteAction.request.requested_by === userId
+          ? "Job Order reopened. Edit it, then submit it again."
+          : "Revision request sent to the requestor.",
     );
     setNoteAction(null);
     await load(true);
@@ -1342,7 +1352,7 @@ export function PrintingWorkspace({
   }, [historyQuery, requests]);
 
   const requestorCanEdit =
-    !canReviewPrinting &&
+    canCreate &&
     Boolean(formDraft) &&
     ["draft", "revision_requested"].includes(formDraft?.status ?? "");
 
@@ -1390,6 +1400,7 @@ export function PrintingWorkspace({
         <JobOrderForm
           draft={formDraft}
           requestorCanEdit={requestorCanEdit}
+          skipsReview={role === "admin"}
           leadOptions={leadOptions}
           saving={saving}
           formAttachments={formAttachments}
@@ -1589,6 +1600,7 @@ export function PrintingWorkspace({
                   {sortedRequests.map((request) => {
                     const editable =
                       canCreate &&
+                      request.requested_by === userId &&
                       ["draft", "revision_requested"].includes(request.status);
                     return (
                       <tr
@@ -1674,6 +1686,7 @@ export function PrintingWorkspace({
 function JobOrderForm({
   draft,
   requestorCanEdit,
+  skipsReview,
   leadOptions,
   saving,
   formAttachments,
@@ -1700,6 +1713,8 @@ function JobOrderForm({
 }: {
   draft: FormDraft;
   requestorCanEdit: boolean;
+  /** The GM's own Job Order goes straight to costing. */
+  skipsReview: boolean;
   leadOptions: SearchableLeadOption[];
   saving: boolean;
   formAttachments: AttachmentRow[];
@@ -1754,9 +1769,11 @@ function JobOrderForm({
           </Button>
           <Button type="submit" form="printing-job-order-form" disabled={saving || !requestorCanEdit}>
             {saving ? <LoaderCircle className="animate-spin" /> : <Send />}
-            {draft.status === "revision_requested"
-              ? "Resubmit for review"
-              : "Submit to HP Operator"}
+            {skipsReview
+              ? "Submit for costing"
+              : draft.status === "revision_requested"
+                ? "Resubmit for review"
+                : "Submit to HP Operator"}
           </Button>
         </>
       }

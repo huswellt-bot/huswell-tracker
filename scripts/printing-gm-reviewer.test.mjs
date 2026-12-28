@@ -23,7 +23,7 @@ const printingWorkspace = readFileSync(
   "utf8",
 );
 
-test("GM Printing access is additive and review-only", () => {
+test("GM Printing review is an added permission", () => {
   assert.match(migration, /'printing_operator'/);
   assert.match(
     migration,
@@ -39,6 +39,5 @@ test("GM Printing access is additive and review-only", () => {
   assert.match(workspace, /const canReviewPrinting = isHpOperator \|\| printingOperatorEnabled/);
   assert.match(workspace, /printingOperatorEnabled && !allowedRoleViews\.includes\("Printing"\)/);
   assert.match(printingWorkspace, /const canReviewPrinting = isHpOperator \|\| printingOperatorEnabled/);
-  assert.match(printingWorkspace, /!canReviewPrinting &&/);
   assert.match(printingWorkspace, /canReviewPrinting && request\.status === "pending_review"/);
 });
