@@ -1,7 +1,15 @@
 type Row = Record<string, unknown>;
 
-/** Percentages of the selling price before VAT, kept on each new quotation. */
-export type CommissionPlan = { selfRate: number; originRate: number; teamRate: number };
+/** The commission percentages of a quotation, and the amount they are taken from. */
+export type CommissionPlan = {
+  basis: "direct_cost" | "selling_price";
+  selfRate: number;
+  originRate: number;
+  teamRate: number;
+};
+
+/** The fixed rule for every quotation that is not approved yet, as in the database. */
+export const automaticCommissionPlan: CommissionPlan = { basis: "direct_cost", selfRate: 5, originRate: 3, teamRate: 5 };
 export type CommissionShare = {
   role: "self_handled_se" | "originating_se" | "team_main_se" | "team_se";
   userId: string;
@@ -19,18 +27,52 @@ export const commissionPlan = (value: unknown): CommissionPlan | null => {
   if (!value || typeof value !== "object") return null;
   const plan = value as Row;
   return {
+    basis: plan.basis === "direct_cost" ? "direct_cost" : "selling_price",
     selfRate: rate(plan.self_rate, 5),
     originRate: rate(plan.origin_rate, 3),
     teamRate: rate(plan.team_rate, 5),
   };
 };
 
-/** The percentages in Settings, which a new quotation will keep. */
-export const commissionPlanFromSettings = (settings: Row | null | undefined): CommissionPlan => ({
-  selfRate: rate(settings?.commission_self_rate, 5),
-  originRate: rate(settings?.commission_origin_rate, 3),
-  teamRate: rate(settings?.commission_team_rate, 5),
-});
+/** The commission percentage in the price, or null before Self-handled or Shared is chosen. */
+export const automaticCommissionRate = (mode: string): number | null =>
+  mode === "self_handled" ? automaticCommissionPlan.selfRate
+  : mode === "shared" ? automaticCommissionPlan.originRate + automaticCommissionPlan.teamRate
+  : null;
+
+type MarkupRow = { key: string; markupKey?: string; label: string };
+export type AutomaticCommissionMarkup = {
+  key: string;
+  markupKey: "sales_commission";
+  label: string;
+  calculationType: "percentage";
+  value: string;
+  locked: true;
+};
+
+/** A markup called commission, however it is spelled. Only the system adds one. */
+export const isCommissionName = (label: string) => /\bcom+is+ions?\b/i.test(label);
+export const isCommissionMarkup = (markup: { markupKey?: string; label: string }) =>
+  markup.markupKey === "sales_commission" || isCommissionName(markup.label);
+
+/** The markups with the system's Commission row and no other commission. */
+export function withAutomaticCommission<Markup extends MarkupRow>(
+  markups: Markup[],
+  mode: string,
+  rowKey: string,
+): (Markup | AutomaticCommissionMarkup)[] {
+  const others = markups.filter((markup) => !isCommissionMarkup(markup));
+  const commissionRate = automaticCommissionRate(mode);
+  if (commissionRate === null) return others;
+  return [...others, {
+    key: rowKey,
+    markupKey: "sales_commission",
+    label: "Commission",
+    calculationType: "percentage",
+    value: String(commissionRate),
+    locked: true,
+  }];
+}
 
 export const commissionTeamIds = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((id): id is string => typeof id === "string" && id !== "") : [];
@@ -49,26 +91,32 @@ export function commissionTeamOptions<Officer extends { value: string; label: st
 
 export const percentText = (value: number) => `${Number(value.toFixed(2))}%`;
 
-/** Everyone's share. Leftover centavos go to the main officer, as in the database. */
-export function commissionShares({ plan, sellingPrice, selfHandled, originId, mainId, memberIds }: {
+/**
+ * Everyone's share of the commission in the price, as in the database. The team
+ * gets what the Sales Origin does not; leftover centavos go to the main officer.
+ */
+export function commissionShares({ plan, directCost, commission, selfHandled, originId, mainId, memberIds }: {
   plan: CommissionPlan;
-  sellingPrice: number;
+  directCost: number;
+  /** The Commission markup of every product, added up. */
+  commission: number;
   selfHandled: boolean;
   originId: string;
   mainId: string;
   memberIds: readonly string[];
 }): CommissionShare[] {
-  const priceCents = Math.max(Math.round(sellingPrice * 100), 0);
-  const shareCents = (percent: number) => Math.round((priceCents * Math.round(percent * 100)) / 10000);
+  const commissionCents = Math.max(Math.round(commission * 100), 0);
   if (selfHandled) {
-    return [{ role: "self_handled_se", userId: originId, rate: plan.selfRate, amount: shareCents(plan.selfRate) / 100 }];
+    return [{ role: "self_handled_se", userId: originId, rate: plan.selfRate, amount: commissionCents / 100 }];
   }
+  const directCostCents = Math.max(Math.round(directCost * 100), 0);
+  const originCents = Math.min(Math.round((directCostCents * Math.round(plan.originRate * 100)) / 10000), commissionCents);
   const people = memberIds.length + 1;
-  const teamCents = shareCents(plan.teamRate);
+  const teamCents = commissionCents - originCents;
   const eachCents = Math.floor(teamCents / people);
   const eachRate = Math.round((plan.teamRate / people) * 100) / 100;
   return [
-    { role: "originating_se", userId: originId, rate: plan.originRate, amount: shareCents(plan.originRate) / 100 },
+    { role: "originating_se", userId: originId, rate: plan.originRate, amount: originCents / 100 },
     { role: "team_main_se", userId: mainId, rate: eachRate, amount: (teamCents - eachCents * (people - 1)) / 100 },
     ...memberIds.map((userId): CommissionShare => ({ role: "team_se", userId, rate: eachRate, amount: eachCents / 100 })),
   ];
@@ -76,11 +124,12 @@ export function commissionShares({ plan, sellingPrice, selfHandled, originId, ma
 
 /** One sentence that says who gets which percentage. */
 export function commissionPlanText(plan: CommissionPlan, selfHandled: boolean, people: number): string {
-  if (selfHandled) return `Sales Origin receives ${percentText(plan.selfRate)} of the selling price before VAT.`;
+  const base = plan.basis === "direct_cost" ? "the total direct cost" : "the selling price before VAT";
+  if (selfHandled) return `Sales Origin receives ${percentText(plan.selfRate)} of ${base}.`;
   const team = people > 1
     ? `the pricing team shares ${percentText(plan.teamRate)} equally (${people} officers, ${percentText(plan.teamRate / people)} each)`
     : `the main pricing officer receives ${percentText(plan.teamRate)}`;
-  return `Sales Origin receives ${percentText(plan.originRate)} and ${team} of the selling price before VAT.`;
+  return `Sales Origin receives ${percentText(plan.originRate)} and ${team} of ${base}.`;
 }
 
 /** The rest of the pricing team can open a quotation but not change it. */

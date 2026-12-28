@@ -28,8 +28,8 @@ test("pricing defaults and costing payloads carry markup lock state", () => {
 });
 
 test("Target Selling Price / Piece skips locked markups", () => {
-  assert.match(workspace, /!isProtectedCommission\(markup\) && markup\.locked !== true/);
-  assert.match(workspace, /isProtectedCommission\(markup\) \|\| markup\.locked === true/);
+  assert.match(workspace, /!isCommissionMarkup\(markup\) && markup\.locked !== true/);
+  assert.match(workspace, /isCommissionMarkup\(markup\) \|\| markup\.locked === true/);
   assert.match(workspace, /const hasAdjustableVat = vatInclusive && !vatLocked/);
   assert.match(workspace, /Unlock at least one percentage markup or VAT before applying a Target Budget/);
 });

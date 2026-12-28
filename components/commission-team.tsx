@@ -46,19 +46,20 @@ export function CommissionTeamPicker({ officers, value, onChange, disabled = fal
 }
 
 /** What the General Manager keeps after costs and commission. */
-export function CommissionBreakdown({ plan, sellingPrice, directCost, selfHandled, originId, mainId, memberIds, nameOf }: {
+export function CommissionBreakdown({ plan, sellingPrice, directCost, commission, selfHandled, originId, mainId, memberIds, nameOf }: {
   plan: CommissionPlan;
   sellingPrice: number;
   directCost: number;
+  /** The Commission markup of every product, added up. */
+  commission: number;
   selfHandled: boolean;
   originId: string;
   mainId: string;
   memberIds: string[];
   nameOf: (userId: string) => string;
 }) {
-  const shares = commissionShares({ plan, sellingPrice, selfHandled, originId, mainId, memberIds });
+  const shares = commissionShares({ plan, directCost, commission, selfHandled, originId, mainId, memberIds });
   const grossProfit = sellingPrice - directCost;
-  const commission = shares.reduce((sum, share) => sum + share.amount, 0);
   const line = (label: string, amount: number, className = "") => (
     <div className={"flex items-baseline justify-between gap-4 " + className}>
       <dt className="min-w-0">{label}</dt>
