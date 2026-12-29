@@ -28535,8 +28535,8 @@ function CommissionSummaryView({
         title={readOnly ? "My Commission Summary" : "Commission Summary"}
         detail={
           readOnly
-            ? "Your share from approved quotations. It is paid after the client pays in full."
-            : "Commission shares from approved quotations. They are paid after the client pays in full."
+            ? "Your share from approved quotations that are in Production. It is paid after the client pays in full."
+            : "Commission shares from approved quotations that are in Production. They are paid after the client pays in full."
         }
       >
         <FinanceTotals
@@ -28633,8 +28633,8 @@ function CommissionSummaryView({
             {store.commission_summaries.length
               ? "No Commission Summaries match the selected filters."
               : canManage
-                ? "Approved quotations with a commission will appear here automatically."
-                : "No Commission Summary records are assigned to you yet."}
+                ? "Commissions will appear here once an approved project is in Production."
+                : "Your commissions will appear here once the project is in Production."}
           </Empty>
         )}
       </Panel>

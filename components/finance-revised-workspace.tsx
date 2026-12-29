@@ -2759,7 +2759,7 @@ export function FinanceRevisedWorkspace({
             return insufficient ? <RowButton label="Request Project Fund" disabled={saving} onClick={() => requestWorkingFundsForCommission(commission)} /> : "—";
           }}
         />
-      ) : <EmptyState>No unpaid commissions.</EmptyState>}
+      ) : <EmptyState>No unpaid commissions. Commissions appear once the project is in Production.</EmptyState>}
     </Panel>
   );
 

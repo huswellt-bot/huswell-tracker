@@ -115,12 +115,12 @@ test("Finance commission transactions no longer require Production", () => {
   assert.doesNotMatch(financeWorkspace, /"project_schedules"/);
 });
 
-test("Commission Summary follows approved quotations instead of the earlier Production check", () => {
+test("Commission Summary follows approved quotations that are in Production", () => {
   assert.match(productionConfirmedSummariesMigration, /commission_quotation_is_production_confirmed/);
   assert.match(productionConfirmedSummariesMigration, /summary\.quotation_id/);
   assert.match(productionConfirmedPayablesMigration, /schedule\.status = 'approved'::public\.approval_status/);
   assert.match(productionConfirmedPayablesMigration, /schedule\.due_date is not null/);
-  assert.match(workspace, /Commission shares from approved quotations\. They are paid after the client pays in full\./);
+  assert.match(workspace, /Commission shares from approved quotations that are in Production\. They are paid after the client pays in full\./);
 });
 
 test("Commission Summary RPC is not executable by anon", () => {
