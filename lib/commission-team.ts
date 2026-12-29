@@ -77,14 +77,19 @@ export function withAutomaticCommission<Markup extends MarkupRow>(
 export const commissionTeamIds = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((id): id is string => typeof id === "string" && id !== "") : [];
 
+/** Everyone on the pricing team. The officer doing the costing is stored apart from the rest. */
+export const pricingTeamIds = (quote: Row): string[] => {
+  if (quote.commission_handling_mode !== "shared") return [];
+  return [...new Set([...commissionTeamIds([quote.commission_co_worker_user_id]), ...commissionTeamIds(quote.commission_team_member_ids)])];
+};
+
 /** Who can be ticked: eligible officers, and anyone already chosen so they can be removed. */
 export function commissionTeamOptions<Officer extends { value: string; label: string }>(
   eligible: readonly Officer[],
-  mainId: string,
   chosenIds: readonly string[],
   nameOf: (userId: string) => string,
 ): { value: string; label: string }[] {
-  const options: { value: string; label: string }[] = eligible.filter((officer) => officer.value !== mainId);
+  const options: { value: string; label: string }[] = [...eligible];
   const missing = chosenIds.filter((id) => !options.some((officer) => officer.value === id));
   return [...options, ...missing.map((id) => ({ value: id, label: nameOf(id) }))];
 }
@@ -93,7 +98,8 @@ export const percentText = (value: number) => `${Number(value.toFixed(2))}%`;
 
 /**
  * Everyone's share of the commission in the price, as in the database. The team
- * gets what the Sales Origin does not; leftover centavos go to the main officer.
+ * gets what the Sales Origin does not; leftover centavos go to the officer who
+ * does the costing (mainId).
  */
 export function commissionShares({ plan, directCost, commission, selfHandled, originId, mainId, memberIds }: {
   plan: CommissionPlan;
@@ -128,11 +134,11 @@ export function commissionPlanText(plan: CommissionPlan, selfHandled: boolean, p
   if (selfHandled) return `Sales Origin receives ${percentText(plan.selfRate)} of ${base}.`;
   const team = people > 1
     ? `the pricing team shares ${percentText(plan.teamRate)} equally (${people} officers, ${percentText(plan.teamRate / people)} each)`
-    : `the main pricing officer receives ${percentText(plan.teamRate)}`;
+    : `the pricing team receives ${percentText(plan.teamRate)}`;
   return `Sales Origin receives ${percentText(plan.originRate)} and ${team} of ${base}.`;
 }
 
-/** The rest of the pricing team can open a quotation but not change it. */
+/** Team members other than the officer doing the costing. They can open the quotation too. */
 export const isCommissionTeamMember = (quote: Row, userId: string | null) =>
   Boolean(userId) &&
   commissionTeamIds(quote.commission_team_member_ids).includes(userId as string) &&

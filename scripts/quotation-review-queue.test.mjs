@@ -16,8 +16,8 @@ test("the approval queue is one table that keeps the request separate from the p
   assert.match(workspace, /label: "View Pricing Officer note", open: \(\) => setSubmissionNoteQuotation\(quotation\)/);
 });
 
-test("GM quotations show only the approved section", () => {
-  assert.match(workspace, /const quotationSectionTabs = isGeneralManager\s*\? \(\["approved"\] as const\)/);
+test("GM quotations show only the approved section, unless a costing can be released", () => {
+  assert.match(workspace, /const quotationSectionTabs = isGeneralManager\s*\? \(costingInProgress \? \(\["approved", "costing"\] as const\) : \(\["approved"\] as const\)\)/);
 });
 
 test("project and party use the shared conditional stacked renderer", () => {

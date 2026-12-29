@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   automaticCommissionPlan, automaticCommissionRate, commissionPlan, commissionPlanText, commissionShares, commissionTeamOptions,
-  isCommissionName, isCommissionTeamMember, withAutomaticCommission,
+  isCommissionName, isCommissionTeamMember, pricingTeamIds, withAutomaticCommission,
 } from "../lib/commission-team.ts";
 
 const workspace = (await readFile(new URL("../components/huswell-workspace.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
@@ -25,7 +25,7 @@ test("self-handled is 5% of the direct cost and shared is 8%", () => {
   assert.deepEqual(split(559960.2), [16798.81, 27998.01]);
 });
 
-test("leftover centavos go to the main officer and the shares equal the commission in the price", () => {
+test("leftover centavos go to the officer who does the costing and the shares equal the commission in the price", () => {
   assert.deepEqual(split(100000, ["a", "b"]), [3000, 1666.68, 1666.66, 1666.66]);
   assert.deepEqual(split(0.1, ["a"]), [0, 0.01, 0]);
   assert.deepEqual(split(0), [0, 0]);
@@ -68,14 +68,21 @@ test("a quotation keeps the plan it was approved with", () => {
 test("the form says who receives what", () => {
   assert.match(commissionPlanText(plan, true, 1), /^Sales Origin receives 5% of the total direct cost\.$/);
   assert.match(commissionPlanText({ ...plan, basis: "selling_price" }, true, 1), /selling price before VAT/);
-  assert.match(commissionPlanText(plan, false, 1), /3% and the main pricing officer receives 5%/);
+  assert.match(commissionPlanText(plan, false, 1), /3% and the pricing team receives 5%/);
   assert.match(commissionPlanText(plan, false, 3), /shares 5% equally \(3 officers, 1\.67% each\)/);
 });
 
 test("a chosen member who is no longer eligible still shows, so they can be removed", () => {
-  const eligible = [{ value: "m", label: "Main" }, { value: "a", label: "Ana" }];
-  assert.deepEqual(commissionTeamOptions(eligible, "m", ["a", "x"], (id) => "Name " + id),
-    [{ value: "a", label: "Ana" }, { value: "x", label: "Name x" }]);
+  const eligible = [{ value: "m", label: "Mia" }, { value: "a", label: "Ana" }];
+  assert.deepEqual(commissionTeamOptions(eligible, ["a", "x"], (id) => "Name " + id),
+    [...eligible, { value: "x", label: "Name x" }]);
+});
+
+test("the pricing team has no main officer on screen", () => {
+  assert.deepEqual(pricingTeamIds({ commission_handling_mode: "shared", commission_co_worker_user_id: "m", commission_team_member_ids: ["a", "m"] }), ["m", "a"]);
+  assert.deepEqual(pricingTeamIds({ commission_handling_mode: "shared", commission_co_worker_user_id: null, commission_team_member_ids: null }), []);
+  assert.deepEqual(pricingTeamIds({ commission_handling_mode: "self_handled", commission_co_worker_user_id: "m" }), []);
+  assert.doesNotMatch(workspace, /main pricing officer/i);
 });
 
 test("team members can open a submitted quotation, not a draft or another one", () => {
