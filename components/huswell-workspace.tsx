@@ -110,6 +110,7 @@ import {
   Upload,
   UserRound,
   UsersRound,
+  Clock3,
   Wallet,
   X,
   XCircle,
@@ -177,6 +178,7 @@ import { SearchableLeadSelect, type SearchableLeadOption } from "@/components/ui
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { TABLE_PAGE_SIZE, TablePagination } from "@/components/ui/table-pagination";
 import { ThemeToggle } from "@/components/theme-provider";
+import { AttendanceWorkspace, SalaryWorkspace, TimeClockButton } from "@/components/attendance-workspace";
 import { LetterRequestWorkspace } from "@/components/letter-request-workspace";
 import { PrintingWorkspace } from "@/components/printing-workspace";
 import { PrintingCosting, PrintingCostingDialog, PrintingMarkupSettings, PrintingSummary, usePrintingRequests } from "@/components/printing-costing";
@@ -263,6 +265,8 @@ type View =
   | "Paid commissions"
   | "Finance Transactions History"
   | "Payroll & Leave"
+  | "Attendance"
+  | "Salary"
   | "Letter Request"
   | "Printing"
   | "Printing Summary"
@@ -2193,6 +2197,7 @@ const roleReadableTables: Record<string, TableName[]> = {
     "announcements",
     "policies",
   ],
+  hr: ["employee_requests", "employee_request_events", "announcements", "policies"],
   payroll: [
     "suppliers",
     "supplier_supplies",
@@ -2317,6 +2322,7 @@ const workspaceViewTables = (
   // preload the legacy production tables for users who only have the new
   // Production page view.
   if (view === "Production" || view === "Purchase Requests" || view === "Labor Payment Summary" || view === "BM Payroll") return [];
+  if (view === "Attendance" || view === "Salary") return [];
   if (view === "Catalog") return ["inventory_items"];
   if (view === "Inventory")
     return [
@@ -2443,6 +2449,7 @@ const workspaceViewCriticalTables = (
   else if (view === "Expenses") criticalTables = ["expenses", "suppliers"];
   else if (view === "Commissions") criticalTables = ["commission_summaries", "profiles"];
   else if (view === "Payroll & Leave") criticalTables = ["employees", "payroll_periods", "payroll_entries", "leave_requests"];
+  else if (view === "Attendance" || view === "Salary") criticalTables = [];
   else if (view === "Letter Request") criticalTables = ["employee_requests", "employee_request_events"];
   else if (view === "Printing" || view === "Printing Summary" || view === "Printing Costing") criticalTables = [];
   else if (view === "Directory") criticalTables = ["customers", "suppliers", "employees"];
@@ -29549,6 +29556,8 @@ export function HuswellWorkspace({
     ? "Printing"
     : role === "accountant"
       ? "Finance Overview"
+      : role === "hr"
+        ? "Attendance"
       : role === "lead_coordinator"
         ? "Leads"
         : isManagementRole
@@ -29573,6 +29582,7 @@ export function HuswellWorkspace({
     hasInternalFinanceAccess || ["super_admin", "owner", "admin"].includes(role);
   // The pages inside the HP LATEX 700W menu, by role.
   const hpLatexViews = useMemo<View[]>(() => {
+    if (role === "hr") return [];
     const isLeadCoordinator = role === "lead_coordinator";
     return [
       "Printing Summary",
@@ -29612,6 +29622,8 @@ export function HuswellWorkspace({
       "Payment Monitoring",
       "Finance Transactions History",
       "Commissions",
+      "Attendance",
+      "Salary",
       "Letter Request",
       "Announcements",
       "Policy",
@@ -29629,6 +29641,8 @@ export function HuswellWorkspace({
       "Payment Monitoring",
       "Finance Transactions History",
       "Commissions",
+      "Attendance",
+      "Salary",
       "Letter Request",
       "Announcements",
       "Policy",
@@ -29653,6 +29667,7 @@ export function HuswellWorkspace({
       "Quotation Costing Overview",
       "Commissions",
       "Printing",
+      "Attendance",
       "Letter Request",
       "Announcements",
       "Policy",
@@ -29661,6 +29676,7 @@ export function HuswellWorkspace({
     warehouse: ["Dashboard", "Supplier's List", "Catalog", "Inventory", "Production", "Printing", "Announcements", "Policy"],
     accountant: ["Finance Overview", "Supplier's List", "Finance Monitoring", "Finance Requests", "Finance Commissions", "Finance Transactions History", "Printing", "Announcements", "Policy"],
     lead_coordinator: ["Leads", "Supplier's List", "Lead Costing", "Announcements", "Policy"],
+    hr: ["Attendance", "Salary", "Letter Request", "Announcements", "Policy"],
     payroll: ["Dashboard", "Supplier's List", "Payroll & Leave", "Letter Request", "Directory", "Printing", "Announcements", "Policy"],
     production: ["Dashboard", "Supplier's List", "Production", "Inventory", "Finance Foundation", "Printing", "Announcements", "Policy"],
     viewer: [
@@ -30351,7 +30367,7 @@ export function HuswellWorkspace({
         "project_schedule_completion_requests",
       ].forEach((table) => queueTables.add(table));
     }
-    if (["owner", "admin", "payroll"].includes(role)) queueTables.add("employee_requests");
+    if (["owner", "admin", "hr", "payroll"].includes(role)) queueTables.add("employee_requests");
     if (isFinance) {
       [
         "finance_revised_transactions",
@@ -30450,6 +30466,11 @@ export function HuswellWorkspace({
         { view: "Labor Payment Summary", icon: ClipboardList },
       ]
     : [];
+  const hrItems: { view: View; icon: typeof LayoutDashboard; badge?: number }[] = [
+    { view: "Attendance", icon: Clock3 },
+    { view: "Salary", icon: Wallet },
+    { view: "Letter Request", icon: FileText, badge: sidebarBadge("letter_requests") },
+  ];
   const managementFinanceItems: {
     view: View;
     icon: typeof LayoutDashboard;
@@ -30502,13 +30523,16 @@ export function HuswellWorkspace({
       ],
     },
     {
+      label: "HR",
+      items: hrItems,
+    },
+    {
       label: "Company",
       items: [
         { view: "Supplier's List", icon: UsersRound },
         { view: "Announcements", icon: MessageSquareText },
         { view: "Policy", icon: ScrollText },
         { view: "Settings", icon: Settings },
-        { view: "Letter Request", icon: FileText, badge: sidebarBadge("letter_requests") },
       ],
     },
   ] : role === "accountant" || (isCombinedSalesPricingAccount && sidebarWorkspace === "finance") ? [
@@ -30526,6 +30550,7 @@ export function HuswellWorkspace({
         { view: "Supplier's List", icon: UsersRound },
         { view: "Announcements", icon: MessageSquareText },
         { view: "Policy", icon: ScrollText },
+        { view: "Attendance", icon: Clock3 },
         { view: "Letter Request", icon: FileText },
       ],
     },
@@ -30555,7 +30580,20 @@ export function HuswellWorkspace({
         { view: "Supplier's List", icon: UsersRound },
         { view: "Announcements", icon: MessageSquareText },
         { view: "Policy", icon: ScrollText },
+        { view: "Attendance", icon: Clock3 },
         { view: "Letter Request", icon: FileText },
+      ],
+    },
+  ] : role === "hr" ? [
+    {
+      label: "HR",
+      items: hrItems,
+    },
+    {
+      label: "Company",
+      items: [
+        { view: "Announcements", icon: MessageSquareText },
+        { view: "Policy", icon: ScrollText },
       ],
     },
   ] : role === "hp_operator" ? [
@@ -30800,12 +30838,20 @@ export function HuswellWorkspace({
       title: "Payroll & Leave",
       detail: "Manage payroll periods, employee entries, and leave requests.",
     },
+    Attendance: {
+      title: "Attendance",
+      detail: role === "sales_pricing_officer" ? "Your daily Time In, Time Out and salary." : "Daily Time In and Time Out of Sales & Pricing Officers.",
+    },
+    Salary: {
+      title: "Salary",
+      detail: "Salaries from attendance, by pay period.",
+    },
     "Letter Request": {
       title: "Letter Request",
       detail:
         role === "sales_pricing_officer"
-          ? "Request permission to work from home or take a leave of absence, then track the decision here."
-          : "Review Work From Home and Leave of Absence requests from Sales & Pricing Officers.",
+          ? "Request work from home, leave, absence, a holiday or overtime, then track the decision here."
+          : "Review requests from Sales & Pricing Officers.",
     },
     Printing: {
       title: "Printing",
@@ -30927,6 +30973,15 @@ export function HuswellWorkspace({
         refreshing={refreshing || backgroundLoading}
         detailsLoaded={quotationDetailsLoaded}
       />
+    ) : active === "Attendance" ? (
+      <AttendanceWorkspace
+        organizationId={organizationId}
+        role={role}
+        currentUserId={currentUserId}
+        notice={setMessage}
+      />
+    ) : active === "Salary" ? (
+      <SalaryWorkspace organizationId={organizationId} notice={setMessage} />
     ) : active === "Letter Request" ? (
       <LetterRequestWorkspace
         store={store}
@@ -31561,6 +31616,9 @@ export function HuswellWorkspace({
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2.5 text-[var(--color-text-secondary)]">
+            {role === "sales_pricing_officer" && (
+              <TimeClockButton organizationId={organizationId} currentUserId={currentUserId} notice={setMessage} />
+            )}
             <span className="hidden items-center gap-1.5 text-[11px] font-medium xl:flex">
               <CalendarDays size={16} strokeWidth={1.75} />
               {new Intl.DateTimeFormat("en-PH", {

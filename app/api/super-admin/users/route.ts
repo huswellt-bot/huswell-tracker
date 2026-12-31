@@ -50,6 +50,7 @@ const managedUserRoles = [
   "accountant",
   "lead_coordinator",
   "hp_operator",
+  "hr",
   "sales",
   "production",
   "warehouse",
@@ -65,6 +66,9 @@ const isManagedUserRole = (value: unknown): value is (typeof managedUserRoles)[n
 const canReceiveInternalFinanceCapability = (role: string | null) => {
   return role === "sales_pricing_officer";
 };
+
+// These accounts only open their own pages, so they get no extra permissions.
+const hasOwnPagesOnly = (role: string | null) => role === "hp_operator" || role === "hr";
 
 async function getSuperAdminOrganization() {
   const supabase = await createClient();
@@ -495,11 +499,11 @@ export async function POST(request: Request) {
   const productionApprovalEnabled =
     role === "sales_pricing_officer" && body?.production_approval_enabled === true;
   const productionOperationsEnabled =
-    role !== "hp_operator" && body?.production_operations_enabled === true;
+    !hasOwnPagesOnly(role) && body?.production_operations_enabled === true;
   const printingOperatorEnabled =
     role === "admin" && body?.printing_operator_enabled === true;
   const supplierListManagementEnabled =
-    role !== "hp_operator" && body?.supplier_list_management_enabled === true;
+    !hasOwnPagesOnly(role) && body?.supplier_list_management_enabled === true;
   const internalFinanceEnabled =
     canReceiveInternalFinanceCapability(role) &&
     body?.internal_finance_enabled === true;
@@ -843,7 +847,7 @@ export async function PATCH(request: Request) {
       ? body.internal_finance_enabled
       : existingCapability?.capability === "revised_finance");
   const supplierListManagementEnabled =
-    role !== "hp_operator" && (
+    !hasOwnPagesOnly(role) && (
       typeof body?.supplier_list_management_enabled === "boolean"
         ? body.supplier_list_management_enabled
         : existingSupplierCapability?.capability === "supplier_list_manager"
@@ -873,10 +877,10 @@ export async function PATCH(request: Request) {
       return json({ error: permissionReadError.message }, 500);
     productionApprovalEnabled = existingPermission?.is_active === true;
   }
-  let productionOperationsEnabled = role === "hp_operator"
+  let productionOperationsEnabled = hasOwnPagesOnly(role)
     ? false
     : productionOperationsRequested === true;
-  if (role !== "hp_operator" && productionOperationsRequested === null) {
+  if (!hasOwnPagesOnly(role) && productionOperationsRequested === null) {
     const { data: existingPermission, error: permissionReadError } =
       await managed.admin
         .from("production_operations_permissions")

@@ -25,6 +25,8 @@ export const WORKSPACE_PAGES = [
   { view: "Supplier's List", slug: "suppliers", title: "Suppliers" },
   { view: "Announcements", slug: "announcements", title: "Announcements" },
   { view: "Policy", slug: "policy", title: "Policy" },
+  { view: "Attendance", slug: "attendance", title: "Attendance" },
+  { view: "Salary", slug: "salary", title: "Salary" },
   { view: "Letter Request", slug: "letter-requests", title: "Letter Request" },
   { view: "Settings", slug: "settings", title: "Settings" },
   { view: "Profile", slug: "profile", title: "Profile" },

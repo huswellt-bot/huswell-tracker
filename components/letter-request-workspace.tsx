@@ -32,6 +32,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { LoadingState } from "@/components/ui/loading-state";
 import { TABLE_PAGE_SIZE, TablePagination } from "@/components/ui/table-pagination";
 import type { Store } from "@/components/huswell-workspace";
+import { formatMinutes, requestTypeLabel } from "@/lib/attendance";
 
 const ATTACHMENT_BUCKET = "employee-request-attachments";
 const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024;
@@ -41,7 +42,8 @@ const allowedAttachmentTypes = new Set([
   "image/png",
 ]);
 
-type RequestType = "work_from_home" | "leave_of_absence";
+const requestTypes = ["work_from_home", "leave_of_absence", "absence", "holiday", "overtime"] as const;
+type RequestType = (typeof requestTypes)[number];
 type RequestStatus = "draft" | "pending" | "approved" | "rejected" | "withdrawn";
 type Decision = "approved" | "rejected";
 
@@ -52,6 +54,7 @@ type FormState = {
   reason: string;
   workPlan: string;
   leaveType: string;
+  overtimeHours: string;
   attachmentPath: string;
   attachmentName: string;
   attachmentMimeType: string;
@@ -68,6 +71,7 @@ const emptyForm = (): FormState => ({
   reason: "",
   workPlan: "",
   leaveType: "vacation",
+  overtimeHours: "",
   attachmentPath: "",
   attachmentName: "",
   attachmentMimeType: "",
@@ -76,9 +80,6 @@ const emptyForm = (): FormState => ({
 
 const value = (input: unknown, fallback = "") =>
   input === null || input === undefined ? fallback : String(input);
-
-const requestTypeLabel = (requestType: unknown) =>
-  value(requestType) === "leave_of_absence" ? "Leave of Absence" : "Work From Home";
 
 const leaveTypeLabel = (leaveType: unknown) => {
   const labels: Record<string, string> = {
@@ -184,7 +185,7 @@ export function LetterRequestWorkspace({
   notice: (message: string) => void;
 }) {
   const client = useMemo(() => createClient(), []);
-  const isReviewer = ["owner", "admin", "payroll"].includes(role);
+  const isReviewer = ["owner", "admin", "hr", "payroll"].includes(role);
   const canSubmit = role === "sales_pricing_officer";
   const [form, setForm] = useState<FormState>(emptyForm);
   const [formOpen, setFormOpen] = useState(false);
@@ -279,12 +280,13 @@ export function LetterRequestWorkspace({
   const startEdit = (request: RequestRow) => {
     setEditingId(value(request.id));
     setForm({
-      requestType: value(request.request_type) === "leave_of_absence" ? "leave_of_absence" : "work_from_home",
+      requestType: requestTypes.find((type) => type === request.request_type) ?? "work_from_home",
       startDate: value(request.start_date),
       endDate: value(request.end_date),
       reason: value(request.reason),
       workPlan: value(request.work_plan),
       leaveType: value(request.leave_type, "vacation"),
+      overtimeHours: request.overtime_minutes ? String(Number(request.overtime_minutes) / 60) : "",
       attachmentPath: value(request.attachment_storage_path),
       attachmentName: value(request.attachment_file_name),
       attachmentMimeType: value(request.attachment_mime_type),
@@ -310,9 +312,15 @@ export function LetterRequestWorkspace({
     setAttachmentRemoved(false);
   };
 
+  const isOvertime = form.requestType === "overtime";
+  const endDate = isOvertime ? form.startDate : form.endDate;
+  const overtimeMinutes = Math.round(Number(form.overtimeHours) * 60);
+
   const validateForm = () => {
-    if (!form.startDate || !form.endDate) return "Choose a start date and end date.";
-    if (form.endDate < form.startDate) return "The end date cannot be before the start date.";
+    if (isOvertime && !form.startDate) return "Choose the overtime date.";
+    if (isOvertime && !(overtimeMinutes >= 1 && overtimeMinutes <= 960)) return "Enter overtime of up to 16 hours.";
+    if (!form.startDate || !endDate) return "Choose a start date and end date.";
+    if (endDate < form.startDate) return "The end date cannot be before the start date.";
     if (!form.reason.trim()) return "Enter a reason for the request.";
     if (form.requestType === "work_from_home" && !form.workPlan.trim()) {
       return "Enter the work plan for Work From Home.";
@@ -328,10 +336,11 @@ export function LetterRequestWorkspace({
       p_request_id: requestId,
       p_request_type: form.requestType,
       p_start_date: form.startDate,
-      p_end_date: form.endDate,
+      p_end_date: endDate,
       p_reason: form.reason.trim(),
       p_work_plan: form.requestType === "work_from_home" ? form.workPlan.trim() : null,
       p_leave_type: form.requestType === "leave_of_absence" ? form.leaveType : null,
+      p_overtime_minutes: isOvertime ? overtimeMinutes : null,
       p_attachment_storage_path: attachmentPath,
       p_attachment_file_name: attachmentPath ? (selectedFile?.name || form.attachmentName || null) : null,
       p_attachment_mime_type: attachmentPath ? (selectedFile?.type || form.attachmentMimeType || null) : null,
@@ -451,7 +460,7 @@ export function LetterRequestWorkspace({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="touch-fields space-y-5">
       {canSubmit && formOpen ? (
         <div className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-[var(--color-overlay)] px-3 py-4 sm:px-5 sm:py-7" role="presentation">
           <section
@@ -467,7 +476,7 @@ export function LetterRequestWorkspace({
                   {editingId ? "Edit Letter Request" : "New Letter Request"}
                 </h2>
                 <p id="letter-request-dialog-description" className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
-                  Request permission to work from home or take a leave of absence.
+                  Request work from home, leave, absence, a holiday or overtime.
                 </p>
               </div>
               <button
@@ -498,8 +507,7 @@ export function LetterRequestWorkspace({
                   }}
                   disabled={saving}
                 >
-                  <option value="work_from_home">Work From Home</option>
-                  <option value="leave_of_absence">Leave of Absence</option>
+                  {requestTypes.map((type) => <option key={type} value={type}>{requestTypeLabel(type)}</option>)}
                 </select>
               </FieldLabel>
               {form.requestType === "leave_of_absence" ? (
@@ -516,10 +524,24 @@ export function LetterRequestWorkspace({
                     <option value="other">Other</option>
                   </select>
                 </FieldLabel>
+              ) : isOvertime ? (
+                <FieldLabel label="Overtime hours" required>
+                  <input
+                    className="input mt-1"
+                    type="number"
+                    min="0.25"
+                    max="16"
+                    step="0.25"
+                    value={form.overtimeHours}
+                    onChange={(event) => setForm((current) => ({ ...current, overtimeHours: event.target.value }))}
+                    disabled={saving}
+                    required
+                  />
+                </FieldLabel>
               ) : (
                 <div aria-hidden="true" />
               )}
-              <FieldLabel label="Start date" required>
+              <FieldLabel label={isOvertime ? "Overtime date" : "Start date"} required>
                 <input
                   className="input mt-1"
                   type="date"
@@ -530,7 +552,7 @@ export function LetterRequestWorkspace({
                   required
                 />
               </FieldLabel>
-              <FieldLabel label="End date" required>
+              {isOvertime ? <div aria-hidden="true" /> : <FieldLabel label="End date" required>
                 <input
                   className="input mt-1"
                   type="date"
@@ -541,7 +563,7 @@ export function LetterRequestWorkspace({
                   disabled={saving}
                   required
                 />
-              </FieldLabel>
+              </FieldLabel>}
               <FieldLabel label="Reason" required>
                 <textarea
                   className="input mt-1 min-h-24 resize-y sm:col-span-2"
@@ -644,8 +666,8 @@ export function LetterRequestWorkspace({
               </h2>
               <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
                 {isReviewer
-                  ? "Review pending Work From Home and Leave of Absence requests. Either General Manager or Payroll can decide each request."
-                  : "Track your submitted requests and the decision notes from General Manager or Payroll."}
+                  ? "Review pending requests. The General Manager, HR or Payroll can decide each one."
+                  : "Track your submitted requests and the decision notes."}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -666,7 +688,7 @@ export function LetterRequestWorkspace({
             <LoadingState variant="section" label="Loading Letter Requests..." />
           ) : requests.length ? (
             <div className="table-shell overflow-x-auto">
-              <table className="app-table w-full min-w-[920px] text-left text-[12px]">
+              <table className="app-table stack-table w-full min-w-[920px] text-left text-[12px]">
                 <thead>
                   <tr className="border-b border-[var(--color-border)] text-[11px] uppercase tracking-[0.04em] text-[var(--color-text-tertiary)]">
                     {isReviewer ? <th className="px-4 py-3">Requester</th> : null}
@@ -688,21 +710,22 @@ export function LetterRequestWorkspace({
                     const isSelected = selectedRequestId === requestId;
                     return (
                       <tr key={requestId} className="border-b border-[var(--color-border)] last:border-0 align-top">
-                        {isReviewer ? <td className="px-4 py-3 font-medium text-[var(--color-text-primary)]">{requester}</td> : null}
-                        <td className="px-4 py-3">
+                        {isReviewer ? <td data-label="Requester" className="stack-wide px-4 py-3 font-medium text-[var(--color-text-primary)]">{requester}</td> : null}
+                        <td className="stack-title px-4 py-3">
                           <div className="font-medium text-[var(--color-text-primary)]">{requestTypeLabel(request.request_type)}</div>
                           <div className="mt-0.5 text-[11px] text-[var(--color-text-tertiary)]">{value(request.request_no, "Letter Request")}</div>
                           {request.request_type === "leave_of_absence" ? <div className="mt-1 text-[11px] text-[var(--color-text-secondary)]">{leaveTypeLabel(request.leave_type)}</div> : null}
+                          {request.overtime_minutes ? <div className="mt-1 text-[11px] text-[var(--color-text-secondary)]">{formatMinutes(Number(request.overtime_minutes))}</div> : null}
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-[var(--color-text-secondary)]">
+                        <td data-label="Dates" className="stack-wide px-4 py-3 whitespace-nowrap text-[var(--color-text-secondary)]">
                           {formatDate(request.start_date)} – {formatDate(request.end_date)}
                         </td>
-                        <td className="px-4 py-3"><StatusBadge status={status} /></td>
-                        <td className="px-4 py-3 whitespace-nowrap text-[var(--color-text-secondary)]">{formatDateTime(request.updated_at ?? request.created_at)}</td>
-                        <td className="max-w-[220px] px-4 py-3 text-[var(--color-text-secondary)]">
+                        <td data-label="Status" className="stack-wide px-4 py-3"><StatusBadge status={status} /></td>
+                        <td data-label="Updated" className="stack-wide px-4 py-3 whitespace-nowrap text-[var(--color-text-secondary)]">{formatDateTime(request.updated_at ?? request.created_at)}</td>
+                        <td data-label="Note" data-empty={value(request.decision_note) ? undefined : true} className="stack-wide max-w-[220px] px-4 py-3 text-[var(--color-text-secondary)]">
                           <LongText text={value(request.decision_note, "—")} />
                         </td>
-                        <td className="px-4 py-3"><TableActions>
+                        <td className="stack-actions px-4 py-3"><TableActions>
                           <div className="flex justify-end gap-1">
                             <ActionIcon label="View" confirm={false} onClick={() => setViewRequest(request)}><Eye size={15} aria-hidden="true" /></ActionIcon>
                             <ActionIcon label={isSelected ? "Hide history" : "History"} confirm={false} onClick={() => setSelectedRequestId(isSelected ? null : requestId)}><ScrollText size={15} aria-hidden="true" /></ActionIcon>
@@ -819,12 +842,12 @@ export function LetterRequestWorkspace({
                     {value(viewRequest.work_plan, "No work plan was provided.")}
                   </p>
                 </div>
-              ) : (
+              ) : viewRequest.leave_type || viewRequest.overtime_minutes ? (
                 <div className="mt-5 border-t border-[var(--color-border)] pt-4">
-                  <h3 className="text-[13px] font-semibold text-[var(--color-text-primary)]">Leave type</h3>
-                  <p className="mt-2 text-[13px] text-[var(--color-text-secondary)]">{leaveTypeLabel(viewRequest.leave_type)}</p>
+                  <h3 className="text-[13px] font-semibold text-[var(--color-text-primary)]">{viewRequest.leave_type ? "Leave type" : "Overtime"}</h3>
+                  <p className="mt-2 text-[13px] text-[var(--color-text-secondary)]">{viewRequest.leave_type ? leaveTypeLabel(viewRequest.leave_type) : formatMinutes(Number(viewRequest.overtime_minutes))}</p>
                 </div>
-              )}
+              ) : null}
 
               {value(viewRequest.attachment_storage_path) ? (
                 <div className="mt-5 border-t border-[var(--color-border)] pt-4">

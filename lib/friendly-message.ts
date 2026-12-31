@@ -8,6 +8,9 @@ const CONNECTION = "Can't connect. Please check your internet and try again.";
 const BUSY = "The system is taking too long to respond. Please wait a moment and try again.";
 const GENERIC = "Something went wrong. Please try again, or contact your administrator.";
 
+/** Attendance wording: "Time Out" here is the end of a work day, not a slow connection. */
+const WORK_TIME = /\bTime Out\b|\btimed out today\b|\bbefore you time out\b/;
+
 const rules: [RegExp, string][] = [
   [/\bjwt\b|refresh token|session (expired|missing|not found)|not authenticated|PGRST301/i, LOGIN],
   [/access change actor does not match/i, LOGIN],
@@ -32,6 +35,7 @@ const rules: [RegExp, string][] = [
 const logged = new Set<string>();
 
 export function friendlyMessage(message: string): string {
+  if (WORK_TIME.test(message)) return message;
   const rule = rules.find(([pattern]) => pattern.test(message));
   if (!rule) return message;
   // The original stays available to whoever investigates the problem.

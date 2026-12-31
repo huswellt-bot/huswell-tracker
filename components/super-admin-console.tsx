@@ -70,6 +70,8 @@ const isPricingRole = (role: string) =>
 const canReceiveInternalFinanceCapability = (role: string) => {
   return role === "sales_pricing_officer";
 };
+// These accounts only open their own pages, so they get no extra permissions.
+const hasOwnPagesOnly = (role: string) => role === "hp_operator" || role === "hr";
 const titleCase = (value: string) =>
   value.replace(
     /(^|[^A-Za-z])([a-z])/g,
@@ -638,7 +640,7 @@ export function SuperAdminConsole({
                           ? editValues.production_approval_enabled
                           : false,
                       production_operations_enabled:
-                        role === "hp_operator"
+                        hasOwnPagesOnly(role)
                           ? false
                           : editValues.production_operations_enabled,
                       printing_operator_enabled:
@@ -646,7 +648,7 @@ export function SuperAdminConsole({
                           ? editValues.printing_operator_enabled
                           : false,
                       supplier_list_management_enabled:
-                        role === "hp_operator"
+                        hasOwnPagesOnly(role)
                           ? false
                           : editValues.supplier_list_management_enabled,
                     });
@@ -661,6 +663,7 @@ export function SuperAdminConsole({
                   <option value="accountant">Accounting &amp; Finance</option>
                   <option value="lead_coordinator">Lead &amp; Costing Coordinator</option>
                   <option value="hp_operator">HP Operator</option>
+                  <option value="hr">HR</option>
                   <option value="sales">Sales</option>
                   <option value="production">Production</option>
                   <option value="warehouse">Warehouse</option>
@@ -719,7 +722,7 @@ export function SuperAdminConsole({
                 <input
                   type="checkbox"
                   checked={editValues.supplier_list_management_enabled}
-                  disabled={editValues.role === "hp_operator"}
+                  disabled={hasOwnPagesOnly(editValues.role)}
                   onChange={(event) =>
                     setEditValues({
                       ...editValues,
@@ -760,7 +763,7 @@ export function SuperAdminConsole({
                 <input
                   type="checkbox"
                   checked={editValues.production_operations_enabled}
-                  disabled={editValues.role === "hp_operator"}
+                  disabled={hasOwnPagesOnly(editValues.role)}
                   onChange={(event) =>
                     setEditValues({
                       ...editValues,
@@ -892,7 +895,7 @@ export function SuperAdminConsole({
               <div>
                 <h2 className="text-[17px] font-semibold">Add User</h2>
                 <p className="mt-1 text-[14px] text-[#7d8797]">
-                  Create a Sales Executive, General Manager, Sales &amp; Pricing Officer, Finance, or Lead &amp; Costing Coordinator login.
+                  Create a Sales Executive, General Manager, Sales &amp; Pricing Officer, Finance, HR, or Lead &amp; Costing Coordinator login.
                 </p>
               </div>
               <button
@@ -951,7 +954,7 @@ export function SuperAdminConsole({
                           ? values.production_approval_enabled
                           : false,
                       production_operations_enabled:
-                        role === "hp_operator"
+                        hasOwnPagesOnly(role)
                           ? false
                           : values.production_operations_enabled,
                       printing_operator_enabled:
@@ -959,7 +962,7 @@ export function SuperAdminConsole({
                           ? values.printing_operator_enabled
                           : false,
                       supplier_list_management_enabled:
-                        role === "hp_operator"
+                        hasOwnPagesOnly(role)
                           ? false
                           : values.supplier_list_management_enabled,
                     });
@@ -972,6 +975,7 @@ export function SuperAdminConsole({
                   <option value="accountant">Accounting &amp; Finance</option>
                   <option value="lead_coordinator">Lead &amp; Costing Coordinator</option>
                   <option value="hp_operator">HP Operator</option>
+                  <option value="hr">HR</option>
                   <option value="sales">Sales</option>
                   <option value="production">Production</option>
                   <option value="warehouse">Warehouse</option>
@@ -1030,7 +1034,7 @@ export function SuperAdminConsole({
                 <input
                   type="checkbox"
                   checked={values.production_operations_enabled}
-                  disabled={values.role === "hp_operator"}
+                  disabled={hasOwnPagesOnly(values.role)}
                   onChange={(event) =>
                     setValues({
                       ...values,
@@ -1092,7 +1096,7 @@ export function SuperAdminConsole({
                 <input
                   type="checkbox"
                   checked={values.supplier_list_management_enabled}
-                  disabled={values.role === "hp_operator"}
+                  disabled={hasOwnPagesOnly(values.role)}
                   onChange={(event) =>
                     setValues({
                       ...values,

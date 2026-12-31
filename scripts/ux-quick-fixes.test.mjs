@@ -39,7 +39,7 @@ test("every account gets labelled sidebar groups", () => {
   assert.match(workspace, /nav\.length > 1 && \(/);
   const menus = workspace.slice(workspace.indexOf("const productionItems"), workspace.indexOf("const nav = navBase"));
   const labels = new Set([...menus.matchAll(/label: "([^"]+)"/g)].map((match) => match[1]));
-  assert.deepEqual([...labels].sort(), ["Accounting & Finance", "Company", "Operations", "Printing", "Sales & Marketing"]);
+  assert.deepEqual([...labels].sort(), ["Accounting & Finance", "Company", "HR", "Operations", "Printing", "Sales & Marketing"]);
 });
 
 test("only HP Operators keep Suppliers in the HP LATEX 700W menu", () => {
