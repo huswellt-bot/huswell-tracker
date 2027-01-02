@@ -137,7 +137,7 @@ export async function GET(request: Request) {
   const { data: jobOrder, error: jobOrderError } = await supabase
     .from("printing_job_requests")
     .select(
-      "job_order_no,receipt_no,requester_name,client_name,company_name,contact_number,delivery_address,product_rows,form_schema_snapshot,notes,status,created_at,submitted_at,reviewed_at,operated_by_name,prepared_by_signature_url,operated_by_signature_url",
+      "job_order_no,requester_name,client_name,company_name,contact_number,delivery_address,product_rows,form_schema_snapshot,notes,status,created_at,submitted_at,reviewed_at,operated_by_name,prepared_by_signature_url,operated_by_signature_url",
     )
     .eq("id", requestId)
     .maybeSingle();

@@ -35,8 +35,7 @@ test("History lists approved orders with search and a PDF button", () => {
   assert.match(workspace, /<ActionIcon label="Job Order PDF"/);
 });
 
-test("the Job Order PDF shows the receipt number", () => {
-  assert.match(route, /receipt_no/);
-  assert.match(pdf, />Receipt No\.</);
+test("the Job Order PDFs show only the Job Order number", () => {
+  assert.doesNotMatch(pdf, /Receipt No\.|receipt_no/);
   assert.match(pdf, />Job Order No\.</);
 });

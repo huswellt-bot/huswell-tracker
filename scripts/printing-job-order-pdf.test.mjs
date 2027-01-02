@@ -43,14 +43,16 @@ const bodyRowCount = (html) =>
 test("Job Order PDF is A5 portrait and follows the paper form", () => {
   const html = renderPrintingJobOrderHtml(baseInput, { logoSrc: pngDataUri });
   assert.match(html, /@page \{ size: 148mm 210mm;/);
-  assert.match(html, /HUSWELL TRADING/);
+  assert.match(html, /<h1 class="document-title">Job Order<\/h1>/);
+  assert.match(html, /72 Adrian St\., North Fairview Park Subd\./);
+  assert.doesNotMatch(html, /Revision/);
   assert.match(html, /www\.huswelltrading\.com/);
   assert.match(html, /sales@huswelltrading\.com/);
   assert.match(html, /0917-318-3354 \/ 0917-169-7153/);
   assert.match(html, /<img class="logo" src="data:image\/png;base64,/);
-  assert.match(html, />Job Order No\.<\/span>\s*<span class="receipt-no">JO-2026-0007<\/span>/);
-  assert.match(html, />Receipt No\.<\/span>\s*<span class="receipt-no">PR-2026-0051<\/span>/);
-  assert.match(html, /Date:<\/span>\s*<span[^>]*>Dec 21, 2026</);
+  assert.match(html, />Job Order No\.<\/span>\s*<span class="order-no">JO-2026-0007<\/span>/);
+  assert.doesNotMatch(html, /Receipt No|PR-2026-0051/);
+  assert.match(html, />Date<\/span>\s*<span>Dec 21, 2026</);
   for (const label of ["Client Name", "Company Name", "Contact Number", "Delivery Address"]) {
     assert.match(html, new RegExp(label));
   }
@@ -91,17 +93,17 @@ test("signatures sit over the printed names with their dates", () => {
   assert.match(html, /Prepared by/);
   assert.match(html, /Operated by/);
   assert.equal((html.match(/<img class="signature-image"/g) ?? []).length, 2);
-  assert.match(html, /<img class="signature-image"[^>]*>\s*<div class="signature-name">Dianne Cruz<\/div>/);
-  assert.match(html, /<img class="signature-image"[^>]*>\s*<div class="signature-name">Mark Operator<\/div>/);
-  assert.match(html, /Date:<\/span>\s*<span class="signature-date">Dec 21, 2026<\/span>/);
-  assert.match(html, /Date:<\/span>\s*<span class="signature-date">Dec 22, 2026<\/span>/);
+  assert.match(html, /<img class="signature-image"[^>]*>\s*<div class="signature-name line-below">Dianne Cruz<\/div>/);
+  assert.match(html, /<img class="signature-image"[^>]*>\s*<div class="signature-name line-below">Mark Operator<\/div>/);
+  assert.match(html, /Date:<\/span>\s*<span class="signature-date line-below">Dec 21, 2026<\/span>/);
+  assert.match(html, /Date:<\/span>\s*<span class="signature-date line-below">Dec 22, 2026<\/span>/);
 });
 
 test("missing signatures still print the name and date over a blank line", () => {
   const html = renderPrintingJobOrderHtml(baseInput);
   assert.doesNotMatch(html, /<img class="signature-image"/);
-  assert.match(html, /<div class="signature-name">Dianne Cruz<\/div>/);
-  assert.match(html, /<div class="signature-name">Mark Operator<\/div>/);
+  assert.match(html, /<div class="signature-name line-below">Dianne Cruz<\/div>/);
+  assert.match(html, /<div class="signature-name line-below">Mark Operator<\/div>/);
 });
 
 test("only embedded image data is used and text is escaped", () => {

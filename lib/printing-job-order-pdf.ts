@@ -10,7 +10,6 @@ type PdfColumn = {
 
 export type PrintingJobOrderPdfInput = {
   job_order_no: unknown;
-  receipt_no?: unknown;
   requester_name: unknown;
   client_name: unknown;
   company_name: unknown;
@@ -182,7 +181,7 @@ const revisionLabel = (input: unknown) =>
   Number(input) > 0 ? "Rev. " + Number(input) : "";
 
 const totalRow = (label: string, amount: string, strong = false) =>
-  `<div class="total-row${strong ? " total-row--final" : ""}"><span>${label}</span><span>${amount}</span></div>`;
+  `<div class="total-row${strong ? " total-row--final line-above" : ""}"><span>${label}</span><span>${amount}</span></div>`;
 
 const signatureBlock = (
   label: string,
@@ -193,18 +192,39 @@ const signatureBlock = (
         <div class="signatory-label">${label}</div>
         <div class="signature-area">
           ${signatureSrc ? `<img class="signature-image" src="${signatureSrc}" alt="">` : ""}
-          <div class="signature-name">${text(name, "") ? escapeHtml(name) : "&nbsp;"}</div>
+          <div class="signature-name line-below">${text(name, "") ? escapeHtml(name) : "&nbsp;"}</div>
         </div>
         <div class="signature-date-line"><span class="field-label">Date:</span>
-          <span class="signature-date">${escapeHtml(formatDate(date), "")}</span></div>
+          <span class="signature-date line-below">${escapeHtml(formatDate(date), "")}</span></div>
       </div>`;
 
+// Chromium rounds CSS borders up to 1px in PDFs. These SVG backgrounds draw 0.5px
+// lines just inside the box, so page rounding cannot clip them.
+const lineBackground = (shapes: string) =>
+  `background-image: url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"><g fill="none" stroke="#1f2328" stroke-width="0.5">${shapes}</g></svg>`)}"); background-repeat: no-repeat; background-size: 100% 100%;`;
+const lineTop = '<line x1="0" y1="0" x2="100%" y2="0" transform="translate(0 0.5)"/>';
+const lineRight = '<line x1="100%" y1="0" x2="100%" y2="100%" transform="translate(-0.5 0)"/>';
+const lineBottom = '<line x1="0" y1="100%" x2="100%" y2="100%" transform="translate(0 -0.5)"/>';
+const lineLeft = '<line x1="0" y1="0" x2="0" y2="100%" transform="translate(0.5 0)"/>';
+const roundedBox =
+  '<rect x="0.25" y="0.25" rx="6" style="width:calc(100% - 0.5px);height:calc(100% - 0.5px)"/>';
+const dottedLeft = '<line x1="0" y1="0" x2="0" y2="100%" stroke-dasharray="1 1.5" transform="translate(0.5 0)"/>';
+
+const THIN_LINE_STYLES = `      .line-below { ${lineBackground(lineBottom)} }
+      .line-above { ${lineBackground(lineTop)} }
+      .line-right { ${lineBackground(lineRight)} }
+      .line-box { ${lineBackground(roundedBox)} }
+      .signatory + .signatory { ${lineBackground(dottedLeft)} }
+      td { ${lineBackground(lineRight + lineBottom)} }
+      td:first-child { ${lineBackground(lineLeft + lineRight + lineBottom)} }
+      th { ${lineBackground(lineTop + lineRight + lineBottom)} }
+      th:first-child { ${lineBackground(lineTop + lineLeft + lineRight + lineBottom)} }`;
+
 const PRICE_STYLES = `      .right { text-align: right; }
-      .line-remarks { color: #57606a; font-size: 7px; }
-      .revision { font-size: 9px; font-weight: 700; }
+      .line-remarks { color: #57606a; font-size: 7pt; }
       .totals { margin: 6px 0 0 auto; page-break-inside: avoid; width: 52%; }
-      .total-row { display: flex; font-size: 8.5px; justify-content: space-between; padding: 2px 4px; }
-      .total-row--final { border-top: 1.2px solid #1f2328; font-size: 10px; font-weight: 700; margin-top: 2px; padding-top: 4px; }`;
+      .total-row { display: flex; font-size: 8pt; justify-content: space-between; padding: 2px 4px; }
+      .total-row--final { font-size: 9pt; font-weight: 700; margin-top: 2px; padding-top: 4px; }`;
 
 export function renderPrintingJobOrderHtml(
   input: PrintingJobOrderPdfInput,
@@ -266,77 +286,77 @@ export function renderPrintingJobOrderHtml(
     <style>
       @page { size: 148mm 210mm; margin: 8mm 8mm 7mm; }
       * { box-sizing: border-box; }
-      html, body { margin: 0; padding: 0; color: #1f2328; font-family: Arial, Helvetica, sans-serif; font-size: 8.5px; }
+      html, body { margin: 0; padding: 0; color: #1f2328; font-family: Arial, Helvetica, sans-serif; font-size: 8.5pt; }
       body { line-height: 1.3; }
-      .header { align-items: center; display: flex; gap: 10px; }
-      .logo-column { border-right: 1.5px solid #1f2328; flex: 0 0 52%; padding-right: 10px; }
-      .logo { display: block; max-height: 64px; max-width: 100%; object-fit: contain; }
+      .header { ${lineBackground(lineBottom)} align-items: stretch; display: flex; padding-bottom: 9px; }
+      .logo-column { align-items: center; display: flex; flex: 0 0 auto; padding-right: 12px; }
+      .logo { display: block; height: auto; width: 120px; }
       .brand-fallback { font-size: 20px; font-weight: 700; letter-spacing: 0.06em; }
-      .company { flex: 1 1 auto; min-width: 0; }
-      .company-name { font-size: 11px; font-weight: 700; margin-bottom: 3px; }
-      .company-line { font-size: 7.5px; margin-top: 1.5px; }
-      .number { align-items: baseline; display: flex; gap: 6px; margin-top: 5px; }
-      .number-second { margin-top: 1px; }
-      .number-label { color: #b42318; font-size: 9px; font-weight: 700; }
-      .receipt-no { color: #b42318; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; }
-      .date-line { align-items: flex-end; display: flex; gap: 4px; margin-top: 9px; width: 45%; }
+      .company { align-self: center; flex: 1 1 auto; font-size: 7pt; min-width: 0; padding-right: 10px; }
+      .document { align-self: stretch; display: flex; flex: 0 0 188px; flex-direction: column; justify-content: center; padding-left: 12px; }
+      .document-title { color: #b42318; font-size: 13pt; line-height: 1.15; margin: 0 0 5px; text-transform: uppercase; }
+      .document-row { align-items: baseline; display: flex; margin-top: 1.5px; }
+      .document-label { flex: 0 0 82px; }
+      .order-no { font-weight: 700; }
       .field-label { flex: 0 0 auto; font-weight: 700; }
-      .field-value { border-bottom: 1px solid #1f2328; flex: 1 1 auto; min-height: 11px; min-width: 0; overflow-wrap: anywhere; padding: 0 2px; }
-      .section-title { align-items: center; display: flex; font-size: 9px; font-weight: 700; gap: 6px; letter-spacing: 0.02em; margin: 11px 0 6px; text-transform: uppercase; }
-      .section-title::after { border-bottom: 1px solid #1f2328; content: ""; flex: 1 1 auto; }
-      .client-grid { display: grid; gap: 4px 12px; grid-template-columns: 1fr 1fr; }
+      .field-value { flex: 1 1 auto; min-height: 15px; min-width: 0; overflow-wrap: anywhere; padding: 0 2px; }
+      .section-title { align-items: center; display: flex; font-size: 8.5pt; font-weight: 700; gap: 6px; letter-spacing: 0.02em; margin: 8px 0 4px; page-break-after: avoid; text-transform: uppercase; }
+      .section-title::after { ${lineBackground(lineTop)} content: ""; flex: 1 1 auto; height: 3px; }
+      .client-grid { display: grid; gap: 4px 12px; grid-template-columns: 0.85fr 1.15fr; }
       .field { align-items: flex-end; display: flex; gap: 4px; }
-      table { border: 1.2px solid #1f2328; border-collapse: collapse; table-layout: fixed; width: 100%; }
-      th, td { border: 1px solid #1f2328; overflow-wrap: anywhere; padding: 2.5px 4px; text-align: left; vertical-align: top; white-space: pre-wrap; }
-      th { background: #e9ecef; font-size: 8px; text-align: center; }
-      td { font-size: 8px; height: 22px; }
+      table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: 100%; }
+      th, td { overflow-wrap: anywhere; line-height: 1.2; padding: 1.5px 4px; text-align: left; vertical-align: top; white-space: pre-wrap; }
+      th { background-color: #e9ecef; font-size: 8pt; text-align: center; }
+      td { font-size: 8pt; height: 22px; }
       tr { page-break-inside: avoid; }
+${THIN_LINE_STYLES}
 ${PRICE_STYLES}
-      .notes { border: 1.2px solid #1f2328; border-radius: 6px; min-height: 66px; padding: 5px 7px; }
+      .notes { min-height: 42px; padding: 4px 7px; page-break-inside: avoid; }
       .notes-label { font-weight: 700; margin-bottom: 2px; }
       .notes-text { overflow-wrap: anywhere; white-space: pre-wrap; }
       .signatures { display: grid; grid-template-columns: 1fr 1fr; page-break-inside: avoid; }
       .signatory { padding: 2px 10px 0; }
-      .signatory + .signatory { border-left: 1px dotted #1f2328; }
       .signatory-label { font-weight: 700; }
-      .signature-area { align-items: center; display: flex; flex-direction: column; justify-content: flex-end; min-height: 48px; }
+      .signature-area { align-items: center; display: flex; flex-direction: column; justify-content: flex-end; min-height: 42px; }
       .signature-image { display: block; height: 30px; margin-bottom: -2px; max-width: 75%; object-fit: contain; }
-      .signature-name { border-bottom: 1px solid #1f2328; padding-bottom: 1px; text-align: center; width: 100%; }
+      .signature-name { padding-bottom: 1px; text-align: center; width: 100%; }
       .signature-date-line { align-items: flex-end; display: flex; gap: 4px; margin-top: 5px; }
-      .signature-date { border-bottom: 1px solid #1f2328; flex: 1 1 auto; min-height: 11px; padding: 0 2px; }
+      .signature-date { flex: 1 1 auto; min-height: 15px; padding: 0 2px; }
     </style>
   </head>
   <body>
     <header class="header">
       <div class="logo-column">${logoSrc ? `<img class="logo" src="${logoSrc}" alt="Huswell Trading">` : `<div class="brand-fallback">Huswell</div>`}</div>
-      <div class="company">
-        <div class="company-name">HUSWELL TRADING</div>
-        <div class="company-line">www.huswelltrading.com</div>
-        <div class="company-line">sales@huswelltrading.com</div>
-        <div class="company-line">0917-318-3354 / 0917-169-7153</div>
-        <div class="number"><span class="number-label">Job Order No.</span>
-          <span class="receipt-no">${escapeHtml(input.job_order_no, "")}</span></div>
-        <div class="number number-second"><span class="number-label">Receipt No.</span>
-          <span class="receipt-no">${escapeHtml(input.receipt_no, "")}</span>${revision ? `<span class="revision">${revision}</span>` : ""}</div>
+      <div class="company line-right">
+        <div>72 Adrian St., North Fairview Park Subd., Brgy. North Fairview, Quezon City, Metro Manila</div>
+        <div>0917-318-3354 / 0917-169-7153</div>
+        <div>sales@huswelltrading.com</div>
+        <div>www.huswelltrading.com</div>
+      </div>
+      <div class="document">
+        <h1 class="document-title">${price ? "Printing Price" : "Job Order"}</h1>
+        <div class="document-row"><span class="document-label">Job Order No.</span>
+          <span class="order-no">${escapeHtml(input.job_order_no, "")}</span></div>
+        <div class="document-row"><span class="document-label">Date</span>
+          <span>${escapeHtml(formatDate(preparedDate), "")}</span></div>
+        ${revision ? `<div class="document-row"><span class="document-label">Revision</span>
+          <span>${revision}</span></div>` : ""}
       </div>
     </header>
 
-    <div class="date-line"><span class="field-label">Date:</span>
-      <span class="field-value">${escapeHtml(formatDate(preparedDate), "")}</span></div>
-
     <h2 class="section-title">Client Information</h2>
     <section class="client-grid">
-      <div class="field"><span class="field-label">Client Name:</span><span class="field-value">${escapeHtml(input.client_name, "")}</span></div>
-      <div class="field"><span class="field-label">Contact Number:</span><span class="field-value">${escapeHtml(input.contact_number, "")}</span></div>
-      <div class="field"><span class="field-label">Company Name:</span><span class="field-value">${escapeHtml(input.company_name, "")}</span></div>
-      <div class="field"><span class="field-label">Delivery Address:</span><span class="field-value">${escapeHtml(input.delivery_address, "")}</span></div>
+      <div class="field"><span class="field-label">Client Name:</span><span class="field-value line-below">${escapeHtml(input.client_name, "")}</span></div>
+      <div class="field"><span class="field-label">Contact Number:</span><span class="field-value line-below">${escapeHtml(input.contact_number, "")}</span></div>
+      <div class="field"><span class="field-label">Company Name:</span><span class="field-value line-below">${escapeHtml(input.company_name, "")}</span></div>
+      <div class="field"><span class="field-label">Delivery Address:</span><span class="field-value line-below">${escapeHtml(input.delivery_address, "")}</span></div>
     </section>
 
     <h2 class="section-title">Product Specifications</h2>
     ${productTable}
 
     <h2 class="section-title">Notes</h2>
-    <div class="notes">
+    <div class="notes line-box">
       <div class="notes-label">Notes / Remarks</div>
       <div class="notes-text">${escapeHtml(input.notes, "")}</div>
     </div>
@@ -352,7 +372,7 @@ ${PRICE_STYLES}
 
 /** The GM's copy: direct costs and every markup. The route refuses every other role. */
 export function renderPrintingBreakdownHtml(
-  input: Pick<PrintingJobOrderPdfInput, "job_order_no" | "receipt_no" | "client_name" | "company_name">,
+  input: Pick<PrintingJobOrderPdfInput, "job_order_no" | "client_name" | "company_name">,
   breakdown: PrintingPriceBreakdown,
   priceRevision: unknown,
   approvedAt: unknown,
@@ -366,16 +386,17 @@ export function renderPrintingBreakdownHtml(
     <style>
       @page { size: 148mm 210mm; margin: 8mm 8mm 7mm; }
       * { box-sizing: border-box; }
-      html, body { margin: 0; padding: 0; color: #1f2328; font-family: Arial, Helvetica, sans-serif; font-size: 8.5px; }
+      html, body { margin: 0; padding: 0; color: #1f2328; font-family: Arial, Helvetica, sans-serif; font-size: 8.5pt; }
       body { line-height: 1.3; }
-      h1 { font-size: 13px; margin: 0; }
-      .notice { color: #b42318; font-size: 8px; font-weight: 700; margin-top: 2px; }
+      h1 { font-size: 13pt; margin: 0; }
+      .notice { color: #b42318; font-size: 8pt; font-weight: 700; margin-top: 2px; }
       .meta { display: grid; gap: 3px 12px; grid-template-columns: 1fr 1fr; margin: 10px 0; }
-      .meta b { display: inline-block; min-width: 62px; }
-      table { border: 1.2px solid #1f2328; border-collapse: collapse; table-layout: fixed; width: 100%; }
-      th, td { border: 1px solid #1f2328; font-size: 8px; overflow-wrap: anywhere; padding: 3px 4px; text-align: left; vertical-align: top; }
-      th { background: #e9ecef; text-align: center; }
+      .meta b { display: inline-block; min-width: 82px; }
+      table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: 100%; }
+      th, td { font-size: 8pt; overflow-wrap: anywhere; padding: 3px 4px; text-align: left; vertical-align: top; }
+      th { background-color: #e9ecef; text-align: center; }
       tr { page-break-inside: avoid; }
+${THIN_LINE_STYLES}
 ${PRICE_STYLES}
       .totals { width: 64%; }
     </style>
@@ -384,8 +405,7 @@ ${PRICE_STYLES}
     <h1>Print Costing Breakdown</h1>
     <div class="notice">GENERAL MANAGER COPY - INTERNAL ONLY</div>
     <section class="meta">
-      <div><b>Job Order No.:</b> ${escapeHtml(input.job_order_no)}</div>
-      <div><b>Receipt No.:</b> ${escapeHtml(input.receipt_no)}${revision ? " · " + revision : ""}</div>
+      <div><b>Job Order No.:</b> ${escapeHtml(input.job_order_no)}${revision ? " · " + revision : ""}</div>
       <div><b>Client:</b> ${escapeHtml(input.client_name)}</div>
       <div><b>Company:</b> ${escapeHtml(input.company_name)}</div>
       <div><b>Approved:</b> ${escapeHtml(formatDate(approvedAt))}</div>
