@@ -246,7 +246,7 @@ export function PrintingSummary({
                         <TableActions>
                           <ActionIcon label="View" confirm={false} onClick={() => void openDetails(request)}><Eye size={15} aria-hidden="true" /></ActionIcon>
                           {request.costing_status === "approved" ? (
-                            <ActionIcon label="Final Price PDF" confirm={false} onClick={() => openPrintingPdf(request.id, "price")}><ReceiptText size={15} aria-hidden="true" /></ActionIcon>
+                            <ActionIcon label="Print Costing PDF" confirm={false} onClick={() => openPrintingPdf(request.id, "price")}><ReceiptText size={15} aria-hidden="true" /></ActionIcon>
                           ) : null}
                           {isGmRole(role) && request.costing_status === "approved" ? (
                             <ActionIcon label="Breakdown PDF" confirm={false} onClick={() => openPrintingPdf(request.id, "breakdown")}><FileText size={15} aria-hidden="true" /></ActionIcon>
@@ -961,7 +961,7 @@ export function PrintingCostingDialog({
                 ) : null}
                 <Button type="button" variant="outline" onClick={() => openPrintingPdf(request.id, "price")}>
                   <ReceiptText />
-                  Final Price PDF
+                  Print Costing PDF
                 </Button>
               </>
             ) : null}

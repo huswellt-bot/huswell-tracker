@@ -1625,7 +1625,7 @@ export function PrintingWorkspace({
                             <div className="flex justify-end gap-1">
                               <ActionIcon label="Job Order PDF" confirm={false} onClick={() => openPdf(request)}><FileText size={15} aria-hidden="true" /></ActionIcon>
                               {request.costing_status === "approved" ? (
-                                <ActionIcon label="Final Price PDF" confirm={false} onClick={() => openPrintingPdf(request.id, "price")}><ReceiptText size={15} aria-hidden="true" /></ActionIcon>
+                                <ActionIcon label="Print Costing PDF" confirm={false} onClick={() => openPrintingPdf(request.id, "price")}><ReceiptText size={15} aria-hidden="true" /></ActionIcon>
                               ) : null}
                             </div>
                           </TableActions></td>
@@ -2353,7 +2353,7 @@ export function RequestDetails({
           {request.status === "approved" && request.costing_status === "approved" ? (
             <Button type="button" variant="outline" onClick={() => openPrintingPdf(request.id, "price")}>
               <ReceiptText />
-              Final Price PDF
+              Print Costing PDF
             </Button>
           ) : null}
           <Button type="button" variant="outline" onClick={onClose}><X size={14} className="button-icon" aria-hidden="true" />
