@@ -90,6 +90,36 @@ export type PrintingStageInput = {
   receipt_no?: string | null;
 };
 
+export type PrintingRevision = {
+  id: string;
+  kind: "job_order" | "price";
+  status: "pending" | "accepted" | "declined" | "withdrawn" | "closed";
+  note: string;
+  requested_by: string | null;
+  requester_name: string | null;
+  requested_at: string;
+  decided_at: string | null;
+  decision_note: string | null;
+};
+
+/**
+ * The revision request to show on a record: the waiting one of any kind, or the
+ * last one of this kind if it was declined after the record was approved.
+ */
+export function shownRevision(
+  revisions: PrintingRevision[] | null | undefined,
+  kind: PrintingRevision["kind"],
+  approvedAt?: string | null,
+): PrintingRevision | null {
+  const pending = (revisions ?? []).find((revision) => revision.status === "pending");
+  if (pending) return pending;
+  const last = (revisions ?? [])
+    .filter((revision) => revision.kind === kind)
+    .sort((left, right) => Date.parse(right.requested_at) - Date.parse(left.requested_at))[0];
+  if (last?.status !== "declined") return null;
+  return !approvedAt || Date.parse(last.decided_at ?? "") > Date.parse(approvedAt) ? last : null;
+}
+
 /** One label for where a request is now. A receipt number means it was approved before. */
 export function printingStage(request: PrintingStageInput): {
   label: string;

@@ -182,6 +182,7 @@ import { LetterRequestWorkspace } from "@/components/letter-request-workspace";
 import { PrintingWorkspace } from "@/components/printing-workspace";
 import { SegmentedToggle, markupBasisOptions } from "@/components/ui/segmented-toggle";
 import { PrintingCosting, PrintingCostingDialog, PrintingMarkupSettings, PrintingSummary, usePrintingRequests } from "@/components/printing-costing";
+import { printingStage, type PrintingRevision } from "@/lib/printing-costing";
 import type { RequestRow as PrintingRequestRow } from "@/components/printing-workspace";
 import { PurchaseRequestWorkspace } from "@/components/purchase-requests";
 import type { PurchaseProject } from "@/lib/purchase-requests";
@@ -518,7 +519,9 @@ type ApprovalQueueItem = {
     id: unknown;
     fields: [label: string, value: ReactNode][];
     quotation?: Row;
-    decide: (decision: ApprovalDecision) => Promise<void>;
+    /** A user asks to reopen an approved record. Declining needs a note. */
+    revisionReason?: string;
+    decide: (decision: ApprovalDecision, note?: string) => Promise<void>;
   };
 };
 export type QuotationPdfRow = Row;
@@ -2326,6 +2329,7 @@ const workspaceViewTables = (
       "project_schedules",
       "project_schedule_revision_requests",
       "project_schedule_completion_requests",
+      "production_jobs",
     ];
   if (view === "Settings")
     return ["business_settings", "organization_members", "profiles"];
@@ -16025,8 +16029,6 @@ function PriceQuotationWorkspace({
   const editorOpen = record !== null;
   // The address whose quotation is filled in below.
   const [editorPath, setEditorPath] = useState<string | null>(null);
-  // The approved quotation being reopened, until the list shows its new status.
-  const [reopenedId, setReopenedId] = useState<string | null>(null);
   // The quotation just saved. It opens again only after the list is refreshed.
   const [savedId, setSavedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Row | null>(null);
@@ -16054,6 +16056,9 @@ function PriceQuotationWorkspace({
   const [pdfQuote, setPdfQuote] = useState<Row | null>(null);
   const [pdfWindow, setPdfWindow] = useState<Window | null>(null);
   const [revisionNoteQuote, setRevisionNoteQuote] = useState<Row | null>(null);
+  const [revisionAskQuote, setRevisionAskQuote] = useState<Row | null>(null);
+  const [revisionAskNote, setRevisionAskNote] = useState("");
+  const [declinedRevision, setDeclinedRevision] = useState<Row | null>(null);
   const [illustrationQuote, setIllustrationQuote] = useState<Row | null>(null);
   const [printAfterOpen, setPrintAfterOpen] = useState(false);
   const canPrepare = isProjectOfficerRole(role);
@@ -16075,7 +16080,7 @@ function PriceQuotationWorkspace({
     canManageQuotationAsOrigin(quote) &&
     !quote.costing_source_id &&
     !isPricingOfficerRevision(quote) &&
-    (quote.id === reopenedId || ["draft", "needs_revision"].includes(text(quote.status)));
+    ["draft", "needs_revision"].includes(text(quote.status));
   const quotations = useMemo(
     () =>
       store.quotations.filter(
@@ -16302,7 +16307,6 @@ function PriceQuotationWorkspace({
   const resetEditor = () => {
     // Saving ends when the form closes, so it cannot be sent twice while it does.
     setSaving(false);
-    setReopenedId(null);
     setEditing(null);
     setLeadId("");
     setProjectType("");
@@ -16528,22 +16532,21 @@ function PriceQuotationWorkspace({
     );
     setSaving(false);
     if (error) return notice(error.message);
-    notice("Price Quotation revision request unsubmitted.");
+    notice("Revision request withdrawn. The Price Quotation stays approved.");
     await reload();
   };
-  const beginRevision = async (quote: Row) => {
+  const askRevision = async () => {
+    if (!revisionAskQuote) return;
     setSaving(true);
-    const { error } = await createClient().rpc("begin_price_quotation_revision", {
-      p_quotation_id: quote.id,
+    const { error } = await createClient().rpc("request_price_quotation_revision", {
+      p_quotation_id: revisionAskQuote.id,
+      p_note: revisionAskNote.trim(),
     });
     setSaving(false);
     if (error) return notice(error.message);
+    setRevisionAskQuote(null);
+    notice("Revision request sent to the General Manager. The Price Quotation stays approved until it is accepted.");
     await reload();
-    if (window.location.pathname === QUOTATION_LIST_PATH) {
-      setReopenedId(text(quote.id));
-      openRecord(quotationFormPath(text(quote.id)));
-    }
-    notice("Update the Price Quotation, then submit it to the pricing team.");
   };
   const canDeletePriceQuotation = (quote: Row) =>
     isGeneralManager ||
@@ -16796,6 +16799,15 @@ function PriceQuotationWorkspace({
                 request.quotation_id === quote.id &&
                 text(request.status) === "pending",
             );
+            const lastRevisionRequest = store.price_quotation_revision_requests
+              .filter((request) => request.quotation_id === quote.id)
+              .sort((left, right) => text(right.submitted_at, "").localeCompare(text(left.submitted_at, "")))[0];
+            const declinedRequest =
+              text(quote.status) === "approved" &&
+              text(lastRevisionRequest?.status) === "rejected" &&
+              new Date(text(lastRevisionRequest.decided_at, "")) > new Date(text(quote.approved_at, ""))
+                ? lastRevisionRequest
+                : undefined;
             const illustrationCount =
               store.price_quotation_illustrations.filter(
                 (illustration) => illustration.quotation_id === quote.id,
@@ -16812,8 +16824,8 @@ function PriceQuotationWorkspace({
                 <td className="px-5 py-3"><Status value={quote.status} /></td>
                 <td className="px-5 py-3">{quotationTab === "costing"
                   ? text(store.profiles.find((profile) => profile.id === costingHolder(store.price_quotation_costing_sessions, quote.id, now)?.officerId)?.full_name, "Sales & Pricing Officer")
-                  : priceRevisionRequest ? "Requested" : "—"}</td>
-                <td className="px-5 py-3">{text(quote.status) === "needs_revision" ? <NoteAction label="View revision note" tone="amber" onClick={() => setRevisionNoteQuote(quote)} /> : "—"}</td>
+                  : priceRevisionRequest ? "Waiting for the GM" : declinedRequest ? "Declined" : "—"}</td>
+                <td className="px-5 py-3">{text(quote.status) === "needs_revision" ? <NoteAction label="View revision note" tone="amber" onClick={() => setRevisionNoteQuote(quote)} /> : declinedRequest ? <NoteAction label="View declined reason" tone="amber" onClick={() => setDeclinedRevision(declinedRequest)} /> : "—"}</td>
                 <td className="px-5 py-3">{text(quote.status) === "approved" ? day(quote.approved_at) : day(quote.submitted_at)}</td>
                 <td className="px-5 py-3"><TableActions><div className="flex items-center gap-1">
                   {isGeneralManager && quotationTab === "costing" && (
@@ -16831,20 +16843,21 @@ function PriceQuotationWorkspace({
                   {isProjectOfficerRole(role) && canEditAsOrigin && text(quote.status) === "pending" && (
                     <ActionIcon label="Unsubmit and return to draft" tone="amber" loading={saving} disabled={saving} onClick={() => void unsubmit(quote)}><RotateCcw size={15} /></ActionIcon>
                   )}
-                  {isProjectOfficerRole(role) && canEditAsOrigin && priceRevisionRequest && (
+                  {isProjectOfficerRole(role) && priceRevisionRequest && priceRevisionRequest.submitted_by === currentUserId && (
                     <ActionIcon
-                      label="Unsubmit Price Quotation revision request"
+                      label="Withdraw revision request"
                       tone="amber"
                       loading={saving}
                       disabled={saving}
                       confirm
+                      confirmationDescription="Withdraw this revision request? The Price Quotation stays approved as it is."
                       onClick={() => void unsubmitRevisionRequest(priceRevisionRequest)}
                     >
-                      <RotateCcw size={15} />
+                      <Undo2 size={15} />
                     </ActionIcon>
                   )}
-                  {canEditAsOrigin && !isLegacy && text(quote.status) === "approved" && (
-                    <ActionIcon label="Edit and resubmit Price Quotation" tone="amber" loading={saving} disabled={saving || Boolean(priceRevisionRequest)} onClick={() => void beginRevision(quote)}><RotateCcw size={15} /></ActionIcon>
+                  {canPrepare && !isLegacy && !priceRevisionRequest && text(quote.status) === "approved" && Boolean(currentUserId) && [quote.created_by, quote.prepared_by_user_id].includes(currentUserId) && (
+                    <ActionIcon label="Request revision" tone="amber" confirm={false} disabled={saving} onClick={() => { setRevisionAskNote(""); setRevisionAskQuote(quote); }}><RotateCcw size={15} /></ActionIcon>
                   )}
                   {canDeletePriceQuotation(quote) && (
                     <ActionIcon
@@ -16891,6 +16904,26 @@ function PriceQuotationWorkspace({
         titleId="price-quotation-revision-note-title"
         onClose={() => setRevisionNoteQuote(null)}
       />
+      <NoteDialog
+        open={Boolean(declinedRevision)}
+        title="Revision request declined"
+        context={declinedRevision ? text(store.quotations.find((quote) => quote.id === declinedRevision.quotation_id)?.quotation_no, "Price Quotation") : undefined}
+        note={text(declinedRevision?.decision_note, "")}
+        emptyText="No reason was provided."
+        titleId="price-quotation-declined-revision-title"
+        onClose={() => setDeclinedRevision(null)}
+      />
+      <RevisionRequestDialog
+        open={Boolean(revisionAskQuote)}
+        documentLabel="Price Quotation"
+        detail="The General Manager decides. Until then the Price Quotation stays approved. If accepted, you edit it and it goes through pricing and approval again."
+        label="Reason"
+        note={revisionAskNote}
+        setNote={setRevisionAskNote}
+        saving={saving}
+        onClose={() => setRevisionAskQuote(null)}
+        onSubmit={() => void askRevision()}
+      />
       {illustrationQuote && (
         <div className="fixed inset-0 z-[70] grid place-items-center bg-[#151922]/40 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setIllustrationQuote(null); }}>
           <section role="dialog" aria-modal="true" aria-labelledby="price-quotation-illustrations-title" className="w-full max-w-4xl rounded-[14px] border border-[#d9e0e9] bg-white p-5 shadow-xl">
@@ -16916,7 +16949,7 @@ function PriceQuotationWorkspace({
 function PriceQuotationReviewContentLegacy({ lines, prices, setPrices, subtotal, vatRate, setVatRate, tax, shipping, setShipping, total, terms, setTerms, bankDetails, setBankDetails, revisionNote, setRevisionNote, close, saving, working, review }: {
   lines: Row[]; prices: Record<string, string>; setPrices: (next: Record<string, string> | ((current: Record<string, string>) => Record<string, string>)) => void; subtotal: number; vatRate: string; setVatRate: (value: string) => void; tax: number; shipping: string; setShipping: (value: string) => void; total: number; terms: string[]; setTerms: (next: string[] | ((current: string[]) => string[])) => void; bankDetails: BankDetail[]; setBankDetails: (next: BankDetail[] | ((current: BankDetail[]) => BankDetail[])) => void; revisionNote: string; setRevisionNote: (value: string) => void; close: () => void; saving: boolean; working: boolean; review: (decision: "approved" | "needs_revision") => Promise<void>;
 }) {
-  return <div className="mt-5 space-y-5"><section className="overflow-hidden rounded-xl border border-[#e1e6ee]"><Table labels={["Item", "Description", "Quantity", "Selling Price / Unit", "Amount"]} minWidth={0}>{lines.map((line, index) => { const price = n(prices[text(line.id)]); return <tr key={text(line.id)}><td className="px-4 py-3 text-center">{index + 1}</td><td className="px-4 py-3 font-medium"><LongText text={text(line.description)} /></td><td className="px-4 py-3 text-center">{n(line.quantity)}</td><td className="px-4 py-2"><input aria-label={`Selling price for ${text(line.description)}`} type="number" min="0" step="any" value={prices[text(line.id)] ?? ""} onChange={(event) => setPrices((current) => ({ ...current, [text(line.id)]: event.target.value }))} className="input mt-0 text-right" /></td><td className="whitespace-nowrap px-4 py-3 text-right font-semibold">{peso.format(n(line.quantity) * price)}</td></tr>; })}</Table><Table labels={["Quotation Total", "Amount"]} minWidth={0}><tr><td className="px-4 py-3">Subtotal</td><td className="whitespace-nowrap px-4 py-3 text-right font-medium">{peso.format(subtotal)}</td></tr><tr><td className="px-4 py-2">Tax <input aria-label="Tax percentage" type="number" min="0" step="any" value={vatRate} onChange={(event) => setVatRate(event.target.value)} className="input ml-2 mt-0 w-20 px-2 py-1 text-right" />%</td><td className="whitespace-nowrap px-4 py-3 text-right">{peso.format(tax)}</td></tr><tr><td className="px-4 py-2">Shipping / Handling</td><td className="px-4 py-2"><input aria-label="Shipping and handling" type="number" min="0" step="any" value={shipping} onChange={(event) => setShipping(event.target.value)} className="input mt-0 text-right" /></td></tr><tr className="bg-[#eff7f1] text-[15px] font-bold text-[#176b40]"><td className="px-4 py-3">Total</td><td className="whitespace-nowrap px-4 py-3 text-right">{peso.format(total)}</td></tr></Table></section><section className="rounded-xl border border-[#e1e6ee] p-4"><div className="flex items-center justify-between"><h3 className="text-[14px] font-semibold">Terms and Conditions</h3><Button secondary onClick={() => setTerms((current) => [...current, ""])}><Plus size={13} /> Add term</Button></div><div className="mt-3 space-y-2">{terms.map((term, index) => <div key={`${index}-${term}`} className="flex gap-2"><span className="pt-2 text-[12px] text-[#7d8797]">{index + 1}.</span><input value={term} onChange={(event) => setTerms((current) => current.map((value, itemIndex) => itemIndex === index ? titleCaseEntry(event.target.value, "term") : value))} className="input mt-0 flex-1" /><button type="button" aria-label={`Remove term ${index + 1}`} onClick={() => setTerms((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="grid size-9 place-items-center rounded text-[#8a95a6] hover:bg-[#fff1f1] hover:text-[#b42318]"><Trash2 size={15} /></button></div>)}</div></section><section className="rounded-xl border border-[#e1e6ee] p-4"><div className="flex items-center justify-between"><h3 className="text-[14px] font-semibold">Bank Details</h3><Button secondary onClick={() => setBankDetails((current) => [...current, { bank_name: "", account_name: "", account_number: "" }])}><Plus size={13} /> Add bank</Button></div><div className="mt-3 space-y-2">{bankDetails.map((bank, index) => <div key={index} className="grid gap-2 sm:grid-cols-[.8fr_1fr_1fr_auto]"><input aria-label={`Bank ${index + 1} name`} value={bank.bank_name} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, bank_name: event.target.value } : value))} placeholder="Bank" className="input mt-0" /><input aria-label={`Bank ${index + 1} account name`} value={bank.account_name} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, account_name: event.target.value } : value))} placeholder="Account name" className="input mt-0" /><input aria-label={`Bank ${index + 1} account number`} value={bank.account_number} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, account_number: event.target.value } : value))} placeholder="Account number" className="input mt-0" /><button type="button" aria-label={`Remove bank ${index + 1}`} onClick={() => setBankDetails((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="grid size-9 place-items-center rounded text-[#8a95a6] hover:bg-[#fff1f1] hover:text-[#b42318]"><Trash2 size={15} /></button></div>)}</div></section><label className="block text-[12px] font-medium text-[#202938]">Revision note<textarea rows={3} value={revisionNote} onChange={(event) => setRevisionNote(titleCaseEntry(event.target.value, "revision_note"))} placeholder="Required only when returning for revision" className="input mt-1 min-h-[78px] resize-y" /></label><div className="flex justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Close</Button><Button secondary loading={saving || working} disabled={saving || working} onClick={() => void review("needs_revision")}><RotateCcw size={14} /> Return for revision</Button><Button tone="green" loading={saving || working} disabled={saving || working} onClick={() => void review("approved")}><Check size={14} /> Approve Price Quotation</Button></div></div>;
+  return <div className="mt-5 space-y-5"><section className="overflow-hidden rounded-xl border border-[#e1e6ee]"><Table labels={["Item", "Description", "Quantity", "Selling Price / Unit", "Amount"]} minWidth={0}>{lines.map((line, index) => { const price = n(prices[text(line.id)]); return <tr key={text(line.id)}><td className="px-4 py-3 text-center">{index + 1}</td><td className="px-4 py-3 font-medium"><LongText text={text(line.description)} /></td><td className="px-4 py-3 text-center">{n(line.quantity)}</td><td className="px-4 py-2"><input aria-label={`Selling price for ${text(line.description)}`} type="number" min="0" step="any" value={prices[text(line.id)] ?? ""} onChange={(event) => setPrices((current) => ({ ...current, [text(line.id)]: event.target.value }))} className="input mt-0 text-right" /></td><td className="whitespace-nowrap px-4 py-3 text-right font-semibold">{peso.format(n(line.quantity) * price)}</td></tr>; })}</Table><Table labels={["Quotation Total", "Amount"]} minWidth={0}><tr><td className="px-4 py-3">Subtotal</td><td className="whitespace-nowrap px-4 py-3 text-right font-medium">{peso.format(subtotal)}</td></tr><tr><td className="px-4 py-2">Tax <input aria-label="Tax percentage" type="number" min="0" step="any" value={vatRate} onChange={(event) => setVatRate(event.target.value)} className="input ml-2 mt-0 w-20 px-2 py-1 text-right" />%</td><td className="whitespace-nowrap px-4 py-3 text-right">{peso.format(tax)}</td></tr><tr><td className="px-4 py-2">Shipping / Handling</td><td className="px-4 py-2"><input aria-label="Shipping and handling" type="number" min="0" step="any" value={shipping} onChange={(event) => setShipping(event.target.value)} className="input mt-0 text-right" /></td></tr><tr className="bg-[#eff7f1] text-[15px] font-bold text-[#176b40]"><td className="px-4 py-3">Total</td><td className="whitespace-nowrap px-4 py-3 text-right">{peso.format(total)}</td></tr></Table></section><section className="rounded-xl border border-[#e1e6ee] p-4"><div className="flex items-center justify-between"><h3 className="text-[14px] font-semibold">Terms and Conditions</h3><Button secondary onClick={() => setTerms((current) => [...current, ""])}><Plus size={13} /> Add term</Button></div><div className="mt-3 space-y-2">{terms.map((term, index) => <div key={`${index}-${term}`} className="flex gap-2"><span className="pt-2 text-[12px] text-[#7d8797]">{index + 1}.</span><input value={term} onChange={(event) => setTerms((current) => current.map((value, itemIndex) => itemIndex === index ? titleCaseEntry(event.target.value, "term") : value))} className="input mt-0 flex-1" /><button type="button" aria-label={`Remove term ${index + 1}`} onClick={() => setTerms((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="grid size-9 place-items-center rounded text-[#8a95a6] hover:bg-[#fff1f1] hover:text-[#b42318]"><Trash2 size={15} /></button></div>)}</div></section><section className="rounded-xl border border-[#e1e6ee] p-4"><div className="flex items-center justify-between"><h3 className="text-[14px] font-semibold">Bank Details</h3><Button secondary onClick={() => setBankDetails((current) => [...current, { bank_name: "", account_name: "", account_number: "" }])}><Plus size={13} /> Add bank</Button></div><div className="mt-3 space-y-2">{bankDetails.map((bank, index) => <div key={index} className="grid gap-2 sm:grid-cols-[.8fr_1fr_1fr_auto]"><input aria-label={`Bank ${index + 1} name`} value={bank.bank_name} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, bank_name: event.target.value } : value))} placeholder="Bank" className="input mt-0" /><input aria-label={`Bank ${index + 1} account name`} value={bank.account_name} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, account_name: event.target.value } : value))} placeholder="Account name" className="input mt-0" /><input aria-label={`Bank ${index + 1} account number`} value={bank.account_number} onChange={(event) => setBankDetails((current) => current.map((value, itemIndex) => itemIndex === index ? { ...value, account_number: event.target.value } : value))} placeholder="Account number" className="input mt-0" /><button type="button" aria-label={`Remove bank ${index + 1}`} onClick={() => setBankDetails((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="grid size-9 place-items-center rounded text-[#8a95a6] hover:bg-[#fff1f1] hover:text-[#b42318]"><Trash2 size={15} /></button></div>)}</div></section><label className="block text-[12px] font-medium text-[#202938]">Revision note<textarea rows={3} value={revisionNote} onChange={(event) => setRevisionNote(titleCaseEntry(event.target.value, "revision_note"))} placeholder="Required only when requesting a revision" className="input mt-1 min-h-[78px] resize-y" /></label><div className="flex justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Close</Button><Button secondary loading={saving || working} disabled={saving || working} onClick={() => void review("needs_revision")}><RotateCcw size={14} /> Request revision</Button><Button tone="green" loading={saving || working} disabled={saving || working} onClick={() => void review("approved")}><Check size={14} /> Approve Price Quotation</Button></div></div>;
 }
 
 /*
@@ -17264,6 +17297,8 @@ type PriceQuotationReviewContentProps = {
 function RevisionRequestDialog({
   open,
   documentLabel,
+  detail = `Add the revision note for this ${documentLabel}.`,
+  label = "Revision note",
   note,
   setNote,
   saving,
@@ -17272,6 +17307,8 @@ function RevisionRequestDialog({
 }: {
   open: boolean;
   documentLabel: string;
+  detail?: string;
+  label?: string;
   note: string;
   setNote: (value: string) => void;
   saving: boolean;
@@ -17300,10 +17337,10 @@ function RevisionRequestDialog({
         <div className="flex items-start justify-between gap-4 border-b border-[var(--color-border)] pb-3">
           <div>
             <h2 id="revision-request-title" className="text-[16px] font-semibold text-[var(--color-text-primary)]">
-              Request Revision
+              Request revision
             </h2>
             <p className="mt-1 text-[12px] text-[var(--color-text-secondary)]">
-              Add the revision note for this {documentLabel}.
+              {detail}
             </p>
           </div>
           <button
@@ -17317,9 +17354,10 @@ function RevisionRequestDialog({
           </button>
         </div>
         <label className="mt-4 block text-[12px] font-medium text-[var(--color-text-primary)]">
-          Revision note
+          {label}
           <textarea
             rows={5}
+            maxLength={2000}
             value={note}
             onChange={(event) => setNote(event.target.value)}
             placeholder="Explain what needs to be revised."
@@ -17336,7 +17374,7 @@ function RevisionRequestDialog({
             className="inline-flex min-h-8 items-center gap-1.5 rounded-[var(--radius-control)] bg-[var(--color-accent)] px-3 text-[13px] font-medium text-[var(--color-on-accent)] transition-colors hover:bg-[var(--color-accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
           ><Send size={14} className="button-icon" aria-hidden="true" />
             {saving && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
-            Request Revision
+            Request revision
           </button>
         </div>
       </form>
@@ -17899,7 +17937,7 @@ function PriceQuotationReviewContent({
       </section>
       {!finalApproval && <label className="block text-[12px] font-medium text-[#202938]">Note to General Manager (optional)<textarea rows={4} value={submissionNote} onChange={(event) => setSubmissionNote(event.target.value)} placeholder="Add explanations or exceptions. Enter prices in the Approved Selling Price / Unit fields above." className="input mt-1 min-h-[96px] resize-y" /></label>}
       </fieldset>
-      {!readOnly && <div className="flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary disabled={saving || working} onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>{releaseCosting && <Button secondary disabled={saving || working} onClick={releaseCosting}><Unlock size={14} className="button-icon" aria-hidden="true" />Release costing</Button>}{saveDraft && <Button secondary loading={saving || working || costingsLoading} disabled={saving || working || costingsLoading} onClick={saveDraft}><Save size={14} className="button-icon" aria-hidden="true" />Save draft</Button>}{!pricingRevision && <Button secondary loading={saving || working || costingsLoading} disabled={saving || working || costingsLoading} onClick={() => setRevisionDialogOpen(true)}><RotateCcw size={14} /> Request Revision</Button>}<Button tone="green" loading={saving || working || costingsLoading} disabled={saving || working || costingsLoading} onClick={() => void review("approved")}><Check size={14} /> {pricingRevision ? `Resubmit ${documentLabel} to General Manager` : finalApproval ? `Approve ${documentLabel}` : `Submit ${documentLabel} to General Manager`}</Button></div>}
+      {!readOnly && <div className="flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4"><Button secondary disabled={saving || working} onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>{releaseCosting && <Button secondary disabled={saving || working} onClick={releaseCosting}><Unlock size={14} className="button-icon" aria-hidden="true" />Release costing</Button>}{saveDraft && <Button secondary loading={saving || working || costingsLoading} disabled={saving || working || costingsLoading} onClick={saveDraft}><Save size={14} className="button-icon" aria-hidden="true" />Save draft</Button>}{!pricingRevision && <Button secondary loading={saving || working || costingsLoading} disabled={saving || working || costingsLoading} onClick={() => setRevisionDialogOpen(true)}><RotateCcw size={14} /> Request revision</Button>}<Button tone="green" loading={saving || working || costingsLoading} disabled={saving || working || costingsLoading} onClick={() => void review("approved")}><Check size={14} /> {pricingRevision ? `Resubmit ${documentLabel} to General Manager` : finalApproval ? `Approve ${documentLabel}` : `Submit ${documentLabel} to General Manager`}</Button></div>}
       <RevisionRequestDialog
         open={revisionDialogOpen}
         documentLabel={documentLabel}
@@ -18689,7 +18727,7 @@ function PriceQuotationReview({
       return false;
     }
     leaveSaved();
-    notice(decision === "approved" ? (finalApproval ? `${documentLabel} approved.` : pricingRevision ? `${documentLabel} resubmitted to the General Manager.` : `${documentLabel} submitted to the General Manager.`) : `${documentLabel} returned for revision.`);
+    notice(decision === "approved" ? (finalApproval ? `${documentLabel} approved.` : pricingRevision ? `${documentLabel} resubmitted to the General Manager.` : `${documentLabel} submitted to the General Manager.`) : `Revision request sent for this ${documentLabel}.`);
     await reload();
     return true;
     } catch (error) {
@@ -19094,7 +19132,7 @@ function GeneralManagerCostingReview({
         </div>
         <div className="mt-6 flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4">
           <Button secondary disabled={saving} onClick={requestClose}><X size={14} className="button-icon" aria-hidden="true" />Cancel</Button>
-          <Button secondary loading={saving} disabled={saving} onClick={() => decide("needs_revision", changes, revisionNote, leaveSaved)}><RotateCcw size={14} /> Return for revision</Button>
+          <Button secondary loading={saving} disabled={saving} onClick={() => decide("needs_revision", changes, revisionNote, leaveSaved)}><RotateCcw size={14} /> Request revision</Button>
           <Button tone="green" loading={saving} disabled={saving} onClick={() => decide("approved", changes, "", leaveSaved)}><Check size={14} /> Approve & Create Price Quotation</Button>
         </div>
       </div>
@@ -19265,7 +19303,7 @@ function SubmissionReview({
             onClick={() => decide("needs_revision")}
           >
             <RotateCcw size={14} />
-            Return for revision
+            Request revision
           </Button>
           <Button
             tone="green"
@@ -19337,11 +19375,11 @@ function ProjectEditRequestReview({
         </Table>
         <label className="mt-4 block text-[12px] font-medium text-[#202938]">
           Revision note
-          <textarea rows={3} value={note} onChange={(event) => setNote(titleCaseEntry(event.target.value, "note"))} className="input mt-1 min-h-[76px] resize-y" placeholder="Required when returning for revision" />
+          <textarea rows={3} value={note} onChange={(event) => setNote(titleCaseEntry(event.target.value, "note"))} className="input mt-1 min-h-[76px] resize-y" placeholder="Required when requesting a revision" />
         </label>
         <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4">
           <Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Close</Button>
-          <Button secondary loading={saving} disabled={saving || !note.trim()} onClick={() => decide("needs_revision", note)}><RotateCcw size={14} /> Return for revision</Button>
+          <Button secondary loading={saving} disabled={saving || !note.trim()} onClick={() => decide("needs_revision", note)}><RotateCcw size={14} /> Request revision</Button>
           <Button tone="green" loading={saving} disabled={saving} onClick={() => decide("approved", note)}><Check size={14} /> Approve edit</Button>
         </div>
       </section>
@@ -19449,14 +19487,14 @@ function LeadChangeRequestReview({
         )}
         <label className="mt-4 block text-[12px] font-medium text-[#202938]">
           {isDeletion ? "Decision note" : "Revision note"}
-          <textarea rows={3} value={note} onChange={(event) => setNote(titleCaseEntry(event.target.value, "note"))} className="input mt-1 min-h-[76px] resize-y" placeholder={isDeletion ? "Optional note for the Sales Executive" : "Required when returning for revision"} />
+          <textarea rows={3} value={note} onChange={(event) => setNote(titleCaseEntry(event.target.value, "note"))} className="input mt-1 min-h-[76px] resize-y" placeholder={isDeletion ? "Optional note for the Sales Executive" : "Required when requesting a revision"} />
         </label>
         <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-[#edf0f5] pt-4">
           <Button secondary onClick={close}><X size={14} className="button-icon" aria-hidden="true" />Close</Button>
           {isDeletion ? (
             <Button secondary loading={saving} disabled={saving} onClick={() => decide("rejected", note)}><X size={14} /> Reject deletion</Button>
           ) : (
-            <Button secondary loading={saving} disabled={saving || !note.trim()} onClick={() => decide("needs_revision", note)}><RotateCcw size={14} /> Return for revision</Button>
+            <Button secondary loading={saving} disabled={saving || !note.trim()} onClick={() => decide("needs_revision", note)}><RotateCcw size={14} /> Request revision</Button>
           )}
           <Button
             tone="green"
@@ -19699,6 +19737,7 @@ function ApprovalRequestReview({
   openQuotation: (quotation: Row, print: boolean) => void;
 }) {
   const [confirmReject, setConfirmReject] = useState(false);
+  const [note, setNote] = useState("");
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !saving) close();
@@ -19709,6 +19748,7 @@ function ApprovalRequestReview({
   const details = item.details;
   if (!details) return null;
   const quotation = details.quotation;
+  const isRevision = details.revisionReason !== undefined;
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-[var(--color-overlay)] p-4">
       <section role="dialog" aria-modal="true" aria-labelledby="approval-request-title" className="mx-auto my-8 w-full max-w-xl rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-xl">
@@ -19731,6 +19771,21 @@ function ApprovalRequestReview({
             </div>
           ))}
         </dl>
+        {isRevision && (
+          <div className="space-y-4 pb-4">
+            <div>
+              <p className="meta-label">Reason</p>
+              <p className="mt-1 whitespace-pre-wrap break-words text-[13px] text-[var(--color-text-primary)]">{details.revisionReason || "No reason was given."}</p>
+            </div>
+            <p className="rounded-[var(--radius-control)] border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-3 py-2.5 text-[12px] text-[var(--color-warning-text)]">
+              Work may have already started. Check before accepting: the approval is removed until the record is corrected and approved again.
+            </p>
+            <label className="block text-[12px] font-medium text-[var(--color-text-primary)]">
+              Reason for declining
+              <textarea rows={3} maxLength={2000} value={note} disabled={saving} onChange={(event) => setNote(event.target.value)} className="input mt-1 min-h-[76px] resize-y" placeholder="Required when declining" />
+            </label>
+          </div>
+        )}
         <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--color-border)] pt-4">
           {quotation && (
             <div className="mr-auto flex flex-wrap gap-2">
@@ -19738,8 +19793,10 @@ function ApprovalRequestReview({
               <Button secondary disabled={saving} onClick={() => openQuotation(quotation, true)}><Printer size={14} /> Print</Button>
             </div>
           )}
-          <Button secondary loading={saving} disabled={saving} onClick={() => setConfirmReject(true)}><X size={14} /> Reject</Button>
-          <Button tone="green" loading={saving} disabled={saving} onClick={() => void details.decide("approved")}><Check size={14} /> Approve</Button>
+          {isRevision
+            ? <Button secondary loading={saving} disabled={saving || !note.trim()} onClick={() => void details.decide("rejected", note.trim())}><X size={14} /> Decline</Button>
+            : <Button secondary loading={saving} disabled={saving} onClick={() => setConfirmReject(true)}><X size={14} /> Reject</Button>}
+          <Button tone="green" loading={saving} disabled={saving} onClick={() => void details.decide("approved")}><Check size={14} /> {isRevision ? "Accept" : "Approve"}</Button>
         </div>
       </section>
       <ConfirmationDialog
@@ -19944,7 +20001,7 @@ function Submissions({
           ? hasLinkedPriceQuotation
             ? "Costing Breakdown approved and Price Quotation updated."
             : "Costing Breakdown approved and Price Quotation created."
-          : "Returned to the Sales Executive for re-evaluation.",
+          : "Revision request sent to the Sales Executive.",
       );
       await refreshApprovalQueue();
     } catch (error) {
@@ -19993,7 +20050,8 @@ function Submissions({
         p_request_id: text(request.id),
         p_decision: decision,
         p_decision_note: note || null,
-        ...(request.request_kind === "transfer" && decision === "approved" ? { p_labor_cost: laborCost ?? null } : {}),
+        // Always sent for transfers: without it the database finds two matching functions and refuses.
+        ...(request.request_kind === "transfer" ? { p_labor_cost: decision === "approved" ? laborCost ?? null : null } : {}),
       };
       const { error } = await createClient().rpc(rpcName, rpcArgs);
       if (error) {
@@ -20005,7 +20063,7 @@ function Submissions({
         decision === "approved"
           ? request.request_kind === "transfer" ? "Box Maker transfer approved." : "Production box edit approved."
           : decision === "needs_revision"
-            ? request.request_kind === "transfer" ? "Box Maker transfer returned for revision." : "Production box edit returned for revision."
+            ? request.request_kind === "transfer" ? "Revision request sent for the Box Maker transfer." : "Revision request sent for the box edit."
             : request.request_kind === "transfer" ? "Box Maker transfer rejected." : "Production box edit rejected.",
       );
       await Promise.all([refreshApprovalQueue(), loadBoxEditRequests()]);
@@ -20033,7 +20091,7 @@ function Submissions({
       notice(
         decision === "approved"
           ? "Project edit approved."
-          : "Project edit returned for revision.",
+          : "Revision request sent for the project edit.",
       );
       await refreshApprovalQueue();
     } catch (error) {
@@ -20064,7 +20122,7 @@ function Submissions({
             ? "Lead deletion approved."
             : "Lead edit approved."
           : decision === "needs_revision"
-            ? "Lead edit returned for revision."
+            ? "Revision request sent for the lead edit."
             : "Lead deletion rejected.",
       );
       await refreshApprovalQueue();
@@ -20122,9 +20180,39 @@ function Submissions({
       setSavingId(null);
     }
   };
+  const decidePrintingRevision = async (
+    revision: PrintingRevision,
+    decision: ApprovalDecision,
+    note?: string,
+  ) => {
+    setSavingId(revision.id);
+    try {
+      const { error } = await createClient().rpc("review_printing_revision", {
+        p_revision_id: revision.id,
+        p_decision: decision === "approved" ? "accepted" : "declined",
+        p_note: note || null,
+      });
+      // Load the list even after an error: the request may already be closed.
+      await reloadPrinting();
+      notice(
+        error
+          ? error.message
+          : decision === "rejected"
+            ? "Revision request declined. The Job Order stays approved."
+            : revision.kind === "price"
+              ? "Revision accepted. The price was sent back to costing."
+              : "Revision accepted. The Job Order was sent back to the requestor.",
+      );
+    } catch (error) {
+      notice(caughtErrorMessage(error, "The revision request could not be reviewed."));
+    } finally {
+      setSavingId(null);
+    }
+  };
   const decidePriceQuotationRevision = async (
     request: Row,
     decision: "approved" | "rejected",
+    note?: string,
   ) => {
     if (!request.id) return;
     setSavingId(text(request.id));
@@ -20132,9 +20220,10 @@ function Submissions({
       const { error } = await createClient().rpc("review_price_quotation_revision", {
         p_request_id: request.id,
         p_decision: decision,
+        p_note: note || null,
       });
       if (error) return notice(error.message);
-      notice(decision === "approved" ? "Price Quotation reopened for revision." : "Price Quotation revision request rejected.");
+      notice(decision === "approved" ? "Revision accepted. The Price Quotation was sent back to the officer." : "Revision request declined. The Price Quotation stays approved.");
       await refreshApprovalQueue();
     } catch (error) {
       notice(caughtErrorMessage(error, "Price Quotation revision could not be reviewed."));
@@ -20422,6 +20511,22 @@ function Submissions({
       request.requester_name,
     ),
   );
+  const visiblePrintingRevisions = productionOnly ? [] : printingRequests.flatMap((request) =>
+    (request.printing_revision_requests ?? [])
+      .filter((revision) =>
+        revision.status === "pending" &&
+        matchesApprovalFilters(
+          revision.requested_at,
+          revision.requested_by,
+          request.job_order_no,
+          request.receipt_no,
+          request.client_name,
+          request.company_name,
+          revision.requester_name,
+        ),
+      )
+      .map((revision) => ({ request, revision })),
+  );
   const partyLabel = (...names: unknown[]) =>
     [...new Set(names.map((name) => text(name, "").trim()))]
       .filter((name) => name && name !== "-" && name !== "—")
@@ -20436,6 +20541,12 @@ function Submissions({
     if (!quotation) return "";
     const party = quotationParty(quotation, store);
     return partyLabel(party.clientName, party.companyName);
+  };
+  const quotationStage = (quotation?: Row) => {
+    const jobs = store.production_jobs.filter((job) => job.quotation_id === quotation?.id);
+    if (jobs.some((job) => job.production_delivered_on || job.delivered_at)) return "Delivered";
+    if (jobs.some((job) => job.production_completed_at || job.completed_at)) return "Production completed";
+    return jobs.some((job) => job.production_added_at) ? "In Production" : "Approved, not in Production yet";
   };
   const pendingQueueItems: ApprovalQueueItem[] = [
     ...visiblePendingPriceQuotations.map((quotation): ApprovalQueueItem => ({
@@ -20472,27 +20583,24 @@ function Submissions({
       return {
         key: `price-revision-${text(request.id)}`,
         tab: "price_revisions" as const,
-        category: "Price revision",
+        category: "Price Quotation revision",
         title: text(quotation?.quotation_no, "Price Quotation"),
         detail: text(quotation?.project_name),
         party: quotationPartyLabel(quotation),
         requester: projectOfficerName(request),
         submittedAt: request.submitted_at,
-        selectable: true,
-        bulkAction: async (decision: ApprovalDecision) => createClient().rpc("review_price_quotation_revision", {
-          p_request_id: text(request.id),
-          p_decision: decision,
-        }),
+        selectable: false,
         details: {
           id: request.id,
           fields: [
             ["Price Quotation", text(quotation?.quotation_no, "—")],
             ["Project", text(quotation?.project_name, "—")],
             ["Client / Company", quotationPartyLabel(quotation)],
-            ["Request", "Reopen the Price Quotation for revision"],
+            ["Current stage", quotationStage(quotation)],
           ],
           quotation,
-          decide: (decision: ApprovalDecision) => decidePriceQuotationRevision(request, decision),
+          revisionReason: text(request.request_note, ""),
+          decide: (decision: ApprovalDecision, note?: string) => decidePriceQuotationRevision(request, decision, note),
         },
       };
     }),
@@ -20741,6 +20849,28 @@ function Submissions({
       submittedAt: request.updated_at,
       selectable: false,
       review: () => setPrintingReview(request),
+    })),
+    ...visiblePrintingRevisions.map(({ request, revision }): ApprovalQueueItem => ({
+      key: `printing-revision-${revision.id}`,
+      tab: "printing",
+      category: revision.kind === "price" ? "Print price revision" : "Job Order revision",
+      title: text(request.job_order_no, "Job Order"),
+      detail: text(request.client_name, "Client"),
+      party: text(request.company_name, ""),
+      requester: text(revision.requester_name, "Team member"),
+      submittedAt: revision.requested_at,
+      selectable: false,
+      details: {
+        id: revision.id,
+        fields: [
+          ["Job Order", text(request.job_order_no, "—")],
+          ["Receipt No.", text(request.receipt_no, "—")],
+          ["Client / Company", partyLabel(request.client_name, request.company_name)],
+          ["Current stage", printingStage(request).label],
+        ],
+        revisionReason: revision.note,
+        decide: (decision: ApprovalDecision, note?: string) => decidePrintingRevision(revision, decision, note),
+      },
     })),
   ];
   // Oldest first, so nothing waits unseen at the bottom.

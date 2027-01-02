@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Save,
   Send,
+  Undo2,
   Upload,
   X,
   XCircle,
@@ -41,7 +42,7 @@ import {
   type SearchableLeadOption,
 } from "@/components/ui/searchable-lead-select";
 import { loadAllRows } from "@/lib/load-all-rows";
-import { printingStage } from "@/lib/printing-costing";
+import { printingStage, shownRevision, type PrintingRevision } from "@/lib/printing-costing";
 import { createClient } from "@/lib/supabase/client";
 
 const ATTACHMENT_BUCKET = "printing-job-attachments";
@@ -115,6 +116,7 @@ export type RequestRow = {
   costing_status?: string | null;
   final_total?: number | string | null;
   price_revision?: number | null;
+  printing_revision_requests?: PrintingRevision[] | null;
   created_at: string;
   updated_at: string;
 };
@@ -391,6 +393,23 @@ export function StageBadge({ request }: { request: RequestRow }) {
   const stage = printingStage(request);
   return <Badge variant={stage.tone}>{stage.label}</Badge>;
 }
+
+/** A waiting or declined revision request. The record itself stays approved. */
+export function RevisionNotice({ revision }: { revision: PrintingRevision | null }) {
+  if (!revision) return null;
+  const pending = revision.status === "pending";
+  return (
+    <div className="rounded-[var(--radius-control)] border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-3 py-2.5 text-[12px] text-[var(--color-warning-text)] [overflow-wrap:anywhere]">
+      <strong>{pending ? "Revision requested, waiting for the GM:" : "Revision declined by the GM:"}</strong>{" "}
+      {pending ? revision.note : revision.decision_note}
+    </div>
+  );
+}
+
+const jobOrderRevision = (request: RequestRow) =>
+  request.status === "approved"
+    ? shownRevision(request.printing_revision_requests, "job_order", request.reviewed_at)
+    : null;
 
 export const peso = (input: unknown) =>
   "₱" +
@@ -732,7 +751,7 @@ export function PrintingWorkspace({
   const [tab, setTab] = useState<"orders" | "history">("orders");
   const [historyQuery, setHistoryQuery] = useState("");
   const [noteAction, setNoteAction] = useState<{
-    kind: "revision" | "cancel";
+    kind: "ask" | "revision" | "cancel";
     request: RequestRow;
   } | null>(null);
   const [unitEditorRowId, setUnitEditorRowId] = useState<string | null>(null);
@@ -751,7 +770,7 @@ export function PrintingWorkspace({
           : null,
         client
           .from("printing_job_requests")
-          .select("*")
+          .select("*, printing_revision_requests(*)")
           .eq("organization_id", organizationId)
           .order("updated_at", { ascending: false }),
         loadAllRows((from, to) => client
@@ -1201,6 +1220,34 @@ export function PrintingWorkspace({
     await load();
   };
 
+  const takeBack = async (request: RequestRow) => {
+    setSaving(true);
+    const { data, error } = await client.rpc("take_back_printing_job_request", {
+      p_request_id: request.id,
+    });
+    setSaving(false);
+    if (error) {
+      notice(error.message);
+    } else {
+      notice(
+        data === "draft"
+          ? "Job Order returned to Draft. Edit it, then submit it again."
+          : "Job Order returned to you. Edit it, then submit it again.",
+      );
+    }
+    await load(true);
+  };
+
+  const withdrawRevision = async (revision: PrintingRevision) => {
+    setSaving(true);
+    const { error } = await client.rpc("withdraw_printing_revision", {
+      p_revision_id: revision.id,
+    });
+    setSaving(false);
+    notice(error ? error.message : "Revision request withdrawn. The Job Order stays approved.");
+    await load(true);
+  };
+
   const review = async (decision: "approved" | "revision_requested") => {
     if (!reviewRequest) return;
     if (decision === "revision_requested" && !reviewNote.trim()) {
@@ -1238,10 +1285,16 @@ export function PrintingWorkspace({
             p_request_id: noteAction.request.id,
             p_reason: note,
           })
-        : await client.rpc("request_printing_job_revision", {
-            p_request_id: noteAction.request.id,
-            p_note: note,
-          });
+        : noteAction.kind === "ask"
+          ? await client.rpc("ask_printing_revision", {
+              p_request_id: noteAction.request.id,
+              p_kind: "job_order",
+              p_note: note,
+            })
+          : await client.rpc("request_printing_job_revision", {
+              p_request_id: noteAction.request.id,
+              p_note: note,
+            });
     setSaving(false);
     if (error) {
       notice(error.message);
@@ -1250,9 +1303,11 @@ export function PrintingWorkspace({
     notice(
       noteAction.kind === "cancel"
         ? "Job Order cancelled."
-        : noteAction.request.requested_by === userId
-          ? "Job Order reopened. Edit it, then submit it again."
-          : "Revision request sent to the requestor.",
+        : noteAction.kind === "ask"
+          ? "Revision request sent to the General Manager. The Job Order stays approved until it is accepted."
+          : noteAction.request.requested_by === userId
+            ? "Job Order reopened. Edit it, then submit it again."
+            : "Revision request sent to the requestor.",
     );
     setNoteAction(null);
     await load(true);
@@ -1449,9 +1504,11 @@ export function PrintingWorkspace({
           description={
             noteAction.kind === "cancel"
               ? "This stops the Job Order. It cannot be reopened."
-              : "The requestor edits it, then it goes through HP review, costing, and GM approval again. The current price and PDFs are hidden until then."
+              : noteAction.kind === "ask"
+                ? "The General Manager decides. Until then the Job Order stays approved and printing can continue. If accepted, you edit it and it goes through review, costing, and approval again."
+                : "The requestor edits it, then it goes through HP review, costing, and GM approval again. The current price and PDFs are hidden until then."
           }
-          label={noteAction.kind === "cancel" ? "Reason" : "Revision note"}
+          label={noteAction.kind === "revision" ? "Revision note" : "Reason"}
           confirmLabel={
             noteAction.kind === "cancel" ? "Cancel Job Order" : "Request revision"
           }
@@ -1602,6 +1659,8 @@ export function PrintingWorkspace({
                       canCreate &&
                       request.requested_by === userId &&
                       ["draft", "revision_requested"].includes(request.status);
+                    const isRequestor = canCreate && request.requested_by === userId;
+                    const revision = jobOrderRevision(request);
                     return (
                       <tr
                         key={request.id}
@@ -1630,6 +1689,13 @@ export function PrintingWorkspace({
                         </td>
                         <td className="px-4 py-3">
                           <StageBadge request={request} />
+                          {revision ? (
+                            <p className="mt-1 max-w-[220px] [overflow-wrap:anywhere] text-[11px] text-[var(--color-warning-text)]">
+                              {revision.status === "pending"
+                                ? "Revision requested, waiting for the GM: " + revision.note
+                                : "Revision declined by the GM: " + (revision.decision_note ?? "")}
+                            </p>
+                          ) : null}
                           {request.cancel_reason ? (
                             <p className="mt-1 max-w-[220px] [overflow-wrap:anywhere] text-[11px] text-[var(--color-text-secondary)]">
                               {request.cancel_reason}
@@ -1655,6 +1721,15 @@ export function PrintingWorkspace({
                             ) : null}
                             {canReviewPrinting && request.status === "pending_review" ? (
                               <Button type="button" size="xs" variant="outline" onClick={() => void openReview(request)}>Review</Button>
+                            ) : null}
+                            {isRequestor && request.status === "pending_review" ? (
+                              <ActionIcon label="Take back Job Order" tone="amber" disabled={saving} confirmationDescription="Take back this Job Order to edit it? It leaves the review list until you submit it again." onClick={() => void takeBack(request)}><Undo2 size={15} aria-hidden="true" /></ActionIcon>
+                            ) : null}
+                            {isRequestor && !seesAll && request.status === "approved" && revision?.status !== "pending" ? (
+                              <ActionIcon label="Request revision" confirm={false} onClick={() => setNoteAction({ kind: "ask", request })}><RotateCcw size={15} aria-hidden="true" /></ActionIcon>
+                            ) : null}
+                            {revision?.status === "pending" && revision.requested_by === userId ? (
+                              <ActionIcon label="Withdraw revision request" disabled={saving} confirmationDescription="Withdraw this revision request? The Job Order stays approved as it is." onClick={() => void withdrawRevision(revision)}><Undo2 size={15} aria-hidden="true" /></ActionIcon>
                             ) : null}
                             {seesAll && request.status === "approved" ? (
                               <ActionIcon label="Request revision" confirm={false} onClick={() => setNoteAction({ kind: "revision", request })}><RotateCcw size={15} aria-hidden="true" /></ActionIcon>
@@ -2339,6 +2414,7 @@ export function RequestDetails({
             <strong>Cancelled:</strong> {request.cancel_reason}
           </div>
         ) : null}
+        <RevisionNotice revision={jobOrderRevision(request)} />
         {request.review_note ? (
           <div className="rounded-[var(--radius-control)] border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-3 py-2.5 text-[12px] text-[var(--color-warning-text)]">
             <strong>Review note:</strong> {request.review_note}

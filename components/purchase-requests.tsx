@@ -371,7 +371,7 @@ export function PurchaseRequestPage({ organizationId, requestId, backLabel, onBa
     () => client.rpc("review_finance_revised_transaction", { p_transaction_id: request?.transaction_id, p_decision: decision, p_decision_note: decisionNote.trim() || null }),
     decision === "approved" ? "The purchase was approved and the project fund was deducted."
       : decision === "rejected" ? "The purchase was rejected. Nothing was deducted."
-        : "The request was returned to Production.",
+        : "Revision request sent to Production.",
   );
 
   const saveReceipt = () => run(async () => {
@@ -389,7 +389,7 @@ export function PurchaseRequestPage({ organizationId, requestId, backLabel, onBa
     event.preventDefault();
     if (!request) return;
     if (dialog === "cancel") void run(() => client.rpc("cancel_purchase_request", { p_request_id: requestId, p_note: note.trim() || null }), "The request was cancelled.");
-    else if (dialog === "return") void run(() => client.rpc("return_purchase_request", { p_request_id: requestId, p_note: note.trim() }), "The request was returned to Production.");
+    else if (dialog === "return") void run(() => client.rpc("return_purchase_request", { p_request_id: requestId, p_note: note.trim() }), "Revision request sent to Production.");
     else if (dialog === "cash_out") void run(() => client.rpc("cashout_purchase_request", { p_request_id: requestId, p_version: request.version, p_category_id: categoryId || null, p_reference_number: reference.trim() || null, p_remark: note.trim() || null }), "The cash out was submitted for GM approval.");
     else if (dialog === "undo_cash_out") void run(() => client.rpc("cancel_finance_revised_entry", { p_kind: "transaction", p_id: request.transaction_id }), "The cash out was cancelled. The request is waiting for Finance again.");
     else if (dialog === "leftover") void run(() => client.rpc("return_purchase_leftover", { p_request_id: requestId, p_amount: Number(returned), p_note: note.trim() }), "The returned money was submitted for GM approval.");
@@ -402,7 +402,7 @@ export function PurchaseRequestPage({ organizationId, requestId, backLabel, onBa
   const returnable = request ? request.total_amount - request.returned_amount - request.pending_return_amount : 0;
   const dialogs: Record<Exclude<RequestDialog, null>, { title: string; detail?: string; button: string; danger?: boolean; ready: boolean }> = {
     cancel: { title: "Cancel this request?", detail: "It stays in the list as Cancelled, and its items can be requested again.", button: "Cancel request", danger: true, ready: true },
-    return: { title: "Return to Production", detail: "Production changes the request and sends it again.", button: "Return request", ready: Boolean(note.trim()) },
+    return: { title: "Request revision", detail: "The request goes back to Production. Production changes it and sends it again.", button: "Request revision", ready: Boolean(note.trim()) },
     cash_out: { title: "Cash out this purchase", detail: "The project and amount come from the request. The project fund is deducted only after the GM approves.", button: "Submit for GM approval", ready: Boolean(categoryId) && !shortage },
     undo_cash_out: { title: "Cancel the cash out?", detail: "The request goes back to Waiting for Finance. No balance changes.", button: "Cancel cash out", danger: true, ready: true },
     receipt: { title: "Add receipt", detail: "The receipt cannot be changed after you add it.", button: "Save receipt", ready: Boolean(receipt) },
@@ -422,12 +422,12 @@ export function PurchaseRequestPage({ organizationId, requestId, backLabel, onBa
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2"><h2 className="text-[17px] font-semibold text-[var(--color-text-primary)]">{details.request_no}</h2><FinanceStatus {...purchaseStatus(details.status)} /></div>
                   <p className="break-words text-[12px] text-[var(--color-text-secondary)]">{[details.project_name, details.quotation_no, details.client_name].filter(Boolean).join(" · ")}</p>
-                  {details.can_cash_out && !canCashOut ? <p className="text-[12px] text-[var(--color-text-secondary)]">To cash out or return this request, open Funds, then Record Transaction.</p> : null}
+                  {details.can_cash_out && !canCashOut ? <p className="text-[12px] text-[var(--color-text-secondary)]">To cash out or request a revision, open Funds, then Record Transaction.</p> : null}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {details.can_edit && onEdit ? <button type="button" className="button-secondary" onClick={onEdit}><Pencil size={14} className="button-icon" aria-hidden="true" />Edit</button> : null}
                   {details.can_edit ? <button type="button" className="button-secondary" onClick={() => openDialog("cancel")}><Ban size={14} className="button-icon" aria-hidden="true" />Cancel request</button> : null}
-                  {canCashOut ? <button type="button" className="button-secondary" onClick={() => openDialog("return")}><Undo2 size={14} className="button-icon" aria-hidden="true" />Return</button> : null}
+                  {canCashOut ? <button type="button" className="button-secondary" onClick={() => openDialog("return")}><Undo2 size={14} className="button-icon" aria-hidden="true" />Request revision</button> : null}
                   {canCashOut ? <button type="button" className="button-primary" onClick={() => openDialog("cash_out")}><ArrowUpFromLine size={14} className="button-icon" aria-hidden="true" />Cash out</button> : null}
                   {details.can_undo_cash_out ? <button type="button" className="button-secondary" onClick={() => openDialog("undo_cash_out")}><Ban size={14} className="button-icon" aria-hidden="true" />Cancel cash out</button> : null}
                   {details.receipt_storage_path ? <button type="button" className="button-secondary" onClick={() => void openFinanceReceipt(client, details.receipt_storage_path ?? "").catch((caught) => notify(errorText(caught), "error"))}><ReceiptText size={14} className="button-icon" aria-hidden="true" />View receipt</button> : null}
@@ -470,11 +470,11 @@ export function PurchaseRequestPage({ organizationId, requestId, backLabel, onBa
                 <section className="space-y-3 rounded-lg border border-[var(--color-border)] p-4" aria-label="GM decision">
                   <h3 className="text-[13px] font-semibold text-[var(--color-text-primary)]">Your decision</h3>
                   <BalancePreview currentLabel="Project balance now" current={balance} afterLabel="After approval" after={balance - details.total_amount} />
-                  <TextArea label="Decision note" value={decisionNote} onChange={setDecisionNote} maxLength={2000} placeholder="Required when returning or rejecting" />
-                  <p className="text-[11px] text-[var(--color-text-secondary)]">Rejecting is final. Return it if Production only needs to change something.</p>
+                  <TextArea label="Decision note" value={decisionNote} onChange={setDecisionNote} maxLength={2000} placeholder="Required when rejecting or requesting a revision" />
+                  <p className="text-[11px] text-[var(--color-text-secondary)]">Rejecting is final. Request a revision if Production only needs to change something.</p>
                   <div className="flex flex-wrap justify-end gap-2">
                     <button type="button" className="button-secondary" disabled={saving || !decisionNote.trim()} onClick={() => void decide("rejected")}><XCircle size={14} className="button-icon" aria-hidden="true" />Reject</button>
-                    <button type="button" className="button-secondary" disabled={saving || !decisionNote.trim()} onClick={() => void decide("revision_requested")}><Send size={14} className="button-icon" aria-hidden="true" />Return to Production</button>
+                    <button type="button" className="button-secondary" disabled={saving || !decisionNote.trim()} onClick={() => void decide("revision_requested")}><Send size={14} className="button-icon" aria-hidden="true" />Request revision</button>
                     <button type="button" className="button-success inline-flex items-center gap-1" disabled={saving || shortage > 0} onClick={() => void decide("approved")}><Check size={14} aria-hidden="true" /> Approve &amp; release</button>
                   </div>
                 </section>

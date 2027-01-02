@@ -17,7 +17,7 @@ test("confirmations read as sentences", () => {
   assert.equal(ask("Edit record"), "Are you sure you want to edit this record?");
   assert.equal(ask("Approve"), "Are you sure you want to approve this?");
   assert.equal(ask("Edit & resubmit"), "Are you sure you want to edit and resubmit?");
-  assert.equal(ask("Return for revision"), "Are you sure you want to return for revision?");
+  assert.equal(ask("Return for correction"), "Are you sure you want to return for correction?");
   assert.equal(ask("Submit to Sales & Pricing Officer"), "Are you sure you want to submit to Sales and Pricing Officer?");
   assert.equal(confirmationFor("Delete", "Delete this file?"), "Delete this file?");
 });

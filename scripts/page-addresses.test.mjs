@@ -170,7 +170,7 @@ test("Pay Box Maker is a popup for Accounting, and its old address opens Funds",
   assert.match(finance, /dialog === "pay_box_maker" && canOperate \? <Modal wide title="Box Maker Payroll"/);
   assert.ok(
     finance.indexOf('dialog === "pay_box_maker" && canOperate') < finance.indexOf("{paymentFormToReturn ? <Modal"),
-    "Return for revision opens on top of Pay Box Maker",
+    "Request revision opens on top of Pay Box Maker",
   );
   assert.match(read("../next.config.ts"), /source: "\/funds\/pay-box-maker", destination: "\/funds"/);
 });

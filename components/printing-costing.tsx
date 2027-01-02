@@ -13,6 +13,7 @@ import {
   Send,
   Settings,
   Trash2,
+  Undo2,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -23,6 +24,7 @@ import {
   PrintingNoteDialog,
   ReadOnlyProducts,
   RequestDetails,
+  RevisionNotice,
   StageBadge,
   asRecord,
   formatDateTime,
@@ -48,6 +50,7 @@ import {
   computePrintingCosting,
   costPattern,
   printingMarkupError,
+  shownRevision,
   specificationsRepeatCosts,
   type PrintingMarkup,
   type PrintingMarkupType,
@@ -68,7 +71,7 @@ export function usePrintingRequests(organizationId: string, notice: Notice, chan
   const reload = useCallback(async () => {
     const { data, error } = await client
       .from("printing_job_requests")
-      .select("*")
+      .select("*, printing_revision_requests(*)")
       .eq("organization_id", organizationId)
       .order("updated_at", { ascending: false });
     if (error) notice(error.message);
@@ -294,7 +297,7 @@ export function PrintingCosting({
       {selected ? (
         <PrintingCostingDialog
           key={selected.id}
-          request={selected}
+          request={requests.find((request) => request.id === selected.id) ?? selected}
           notice={notice}
           onClose={() => setSelected(null)}
           onChanged={reload}
@@ -342,7 +345,12 @@ export function PrintingCosting({
                   {rows.map((request) => (
                     <tr key={request.id} className={bodyRow}>
                       <RequestIdentity request={request} />
-                      <td className="px-4 py-3"><StageBadge request={request} /></td>
+                      <td className="px-4 py-3">
+                        <StageBadge request={request} />
+                        {request.printing_revision_requests?.some((revision) => revision.status === "pending") ? (
+                          <div className="mt-1 text-[11px] text-[var(--color-warning-text)]">Revision requested, waiting for the GM</div>
+                        ) : null}
+                      </td>
                       <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-[var(--color-text-primary)]">{finalPrice(request)}</td>
                       <td className="px-4 py-3">
                         <div className="flex justify-end">
@@ -729,7 +737,8 @@ export function PrintingCostingDialog({
   const [vatEnabled, setVatEnabled] = useState(true);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [asking, setAsking] = useState<"" | "discard" | "submit" | "approve" | "return" | "reopen">("");
+  const [userId, setUserId] = useState<string | null>(null);
+  const [asking, setAsking] = useState<"" | "discard" | "submit" | "approve" | "return" | "reopen" | "ask" | "withdraw">("");
 
   const load = useCallback(async () => {
     const { data, error: loadError } = await client.rpc("get_printing_costing", { p_request_id: request.id });
@@ -755,6 +764,7 @@ export function PrintingCostingDialog({
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void load();
+      void client.auth.getSession().then(({ data }) => setUserId(data.session?.user.id ?? null));
       void loadPrintingRequestMeta(client, request.id, notice).then((meta) => setAttachments(meta.attachments));
     }, 0);
     return () => window.clearTimeout(timer);
@@ -763,6 +773,10 @@ export function PrintingCostingDialog({
   const status = costing?.costing_status ?? null;
   const entering = costing?.access === "coster" && (status === "for_costing" || status === "returned");
   const reviewing = costing?.access === "gm" && status === "pending_gm";
+  const revision = status === "approved"
+    ? shownRevision(request.printing_revision_requests, "price", costing?.final?.approved_at)
+    : null;
+  const revisionWaiting = revision?.status === "pending";
   const lines = costing?.breakdown?.lines ?? costing?.lines ?? [];
   const vatRate = vatEnabled ? Number(costing?.vat_setting) || 0 : 0;
   const result = computePrintingCosting(
@@ -850,7 +864,7 @@ export function PrintingCostingDialog({
           p_vat_enabled: vatEnabled,
           p_note: note,
         }),
-      decision === "approved" ? "Final price approved." : "Costing returned for revision.",
+      decision === "approved" ? "Final price approved." : "Revision request sent to the Lead & Costing Coordinator.",
     );
     if (saved) onClose();
   };
@@ -925,13 +939,25 @@ export function PrintingCostingDialog({
                   <>
                     <Button type="button" variant="outline" disabled={saving} onClick={() => setAsking("reopen")}>
                       <RotateCcw />
-                      Request price revision
+                      Request revision
                     </Button>
                     <Button type="button" variant="outline" onClick={() => openPrintingPdf(request.id, "breakdown")}>
                       <FileText />
                       Breakdown PDF
                     </Button>
                   </>
+                ) : null}
+                {costing?.access === "coster" && !revisionWaiting ? (
+                  <Button type="button" variant="outline" disabled={saving} onClick={() => setAsking("ask")}>
+                    <RotateCcw />
+                    Request revision
+                  </Button>
+                ) : null}
+                {costing?.access === "coster" && revisionWaiting && revision.requested_by === userId ? (
+                  <Button type="button" variant="outline" disabled={saving} onClick={() => setAsking("withdraw")}>
+                    <Undo2 />
+                    Withdraw request
+                  </Button>
                 ) : null}
                 <Button type="button" variant="outline" onClick={() => openPrintingPdf(request.id, "price")}>
                   <ReceiptText />
@@ -961,6 +987,7 @@ export function PrintingCostingDialog({
                 </div>
               ))}
             </div>
+            <RevisionNotice revision={revision} />
             {costing.gm_note && status !== "approved" ? (
               <div className="rounded-[var(--radius-control)] border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] px-3 py-2.5 text-[12px] text-[var(--color-warning-text)]">
                 <strong>{status === "returned" ? "Revision requested:" : "Last revision note:"}</strong> {costing.gm_note}
@@ -1050,46 +1077,61 @@ export function PrintingCostingDialog({
           </div>
         )}
       </ModalShell>
-      {asking === "return" || asking === "reopen" ? (
+      {asking === "return" || asking === "reopen" || asking === "ask" ? (
         <PrintingNoteDialog
-          title={asking === "return" ? "Request costing revision" : "Request price revision"}
+          title={"Request revision for " + (request.job_order_no ?? "Job Order")}
           description={
             asking === "return"
               ? "The Lead & Costing Coordinator will see this note and correct the costs. Your markups are kept."
-              : "The approved price and its PDFs are hidden until the Lead & Costing Coordinator resubmits and you approve again."
+              : asking === "ask"
+                ? "The General Manager decides. Until then the approved price stays in use. If accepted, you correct the costs and submit them again."
+                : "The approved price and its PDFs are hidden until the Lead & Costing Coordinator resubmits and you approve again."
           }
-          label="Revision note"
-          confirmLabel="Send"
+          label={asking === "ask" ? "Reason" : "Revision note"}
+          confirmLabel="Request revision"
           saving={saving}
           onClose={() => setAsking("")}
           onSubmit={(note) =>
             asking === "return"
               ? void decide("returned", note)
-              : void run(
+              : asking === "ask"
+                ? void run(
+                    () => client.rpc("ask_printing_revision", { p_request_id: request.id, p_kind: "price", p_note: note }),
+                    "Revision request sent to the General Manager. The price stays approved until it is accepted.",
+                  )
+                : void run(
                   () => client.rpc("reopen_printing_costing", { p_request_id: request.id, p_note: note }),
-                  "Price sent back for costing.",
+                  "Revision request sent to the Lead & Costing Coordinator.",
                 ).then((saved) => saved && onClose())
           }
         />
       ) : null}
       <ConfirmationDialog
-        open={["discard", "submit", "approve"].includes(asking) && !saving}
+        open={["discard", "submit", "approve", "withdraw"].includes(asking) && !saving}
         zIndexClassName="z-[90]"
-        title={asking === "discard" ? "Discard changes?" : asking === "submit" ? "Submit costing" : "Approve final price"}
+        title={asking === "discard" ? "Discard changes?" : asking === "withdraw" ? "Withdraw revision request?" : asking === "submit" ? "Submit costing" : "Approve final price"}
         description={
           asking === "discard"
             ? "Your unsaved changes will be lost."
+            : asking === "withdraw"
+              ? "The approved price stays as it is."
             : asking === "submit"
               ? `Submit a total direct cost of ${peso(result.directTotal)} to the General Manager?`
               : `Approve a final price of ${peso(result.total)}? Everyone with access to this Job Order will see it.`
         }
-        confirmLabel={asking === "discard" ? "Discard" : asking === "submit" ? "Submit" : "Approve"}
+        confirmLabel={asking === "discard" ? "Discard" : asking === "withdraw" ? "Withdraw" : asking === "submit" ? "Submit" : "Approve"}
         destructive={asking === "discard"}
         onCancel={() => setAsking("")}
         onConfirm={() => {
           if (asking === "discard") onClose();
           else if (asking === "submit") void save(true);
-          else void decide("approved", null);
+          else if (asking === "approve") void decide("approved", null);
+          else if (asking === "withdraw" && revision) {
+            void run(
+              () => client.rpc("withdraw_printing_revision", { p_revision_id: revision.id }),
+              "Revision request withdrawn. The price stays approved.",
+            );
+          }
         }}
       />
     </>

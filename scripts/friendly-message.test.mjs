@@ -67,7 +67,7 @@ test("table actions share one color per meaning", async () => {
   const { actionTone, isDestructive } = await import("../lib/action-tone.ts");
   const expected = {
     "View revision note": "blue", "Print Price Quotation": "blue", Transfer: "blue",
-    "Edit record": "amber", "Return for revision": "amber", "Request lead unendorsement": "amber",
+    "Edit record": "amber", "Request revision": "amber", "Request lead unendorsement": "amber",
     "Approve budget": "green", Verify: "green", "Pay commission for QTN-1": "green",
     "Delete supplier": "red", "Reject budget": "red", "Cancel Letter Request": "red", "Ban Juan": "red",
   };

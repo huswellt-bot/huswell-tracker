@@ -42,7 +42,7 @@ test("Finance cashout operates on complete submitted forms", () => {
   assert.match(migration, /set status = 'returned'/);
   assert.match(financeWorkspace, /boxMakerPaymentFormGroups/);
   assert.match(financeWorkspace, /Cash out selected forms/);
-  assert.match(financeWorkspace, /Return .* for revision/);
+  assert.match(financeWorkspace, /Request revision for/);
   assert.match(financeWorkspace, /Production payment forms/);
 });
 

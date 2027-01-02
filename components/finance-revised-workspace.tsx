@@ -1679,7 +1679,7 @@ export function FinanceRevisedWorkspace({
           (requestId) => textValue(boxMakerCashoutRequests.find((request) => textValue(request, "id") === requestId), "payment_form_id") !== formId,
         ),
       }));
-      finish(`Payment form ${textValue(paymentFormToReturn, "control_number", "request")} was returned to Production for revision.`);
+      finish(`Payment form ${textValue(paymentFormToReturn, "control_number", "request")} was sent back to Production for revision.`);
     } catch (caught) {
       showError(caught);
     } finally {
@@ -3209,7 +3209,7 @@ export function FinanceRevisedWorkspace({
                 <ActionIcon label="Open" confirm={false} disabled={!form.pdfStoragePath || paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(form.lines[0])}><Eye size={15} aria-hidden="true" /></ActionIcon>
                 <ActionIcon label="Download" confirm={false} disabled={!form.pdfStoragePath || paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(form.lines[0], { download: true })}><Download size={15} aria-hidden="true" /></ActionIcon>
                 <ActionIcon label="Print" confirm={false} disabled={!form.pdfStoragePath || paymentFormPdfBusyId === form.id} onClick={() => void openProductionPaymentFormPdf(form.lines[0], { print: true })}><Printer size={15} aria-hidden="true" /></ActionIcon>
-                <ActionIcon label="Return for revision" confirm={false} disabled={saving || !form.paymentFormId} onClick={() => { setPaymentFormToReturn(form.lines[0]); setPaymentFormReturnNote(""); }}><RotateCcw size={15} aria-hidden="true" /></ActionIcon>
+                <ActionIcon label="Request revision" confirm={false} disabled={saving || !form.paymentFormId} onClick={() => { setPaymentFormToReturn(form.lines[0]); setPaymentFormReturnNote(""); }}><RotateCcw size={15} aria-hidden="true" /></ActionIcon>
               </TableActions>
             )}
           />
@@ -3401,7 +3401,7 @@ export function FinanceRevisedWorkspace({
       </Modal> : null}
 
       {/* Opens on top of Pay Box Maker, so it stays after it. */}
-      {paymentFormToReturn ? <Modal title={`Return ${textValue(paymentFormToReturn, "control_number", "payment form")} for revision`} detail="Finance returns the complete form. Production must correct the request and submit a new form." close={() => { setPaymentFormToReturn(null); setPaymentFormReturnNote(""); }}>
+      {paymentFormToReturn ? <Modal title={`Request revision for ${textValue(paymentFormToReturn, "control_number", "payment form")}`} detail="The complete form goes back to Production. Production must correct the request and submit a new form." close={() => { setPaymentFormToReturn(null); setPaymentFormReturnNote(""); }}>
         <form className="space-y-4" onSubmit={handleReturnPaymentForm}>
           <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-subtle)] p-3 text-[11px] leading-5 text-[var(--color-text-primary)]">
             This returns all Box Maker payment lines on this project form. Finance cannot return only one line from the submitted form.
@@ -3420,7 +3420,7 @@ export function FinanceRevisedWorkspace({
           </label>
           <div className="flex justify-end gap-2">
             <ModalCancel />
-            <button type="submit" className="button-primary inline-flex items-center gap-2" disabled={saving || !paymentFormReturnNote.trim()}><RotateCcw size={15} /> Return form</button>
+            <button type="submit" className="button-primary inline-flex items-center gap-2" disabled={saving || !paymentFormReturnNote.trim()}><RotateCcw size={15} /> Request revision</button>
           </div>
         </form>
       </Modal> : null}
@@ -3492,7 +3492,7 @@ export function FinanceRevisedWorkspace({
         ]} />
       </Modal> : null}
 
-      {dialog === "purchase_requests" ? <Modal title="Cash out a purchase request" detail="Open a request to check its items, then cash it out or return it." close={() => setDialog(null)} dismissible>
+      {dialog === "purchase_requests" ? <Modal title="Cash out a purchase request" detail="Open a request to check its items, then cash it out or request a revision." close={() => setDialog(null)} dismissible>
         {!purchaseList.data ? purchaseList.error ? <LoadFailed retry={purchaseList.reload} /> : <LoadingState variant="section" label="Loading purchase requests..." /> : waitingPurchases.length ? (
           <ChoiceList choices={waitingPurchases.map((request) => ({
             label: `${request.request_no} · ${amount(request.total_amount)}`,
