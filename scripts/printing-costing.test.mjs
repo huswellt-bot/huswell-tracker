@@ -4,7 +4,7 @@ import test from "node:test";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const load = (path) => import(new URL(path, import.meta.url));
-const { computePrintingCosting, costPattern, printingMarkupError, printingStage } = await load("../lib/printing-costing.ts");
+const { computePrintingCosting, costPattern, printingMarkupError, printingStage, specificationsRepeatCosts } = await load("../lib/printing-costing.ts");
 const { renderPrintingBreakdownHtml, renderPrintingJobOrderHtml } = await load("../lib/printing-job-order-pdf.ts");
 const migration = read("../supabase/migrations/20261224090000_printing_costing_workflow.sql");
 const workspace = read("../components/huswell-workspace.tsx");
@@ -140,4 +140,23 @@ test("print costings are reviewed one by one in Approvals", () => {
   assert.match(item, /setPrintingReview\(request\)/);
   assert.doesNotMatch(item, /bulkAction/);
   assert.match(workspace, /!productionOnly &&\s+request\.costing_status === "pending_gm"/);
+});
+
+const standardColumns = ["description", "quantity", "unit", "remarks"].map((key) => ({ key }));
+const specRow = (values) => ({ values: { description: "Sticker", quantity: "10", unit: "pc", remarks: "", ...values } });
+
+test("Product Specifications is hidden only when the Direct cost table repeats all of it", () => {
+  assert.equal(specificationsRepeatCosts(standardColumns, [specRow()], 1), true);
+  // Older requests saved no columns and use the standard ones.
+  assert.equal(specificationsRepeatCosts(null, [specRow()], 1), true);
+  assert.equal(specificationsRepeatCosts([], [specRow()], 1), true);
+  // Blank form rows are not costed and do not count.
+  assert.equal(specificationsRepeatCosts(standardColumns, [specRow(), { values: { unit: "pc" } }], 1), true);
+});
+
+test("Product Specifications stays when it says more than the Direct cost table", () => {
+  assert.equal(specificationsRepeatCosts([...standardColumns, { key: "size" }], [specRow({ size: "A4" })], 1), false);
+  assert.equal(specificationsRepeatCosts(standardColumns, [specRow()], 0), false, "no active costing");
+  assert.equal(specificationsRepeatCosts(standardColumns, [specRow(), { values: { remarks: "Rush" } }], 1), false, "a row was not costed");
+  assert.equal(specificationsRepeatCosts(standardColumns, null, 1), false);
 });

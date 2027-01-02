@@ -546,6 +546,7 @@ table tbody td {
   font-weight: 600 !important;
   color: #ffffff !important;
   letter-spacing: 0 !important;
+  text-transform: none;
 }
 .huswell-workspace.compact-ui .commission-summary-table {
   table-layout: fixed;

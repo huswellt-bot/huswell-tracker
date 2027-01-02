@@ -41,12 +41,14 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { LoadingState } from "@/components/ui/loading-state";
+import { SegmentedToggle, markupBasisOptions } from "@/components/ui/segmented-toggle";
 import { ActionIcon, TableActions } from "@/components/ui/table-actions";
 import { friendlyMessage } from "@/lib/friendly-message";
 import {
   computePrintingCosting,
   costPattern,
   printingMarkupError,
+  specificationsRepeatCosts,
   type PrintingMarkup,
   type PrintingMarkupType,
 } from "@/lib/printing-costing";
@@ -496,9 +498,9 @@ function MarkupRows({
   return (
     <div className="space-y-2">
       {markups.map((markup, index) => (
-        <div key={index} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:grid-cols-[minmax(0,1fr)_170px_110px_auto]">
+        <div key={index} className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-2 sm:grid-cols-[minmax(0,1fr)_auto_110px_auto]">
           <input
-            className="input col-span-2 sm:col-span-1"
+            className="input col-span-3 sm:col-span-1"
             value={markup.label}
             maxLength={80}
             placeholder="Markup name"
@@ -506,16 +508,14 @@ function MarkupRows({
             disabled={disabled}
             onChange={(event) => update(index, { label: event.target.value })}
           />
-          <select
-            className="input col-span-2 sm:col-span-1"
+          <SegmentedToggle
+            ariaLabel={`${markup.label.trim() || `Markup ${index + 1}`} calculation basis`}
             value={markup.calculation_type}
-            aria-label={`Markup ${index + 1} type`}
+            options={markupBasisOptions}
             disabled={disabled}
-            onChange={(event) => update(index, { calculation_type: event.target.value as PrintingMarkupType })}
-          >
-            <option value="percentage">Percentage (%)</option>
-            <option value="fixed_amount">Fixed amount (₱)</option>
-          </select>
+            onChange={(type) => update(index, { calculation_type: type as PrintingMarkupType })}
+            className="mt-[var(--space-2)] w-20"
+          />
           <input
             className="input text-right tabular-nums"
             inputMode="decimal"
@@ -527,7 +527,7 @@ function MarkupRows({
           />
           <button
             type="button"
-            className="table-action table-action--danger self-center"
+            className="table-action table-action--danger mt-[var(--space-2)] self-center"
             aria-label={`Remove ${markup.label.trim() || `markup ${index + 1}`}`}
             title="Remove"
             disabled={disabled}
@@ -577,12 +577,13 @@ function CostTable({
     0,
   ).direct;
   return (
-    <div className="mt-3 overflow-x-auto rounded-[var(--radius-control)] border border-[var(--color-border)]">
-      <table className="w-full min-w-[620px] text-left text-[12px]">
+    <div className="table-shell mt-3 overflow-x-auto">
+      <table className="app-table w-full min-w-[720px] text-left text-[12px]">
         <thead>
-          <tr className={headRow + " bg-[var(--color-surface-subtle)]"}>
+          <tr>
             <th className="px-3 py-2.5">Item</th>
             <th className="px-3 py-2.5 text-right">Quantity</th>
+            <th className="px-3 py-2.5">Remarks</th>
             <th className="px-3 py-2.5 text-right">Unit cost</th>
             <th className="px-3 py-2.5 text-right">Direct cost</th>
             {finals ? <th className="px-3 py-2.5 text-right">Price before VAT</th> : null}
@@ -595,9 +596,9 @@ function CostTable({
               <tr key={index} className={bodyRow}>
                 <td className="px-3 py-2.5 text-[var(--color-text-primary)]">
                   <LongText text={line.description || "—"} />
-                  {line.remarks ? <div className="mt-0.5 text-[11px] text-[var(--color-text-secondary)]"><LongText text={line.remarks} /></div> : null}
                 </td>
                 <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{line.quantity} {line.unit ?? ""}</td>
+                <td className="px-3 py-2.5 text-[var(--color-text-secondary)]"><LongText text={line.remarks || "—"} /></td>
                 <td className="px-3 py-2 text-right tabular-nums">
                   {onCost ? (
                     <div className="mx-auto w-32">
@@ -770,6 +771,13 @@ export function PrintingCostingDialog({
     vatRate,
   );
 
+  const footerTotal = entering
+    ? { label: "Total direct cost", amount: result.directTotal }
+    : reviewing
+      ? { label: "Total", amount: result.total }
+      : null;
+  const hideSpecifications = specificationsRepeatCosts(request.form_schema_snapshot, request.product_rows, lines.length);
+
   const requestClose = () => {
     if (saving) return;
     if (dirty) setAsking("discard");
@@ -868,6 +876,12 @@ export function PrintingCostingDialog({
         wide
         footer={
           <>
+            {footerTotal ? (
+              <p className="flex w-full items-baseline justify-between gap-3 self-center text-[13px] text-[var(--color-text-secondary)] sm:mr-auto sm:w-auto">
+                {footerTotal.label}
+                <strong className="text-[15px] font-semibold tabular-nums text-[var(--color-text-primary)]">{peso(footerTotal.amount)}</strong>
+              </p>
+            ) : null}
             <Button type="button" variant="outline" onClick={requestClose} disabled={saving}>
               <X size={14} className="button-icon" aria-hidden="true" />
               Close
@@ -952,9 +966,9 @@ export function PrintingCostingDialog({
                 <strong>{status === "returned" ? "Revision requested:" : "Last revision note:"}</strong> {costing.gm_note}
               </div>
             ) : null}
-            <div>
-              <h3 className={sectionTitle}>Product Specifications</h3>
-              <ReadOnlyProducts request={request} fallbackColumns={requestColumns} />
+            {!hideSpecifications || request.notes || attachments.length ? <div>
+              <h3 className={sectionTitle}>{hideSpecifications ? "Notes and attachments" : "Product Specifications"}</h3>
+              {hideSpecifications ? null : <ReadOnlyProducts request={request} fallbackColumns={requestColumns} />}
               {request.notes ? <p className="mt-2 whitespace-pre-wrap text-[12px] text-[var(--color-text-secondary)]">{request.notes}</p> : null}
               {attachments.length ? (
                 <AttachmentList
@@ -962,7 +976,7 @@ export function PrintingCostingDialog({
                   onOpen={(attachment) => void openPrintingAttachment(client, attachment, notice)}
                 />
               ) : null}
-            </div>
+            </div> : null}
             {lines.length ? (
               <div className="border-t border-[var(--color-border)] pt-4">
                 <h3 className={sectionTitle}>Direct cost</h3>
@@ -973,7 +987,7 @@ export function PrintingCostingDialog({
                   finals={costing.access === "gm" ? result.finalTotals : undefined}
                   disabled={saving}
                 />
-                {costing.access !== "gm" ? (
+                {costing.access !== "gm" && !entering ? (
                   <div className="mt-3 ml-auto max-w-sm"><TotalLine label="Total direct cost" amount={result.directTotal} strong /></div>
                 ) : null}
               </div>

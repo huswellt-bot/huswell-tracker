@@ -580,10 +580,10 @@ export type PrintingFinal = {
 /** The approved price as everyone with access sees it: no markups. */
 export function PrintingFinalPriceTable({ final }: { final: PrintingFinal }) {
   return (
-    <div className="mt-3 overflow-x-auto rounded-[var(--radius-control)] border border-[var(--color-border)]">
-      <table className="w-full min-w-[560px] text-left text-[12px]">
+    <div className="table-shell mt-3 overflow-x-auto">
+      <table className="app-table w-full min-w-[560px] text-left text-[12px]">
         <thead>
-          <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[11px] uppercase tracking-[0.04em] text-[var(--color-text-tertiary)]">
+          <tr>
             <th className="px-3 py-2.5">Description</th>
             <th className="px-3 py-2.5 text-right">Quantity</th>
             <th className="px-3 py-2.5 text-right">Unit price</th>
@@ -2567,10 +2567,10 @@ export function ReadOnlyProducts({
     Object.values(row.values).some((item) => item.trim()),
   );
   return rows.length ? (
-    <div className="mt-3 overflow-x-auto rounded-[var(--radius-control)] border border-[var(--color-border)]">
-      <table className="w-full min-w-[680px] text-left text-[12px]">
+    <div className="table-shell mt-3 overflow-x-auto">
+      <table className="app-table w-full min-w-[680px] text-left text-[12px]">
         <thead>
-          <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[11px] uppercase tracking-[0.04em] text-[var(--color-text-tertiary)]">
+          <tr>
             {columns.map((column) => (
               <th key={column.key} className="px-3 py-2.5">
                 {column.label}

@@ -70,6 +70,20 @@ export function printingMarkupError(markups: PrintingMarkup[]) {
   return null;
 }
 
+const costedColumns = ["description", "quantity", "unit", "remarks"];
+
+/** True when the Direct cost table already shows everything in Product Specifications. */
+export function specificationsRepeatCosts(columns: unknown, rows: unknown, lineCount: number) {
+  if (!lineCount || !Array.isArray(rows)) return false;
+  // Requests without saved columns use the standard ones.
+  const keys = (Array.isArray(columns) ? columns : []).map((column) => String(column?.key));
+  if (keys.some((key) => !costedColumns.includes(key))) return false;
+  const filled = rows.filter((row) =>
+    Object.entries(row?.values ?? {}).some(([key, item]) => key !== "unit" && String(item ?? "").trim()),
+  );
+  return filled.length === lineCount;
+}
+
 export type PrintingStageInput = {
   status: string;
   costing_status?: string | null;
