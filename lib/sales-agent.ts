@@ -25,6 +25,9 @@ export type CommissionAttribution = {
   released: boolean;
   released_at: string | null;
   recorded_at: string;
+  /** Part of `amount`. The note is null for the Sales Origin. */
+  incentive_amount: number;
+  incentive_note: string | null;
 };
 
 /** The month a date falls in, in the Philippines, as a month input writes it. */

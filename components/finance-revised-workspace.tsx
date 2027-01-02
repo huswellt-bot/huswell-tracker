@@ -2746,7 +2746,7 @@ export function FinanceRevisedWorkspace({
             { label: "Recipient", cell: (commission) => <EntryDescription title={textValue(commission, "recipient_name", "—")} lines={[commissionRoleLabel(commission.allocation_role)]} /> },
             { label: "Client paid", align: "right", cell: (commission) => <>{amount(commission.client_cash_in)}<span className="block text-[11px] text-[var(--color-text-secondary)]">of {amount(commission.total_quotation)}</span></> },
             { label: "Project balance", align: "right", cell: (commission) => amount(commission.project_balance) },
-            { label: "Commission", align: "right", cell: (commission) => <strong>{amount(commission.commission_amount)}</strong> },
+            { label: "Commission", align: "right", cell: (commission) => <><strong>{amount(commission.commission_amount)}</strong>{numberValue(commission, "incentive_amount") > 0 && <span className="block text-[11px] text-[var(--color-text-secondary)]">includes {amount(commission.incentive_amount)} performance incentive</span>}</> },
             { label: "Status", card: "status", cell: (commission) => <FinanceStatus {...commissionStatus(commission)} /> },
           ]}
           actions={(commission) => {
@@ -3456,8 +3456,13 @@ export function FinanceRevisedWorkspace({
             <Metric label="Quotation total" value={amount(selectedCommission.total_quotation)} />
             <Metric label="Client Cash In" value={amount(selectedCommission.client_cash_in)} tone="positive" />
             <Metric label="Project balance" value={amount(selectedCommission.project_balance)} />
-            <Metric label="Commission amount" value={amount(selectedCommission.commission_amount)} tone="negative" />
+            {numberValue(selectedCommission, "incentive_amount") > 0 ? <>
+              <Metric label="Commission" value={amount(numberValue(selectedCommission, "commission_amount") - numberValue(selectedCommission, "incentive_amount"))} />
+              <Metric label="Performance incentive" value={amount(selectedCommission.incentive_amount)} />
+              <Metric label="Total payout" value={amount(selectedCommission.commission_amount)} tone="negative" />
+            </> : <Metric label="Commission amount" value={amount(selectedCommission.commission_amount)} tone="negative" />}
           </div>
+          {textValue(selectedCommission, "incentive_note") ? <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-[11px]"><p className="text-[var(--color-text-secondary)]">Incentive note from the General Manager</p><p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--color-text-primary)] [overflow-wrap:anywhere]">{textValue(selectedCommission, "incentive_note")}</p></div> : null}
           <div className="grid gap-3 sm:grid-cols-2"><Field label="Payout date" value={commissionForm.date} onChange={(value) => setCommissionForm((current) => ({ ...current, date: value }))} type="date" required /><Field label="Reference" value={commissionForm.reference} onChange={(value) => setCommissionForm((current) => ({ ...current, reference: value }))} placeholder="Optional voucher/reference" /></div>
           <TextArea label="Note" value={commissionForm.note} onChange={(value) => setCommissionForm((current) => ({ ...current, note: value }))} required={!commissionForm.receiptFile} placeholder="Commission payout note" />
           <LaterReceiptField label="Receipt image" ariaLabel="Choose commission payout receipt image" file={commissionForm.receiptFile} onChange={(file) => setCommissionForm((current) => ({ ...current, receiptFile: file }))} onProblem={showError} />

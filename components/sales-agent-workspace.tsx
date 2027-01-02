@@ -9,8 +9,10 @@ import { HeaderActionsPortal } from "@/components/ui/header-actions";
 import { LeadContactStatus } from "@/components/ui/lead-contact-status";
 import { LoadingState } from "@/components/ui/loading-state";
 import { RequiredMark } from "@/components/ui/required-mark";
+import { LongText } from "@/components/ui/long-text";
 import { ActionIcon } from "@/components/ui/table-actions";
 import { useDiscardGuard } from "@/components/ui/use-discard-guard";
+import { commissionParts } from "@/lib/finance-ledger";
 import { friendlyMessage } from "@/lib/friendly-message";
 import { loadAllRows } from "@/lib/load-all-rows";
 import {
@@ -514,7 +516,8 @@ export function AttributedCommissions({ rows, showAgent = false, filters = false
           { label: "Project", cell: (row) => <><span className="block [overflow-wrap:anywhere]">{row.project_name ?? "—"}</span><span className="block text-[11px] text-[var(--color-text-secondary)] [overflow-wrap:anywhere]">{row.client_name}</span></> },
           ...(showAgent ? [{ label: "Sales Agent", cell: (row: CommissionAttribution) => row.agent_name }] : []),
           { label: "Share", cell: (row) => `${Number(row.share_rate)}%${row.self_handled ? " (self-handled)" : ""}` },
-          { label: "Amount", align: "right", cell: (row) => <span className="font-semibold text-[var(--color-success-text)]">{peso.format(Number(row.amount))}</span> },
+          { label: "Amount", align: "right", cell: (row) => <><span className="font-semibold text-[var(--color-success-text)]">{peso.format(Number(row.amount))}</span>{Number(row.incentive_amount) > 0 && <span className="block text-[11px] text-[var(--color-text-secondary)]">{peso.format(commissionParts(row).commission)} commission + {peso.format(Number(row.incentive_amount))} performance incentive</span>}</> },
+          ...(shown.some((row) => row.incentive_note) ? [{ label: "Note from the General Manager", cell: (row: CommissionAttribution) => row.incentive_note ? <LongText text={row.incentive_note} /> : "—" }] : []),
           { label: "Status", card: "status", cell: (row) => <><FinanceStatus {...(showAgent && row.released ? { status: "paid", label: released } : attributionStatus(row))} />{row.released_at && <span className="mt-0.5 block text-[11px] text-[var(--color-text-secondary)]">{day(row.released_at)}</span>}</> },
         ]}
       /> : <Empty>No commissions match your filters.</Empty>}

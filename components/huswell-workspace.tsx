@@ -149,6 +149,7 @@ import { NumberInput } from "@/components/ui/number-input";
 import { RowActionsMenu, type RowAction } from "@/components/ui/row-actions-menu";
 import { NotificationDialog } from "@/components/ui/notification-dialog";
 import { FinanceFacts, FinanceStatus, FinanceTable, FinanceTotals } from "@/components/finance-table";
+import { CommissionShare } from "@/components/commission-incentive";
 import { CommissionBreakdown, CommissionTeamPicker } from "@/components/commission-team";
 import {
   automaticCommissionPlan,
@@ -172,7 +173,7 @@ import {
   readCostingDraft,
 } from "@/lib/costing-session";
 import { useMinuteClock } from "@/components/ui/use-minute-clock";
-import { commissionPayoutStatus, commissionRoleLabel, commissionTotals } from "@/lib/finance-ledger";
+import { commissionParts, commissionPayoutStatus, commissionTotals } from "@/lib/finance-ledger";
 import { ClientCompanyNames, ProjectIdentity } from "@/components/ui/client-company-names";
 import { SearchableLeadSelect, type SearchableLeadOption } from "@/components/ui/searchable-lead-select";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -28664,11 +28665,15 @@ function CommissionSummaryView({
   organizationId,
   role,
   readOnly = false,
+  yearClosed,
+  reload,
 }: {
   store: Store;
   organizationId: string;
   role: string;
   readOnly?: boolean;
+  yearClosed: boolean;
+  reload: () => Promise<void>;
 }) {
   const canManage = !readOnly && memberRole(role);
   const attributions = useCommissionAttributions(organizationId, store.commission_summaries);
@@ -28679,7 +28684,14 @@ function CommissionSummaryView({
   const [commissionQuery, setCommissionQuery] = useState("");
   const [commissionMonth, setCommissionMonth] = useState("");
   const [officerFilter, setOfficerFilter] = useState("all");
-  const [openedSummary, setOpenedSummary] = useState<Row | null>(null);
+  const [openedSummaryId, setOpenedSummaryId] = useState<string | null>(null);
+  // Read from the list, so the window shows the saved amounts after each change.
+  const openedSummary = commissionSummaries.find((summary) => summary.id === openedSummaryId);
+  const closeSummary = () => {
+    const form = findUnsavedForm();
+    if (form) form.askToDiscard(() => setOpenedSummaryId(null));
+    else setOpenedSummaryId(null);
+  };
 
   const userName = useCallback(
     (userId: unknown, fallback = "Sales & Pricing Officer") =>
@@ -28695,6 +28707,8 @@ function CommissionSummaryView({
   );
   const totalCommissionAmount = (summary: Row) =>
     allocationRowsFor(summary).reduce((sum, allocation) => sum + n(allocation.amount), 0);
+  const totalIncentive = (summary: Row) =>
+    allocationRowsFor(summary).reduce((sum, allocation) => sum + commissionParts(allocation).incentive, 0);
   const officerIds = Array.from(
     new Set(
       commissionSummaries.flatMap((summary) =>
@@ -28771,16 +28785,7 @@ function CommissionSummaryView({
       ? quotationParty(quotation, store)
       : { clientName: text(summary.client_contact_name, "—"), companyName: text(summary.client_name, "—") };
   };
-  const summaryOfficers = (summary: Row) =>
-    allocationRowsFor(summary).map((allocation) => {
-      return {
-        role: commissionRoleLabel(allocation.allocation_role),
-        name: text(allocation.recipient_name, userName(allocation.recipient_user_id)),
-        origin: text(allocation.sales_origin_name, ""),
-        amount: n(allocation.amount),
-        status: shareStatus(summary, allocation).label,
-      };
-    });
+  const officerName = (allocation: Row) => text(allocation.recipient_name, userName(allocation.recipient_user_id));
   const hasPaymentData = (summary: Row) => Object.prototype.hasOwnProperty.call(summary, "client_payment_status");
   const summaryPaymentStatus = (summary: Row) =>
     hasPaymentData(summary) ? text(summary.client_payment_status, "unpaid") : "payment_data_unavailable";
@@ -28892,12 +28897,12 @@ function CommissionSummaryView({
             columns={[
               { label: "Quotation", card: "title", cell: (summary) => <><span className="whitespace-nowrap font-semibold">{text(summary.quotation_no, "—")}</span><span className="block text-[11px] text-[var(--color-text-secondary)]">{summaryDate(summary)}</span></> },
               { label: "Client / Company", cell: (summary) => <div className="mx-auto max-w-[240px] whitespace-normal in-[li]:mr-0"><ClientCompanyNames {...summaryParty(summary)} /></div> },
-              { label: "Officers", cell: (summary) => summaryOfficers(summary).map((officer, index) => <span key={officer.role + index} className="block min-w-[120px] [overflow-wrap:anywhere]">{officer.name}</span>) },
-              { label: "Commission amount", align: "right", cell: (summary) => <span className="font-semibold text-[var(--color-success-text)]">{peso.format(totalCommissionAmount(summary))}</span> },
+              { label: "Officers", cell: (summary) => allocationRowsFor(summary).map((allocation) => <span key={text(allocation.id)} className="block min-w-[120px] [overflow-wrap:anywhere]">{officerName(allocation)}</span>) },
+              { label: "Commission amount", align: "right", cell: (summary) => <><span className="font-semibold text-[var(--color-success-text)]">{peso.format(totalCommissionAmount(summary))}</span>{totalIncentive(summary) > 0 && <span className="block text-[11px] text-[var(--color-text-secondary)]">includes {peso.format(totalIncentive(summary))} performance incentive</span>}</> },
               { label: "Client payment", cell: (summary) => <Status value={summaryPaymentStatus(summary)} /> },
               { label: "Payout status", card: "status", cell: (summary) => <FinanceStatus {...payoutStatus(summary)} /> },
             ]}
-            actions={(summary) => <Button secondary onClick={() => setOpenedSummary(summary)}>Open</Button>}
+            actions={(summary) => <Button secondary onClick={() => setOpenedSummaryId(text(summary.id))}>Open</Button>}
           />
         ) : (
           <Empty>
@@ -28915,21 +28920,17 @@ function CommissionSummaryView({
         </Panel>
       )}
       {openedSummary && (
-        <div className="fixed inset-0 z-[70] grid place-items-center bg-[var(--color-overlay)] p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpenedSummary(null); }}>
+        <div className="fixed inset-0 z-[70] grid place-items-center bg-[var(--color-overlay)] p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeSummary(); }}>
           <section role="dialog" aria-modal="true" aria-labelledby="commission-detail-title" className="max-h-[calc(100dvh-2rem)] w-full max-w-lg min-w-0 overflow-y-auto rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 shadow-none">
           <div className="mb-4 flex items-center justify-between gap-4 border-b border-[var(--color-border)] pb-3">
             <h2 id="commission-detail-title" className="text-[16px] font-semibold text-[var(--color-text-primary)]">{"Commission for " + text(openedSummary.quotation_no, "quotation")}</h2>
-            <button type="button" onClick={() => setOpenedSummary(null)} aria-label="Close" className="grid size-8 shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-primary)]"><X size={18} /></button>
+            <button type="button" onClick={closeSummary} aria-label="Close" className="grid size-8 shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-primary)]"><X size={18} /></button>
           </div>
           <FinanceFacts
             items={[
               ["Quotation date", summaryDate(openedSummary)],
               ["Client", summaryParty(openedSummary).clientName],
               ["Company", summaryParty(openedSummary).companyName],
-              ...summaryOfficers(openedSummary).flatMap((officer): [string, string][] => [
-                ...(officer.origin ? [["Sales Origin", officer.origin] as [string, string]] : []),
-                [officer.role, officer.name + " · " + peso.format(officer.amount) + " · " + officer.status],
-              ]),
               ["Grand Total", peso.format(n(openedSummary.grand_total))],
               ["Client payment", <Status key="payment" value={summaryPaymentStatus(openedSummary)} />],
               ["Pending payment", peso.format(n(openedSummary.client_pending_payment_amount))],
@@ -28938,6 +28939,18 @@ function CommissionSummaryView({
               ["Payout status", <FinanceStatus key="payout" {...payoutStatus(openedSummary)} />],
             ]}
           />
+          <ul aria-label="Commission of each officer" className="mt-4 divide-y divide-[var(--color-border)] border-t border-[var(--color-border)]">
+            {allocationRowsFor(openedSummary).map((allocation) => (
+              <CommissionShare
+                key={text(allocation.id)}
+                share={allocation}
+                name={officerName(allocation)}
+                status={shareStatus(openedSummary, allocation)}
+                editable={canManage && !yearClosed}
+                onSaved={reload}
+              />
+            ))}
+          </ul>
           </section>
         </div>
       )}
@@ -31375,6 +31388,8 @@ export function HuswellWorkspace({
         organizationId={organizationId}
         role={role}
         readOnly={role === "sales_pricing_officer"}
+        yearClosed={Boolean(viewedAuditId)}
+        reload={reload}
       />
     ) : active === "Payroll & Leave" ? (
       <PayrollLeave

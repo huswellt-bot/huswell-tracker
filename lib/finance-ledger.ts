@@ -143,6 +143,17 @@ export const commissionPayoutStatus = (state: unknown, clientOwes: string) => {
   return states[String(state)] ?? { status: "pending", label: "Not yet paid" };
 };
 
+/** A share's amount is the full amount to pay: the commission plus the GM's incentive. */
+export function commissionParts(share: Row) {
+  const total = cents(numeric(share.amount));
+  const incentive = cents(numeric(share.incentive_amount));
+  return { commission: cents(total - incentive), incentive, total };
+}
+
+/** The incentive can change until Accounting requests the payout. The database checks the same thing. */
+export const canSetIncentive = (share: Row) =>
+  numeric(share.amount) > 0 && ["waiting_client", "ready", "insufficient_balance"].includes(String(share.payout_state));
+
 /** Unpaid shares split by whether the client has already paid in full. */
 export function commissionTotals(shares: Row[]) {
   const totals = { paid: 0, ready: 0, waiting: 0 };
