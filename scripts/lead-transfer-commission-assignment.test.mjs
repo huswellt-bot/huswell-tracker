@@ -13,9 +13,9 @@ assert.match(migration, /v_handling_mode := 'shared'/);
 assert.match(migration, /private\.validate_lead_transfer_commission_assignment/);
 assert.match(workspace, /const transferCommissionLocked = Boolean\(transferCommissionOriginId\)/);
 assert.match(workspace, /onChange=\{handleLeadChange\}/);
-assert.match(workspace, /disabled=\{transferCommissionLocked \|\| commissionOriginSelectOptions\.length === 0\}/);
+assert.match(workspace, /disabled=\{transferCommissionLocked \|\| (?:Boolean\(fixedOriginId\) \|\| )?commissionOriginSelectOptions\.length === 0\}/);
 assert.match(workspace, /disabled=\{transferCommissionLocked\}/);
 assert.match(workspace, /p_commission_handling_mode: effectiveHandlingMode/);
-assert.match(workspace, /commissionOriginEditable=\{finalApproval && !transferCommissionLocked\}/);
+assert.match(workspace, /commissionOriginEditable=\{finalApproval && !transferCommissionLocked(?: && !originFixed)?\}/);
 
 console.log("lead transfer commission assignment contract passed");

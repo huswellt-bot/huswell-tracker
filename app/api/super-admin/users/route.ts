@@ -51,6 +51,7 @@ const managedUserRoles = [
   "lead_coordinator",
   "hp_operator",
   "hr",
+  "sales_agent",
   "sales",
   "production",
   "warehouse",
@@ -68,7 +69,7 @@ const canReceiveInternalFinanceCapability = (role: string | null) => {
 };
 
 // These accounts only open their own pages, so they get no extra permissions.
-const hasOwnPagesOnly = (role: string | null) => role === "hp_operator" || role === "hr";
+const hasOwnPagesOnly = (role: string | null) => role === "hp_operator" || role === "hr" || role === "sales_agent";
 
 async function getSuperAdminOrganization() {
   const supabase = await createClient();

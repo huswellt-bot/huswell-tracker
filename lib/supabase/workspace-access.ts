@@ -14,6 +14,7 @@ export const workspaceRoles = [
   "lead_coordinator",
   "hp_operator",
   "hr",
+  "sales_agent",
   "payroll",
   "viewer",
 ] as const;
@@ -72,9 +73,9 @@ export async function requireWorkspaceAccess(returnTo?: string) {
     String(membership.role),
   );
   const isHpOperator = membership.role === "hp_operator";
-  // HR opens only its own pages, so it never receives the additive permissions.
-  const isHr = membership.role === "hr";
-  const { data: productionApprovalPermission } = isManagementRole || isHpOperator || isHr
+  // These accounts open only their own pages, so they never receive the additive permissions.
+  const hasOwnPagesOnly = membership.role === "hr" || membership.role === "sales_agent";
+  const { data: productionApprovalPermission } = isManagementRole || isHpOperator || hasOwnPagesOnly
     ? { data: null }
     : await supabase
         .from("production_approval_permissions")
@@ -87,7 +88,7 @@ export async function requireWorkspaceAccess(returnTo?: string) {
   // Production Operations is a separate additive capability. A missing table
   // during rollout fails closed so the legacy workspace remains usable until
   // the migration is applied.
-  const { data: productionOperationsPermission } = isHpOperator || isHr
+  const { data: productionOperationsPermission } = isHpOperator || hasOwnPagesOnly
     ? { data: null }
     : await supabase
         .from("production_operations_permissions")
@@ -118,9 +119,9 @@ export async function requireWorkspaceAccess(returnTo?: string) {
     role: membership.role,
     internalFinanceEnabled,
     productionApprovalEnabled:
-      !isHpOperator && !isHr && (isManagementRole || Boolean(productionApprovalPermission?.is_active)),
+      !isHpOperator && !hasOwnPagesOnly && (isManagementRole || Boolean(productionApprovalPermission?.is_active)),
     productionOperationsEnabled:
-      !isHpOperator && !isHr && Boolean(productionOperationsPermission?.is_active),
+      !isHpOperator && !hasOwnPagesOnly && Boolean(productionOperationsPermission?.is_active),
     printingOperatorEnabled:
       membership.role === "admin" && Boolean(printingOperatorPermission),
   };

@@ -71,7 +71,7 @@ const canReceiveInternalFinanceCapability = (role: string) => {
   return role === "sales_pricing_officer";
 };
 // These accounts only open their own pages, so they get no extra permissions.
-const hasOwnPagesOnly = (role: string) => role === "hp_operator" || role === "hr";
+const hasOwnPagesOnly = (role: string) => role === "hp_operator" || role === "hr" || role === "sales_agent";
 const titleCase = (value: string) =>
   value.replace(
     /(^|[^A-Za-z])([a-z])/g,
@@ -664,6 +664,7 @@ export function SuperAdminConsole({
                   <option value="lead_coordinator">Lead &amp; Costing Coordinator</option>
                   <option value="hp_operator">HP Operator</option>
                   <option value="hr">HR</option>
+                  <option value="sales_agent">Sales Agent</option>
                   <option value="sales">Sales</option>
                   <option value="production">Production</option>
                   <option value="warehouse">Warehouse</option>
@@ -976,6 +977,7 @@ export function SuperAdminConsole({
                   <option value="lead_coordinator">Lead &amp; Costing Coordinator</option>
                   <option value="hp_operator">HP Operator</option>
                   <option value="hr">HR</option>
+                  <option value="sales_agent">Sales Agent</option>
                   <option value="sales">Sales</option>
                   <option value="production">Production</option>
                   <option value="warehouse">Warehouse</option>

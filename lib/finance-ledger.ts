@@ -101,7 +101,7 @@ export function projectMoney(project: Row | null | undefined) {
 
 /** The words the CRM uses for each commission share. */
 export const commissionRoleLabel = (role: unknown) =>
-  role === "costing_se" ? "Co-Worker"
+  role === "sales_agent" ? "Sales Agent" : role === "costing_se" ? "Co-Worker"
     : role === "self_handled_se" ? "Sales Origin (self-handled)"
       : role === "originating_se" ? "Sales Origin"
       : role === "team_main_se" || role === "team_se" ? "Pricing team"

@@ -23,6 +23,8 @@ export const workspaceRoleLabel = (
       return "Accounting & Finance";
     case "lead_coordinator":
       return "Lead & Costing Coordinator";
+    case "sales_agent":
+      return "Sales Agent";
     case "hr":
       return "HR";
     case "hp_operator":

@@ -31,6 +31,7 @@ import {
   matchesProductionSearch,
   type ProductionProjectContext,
 } from "@/lib/production-monitoring";
+import { LeadContactStatus } from "@/components/ui/lead-contact-status";
 import { LongText } from "@/components/ui/long-text";
 import { TableActions, ActionIcon, confirmationFor } from "@/components/ui/table-actions";
 import { friendlyMessage } from "@/lib/friendly-message";
@@ -207,6 +208,9 @@ import {
 import { loadAllRows } from "@/lib/load-all-rows";
 import { formatProjectOptionLabel } from "@/lib/project-option-label";
 import { workspaceAccountLabel } from "@/lib/role-labels";
+import { attributeCommissions, attributionTotals, NOT_YET_RELEASED, releasedLabel } from "@/lib/sales-agent";
+import { useCommissionAttributions, useLeadAttributions } from "@/lib/use-attributions";
+import { AttributedCommissions, SalesAgentCommission, SalesAgentLeads, SalesAgentProjects } from "@/components/sales-agent-workspace";
 
 const DynamicLeadCostingWorkspace = dynamic(
   () => import("@/components/lead-costing-index-workspace").then((module) => module.LeadCostingIndexWorkspace),
@@ -230,6 +234,7 @@ PdfFont.register({
 type View =
   | "Dashboard"
   | "Leads"
+  | "Project Status"
   | "Lead Costing"
   | "Projects"
   | "Quotation Costing Overview"
@@ -1848,21 +1853,10 @@ const Status = ({ value }: { value: unknown }) => (
     {text(value, "draft").replaceAll("_", " ")}
   </span>
 );
-const leadContactStatus = (value: unknown) => {
-  const contacted = Boolean(text(value, "").trim());
-  return (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${contacted ? "bg-[var(--color-success-subtle)] text-[var(--color-success-text)]" : "bg-[var(--color-danger-subtle)] text-[var(--color-danger-text)]"}`}
-      title={contacted ? `Contacted on ${day(value)}` : "Not contacted"}
-    >
-      <span
-        aria-hidden="true"
-        className={`size-1.5 rounded-full ${contacted ? "bg-[var(--color-success-text)]" : "bg-[var(--color-danger-text)]"}`}
-      />
-      {contacted ? `Contacted · ${day(value)}` : "Not contacted"}
-    </span>
-  );
-};
+const leadContactStatus = (value: unknown) => (
+  <LeadContactStatus date={text(value, "").trim() ? day(value) : null} />
+);
+const leadContactMethods = ["Viber", "WhatsApp", "Messenger", "Instagram", "Phone Call", "Email"];
 const leadStatuses = [
   // Keep the existing stored IDs stable: 1, 2, and 3 are already used by
   // saved leads, while 7 is reserved for the separate Done Deal workflow.
@@ -2042,6 +2036,8 @@ const canAccess = (role: string, resource: string, action: AccessAction) =>
     (rolePermissions[capability]?.[action] ?? []).includes(resource),
   );
 const roleReadableTables: Record<string, TableName[]> = {
+  // A Sales Agent's pages load their own rows, never a whole table.
+  sales_agent: [],
   project_manager: [
     "profiles",
     "organization_members",
@@ -2525,7 +2521,7 @@ const leads: Module = {
       key: "contact_method",
       label: "Outbound method",
       type: "select",
-      options: ["Viber", "WhatsApp", "Messenger", "Instagram", "Phone Call", "Email"],
+      options: leadContactMethods,
     },
     {
       key: "evaluation_number",
@@ -5932,6 +5928,11 @@ function Records({
   const leadRemarksEnabled = module.table === "leads" && leadMode === "leads";
   const isLeadCoordinator = module.table === "leads" && role === "lead_coordinator";
   const isGeneralManager = memberRole(role);
+  const leadAttributions = useLeadAttributions(module.table === "leads" ? orgId : "", role, store.leads);
+  const isAttributedLead = useCallback(
+    (row: Row) => leadAttributions.has(text(row.id, "")),
+    [leadAttributions],
+  );
   const canFilterByProjectOfficer = isGeneralManager && !isProjectsPage;
   const profileNameById = useMemo(() => {
     const names = new Map<string, string>();
@@ -6080,6 +6081,7 @@ function Records({
   const canEditLeadRemark = (row: Row) =>
     leadRemarksEnabled &&
     isProjectOfficerRole(role) &&
+    !isAttributedLead(row) &&
     (leadOwnerId(row) === currentUserId ||
       (role === "sales_pricing_officer" &&
         text(row.endorsed_to, "") === currentUserId));
@@ -6200,9 +6202,9 @@ function Records({
     () =>
       store[module.table].map((row) => ({
         row,
-        searchText: JSON.stringify(row).toLowerCase(),
+        searchText: (JSON.stringify(row) + (leadAttributions.get(text(row.id, ""))?.agent_name ?? "")).toLowerCase(),
       })),
-    [module.table, store],
+    [leadAttributions, module.table, store],
   );
   const rows = useMemo(
     () =>
@@ -6388,9 +6390,16 @@ function Records({
       </div>
     ),
   };
-  const displayColumns = leadRemarksEnabled
-    ? [...columns, leadRemarkColumn]
-    : columns;
+  // Filled only for management and the officer these leads are worked under.
+  const attributionColumn: Module["columns"][number] = {
+    label: "Sales Agent",
+    value: (row) => leadAttributions.get(text(row.id, ""))?.agent_name ?? "—",
+  };
+  const displayColumns = [
+    ...columns,
+    ...(leadAttributions.size ? [attributionColumn] : []),
+    ...(leadRemarksEnabled ? [leadRemarkColumn] : []),
+  ];
   const visibleFields =
     module.table === "leads" && isProjectsPage
       ? fields.filter((field) => field.key !== "evaluation_number")
@@ -6417,7 +6426,8 @@ function Records({
     module.table === "leads" && isGeneralManager && !isProjectsPage
       ? [
           ...dialogVisibleFields,
-          {
+          // This lead stays with its officer.
+          ...(editing && isAttributedLead(editing) ? [] : [{
             key: "assigned_to",
             label: "Sales Executive",
             type: "select" as const,
@@ -6425,7 +6435,7 @@ function Records({
               (officer) => `${officer.id}|${officer.name}`,
             ),
             hint: "Select an officer, or leave this lead unassigned until it is ready to allocate.",
-          },
+          }]),
         ]
       : [
           ...dialogVisibleFields,
@@ -6943,9 +6953,10 @@ function Records({
         text(row.assigned_to, "") === currentUserId &&
         !transferredLeadIds.has(text(row.id, ""))));
   const canActOnLead = (row: Row) =>
-    leadOwnerId(row) === currentUserId ||
-    (role === "sales_pricing_officer" &&
-      text(row.endorsed_to, "") === currentUserId);
+    !isAttributedLead(row) &&
+    (leadOwnerId(row) === currentUserId ||
+      (role === "sales_pricing_officer" &&
+        text(row.endorsed_to, "") === currentUserId));
   const canRequestLeadDeletion = (row: Row) =>
     module.table === "leads" &&
     !isProjectsPage &&
@@ -6990,6 +7001,7 @@ function Records({
     (row: Row) =>
       bulkEndorsementEnabled &&
       Boolean(text(row.id, "")) &&
+      !isAttributedLead(row) &&
       n(row.evaluation_number) !== 7 &&
       leadOwnerId(row) === currentUserId &&
       !approvedPriceQuotationLeadIds.has(text(row.id, "")) &&
@@ -7000,6 +7012,7 @@ function Records({
     [
       bulkEndorsementEnabled,
       currentUserId,
+      isAttributedLead,
       pricingOfficers,
       approvedPriceQuotationLeadIds,
     ],
@@ -16034,7 +16047,7 @@ function PriceQuotationWorkspace({
   const [editing, setEditing] = useState<Row | null>(null);
   const [leadId, setLeadId] = useState("");
   const [projectType, setProjectType] = useState("");
-  const [commissionOriginId, setCommissionOriginId] = useState("");
+  const [chosenOriginId, setCommissionOriginId] = useState("");
   const [commissionHandlingMode, setCommissionHandlingMode] = useState<CommissionHandlingMode>("shared");
   const [chosenTeamIds, setChosenTeamIds] = useState<string[]>([]);
   const [commissionOfficerDirectory, setCommissionOfficerDirectory] = useState<Row[]>([]);
@@ -16202,6 +16215,9 @@ function PriceQuotationWorkspace({
   const transferCommissionOriginId = text(selectedQuotationLead?.transfer_se_origin_user_id, "");
   const transferCommissionCoWorkerId = text(selectedQuotationLead?.transfer_co_worker_user_id, "");
   const transferCommissionLocked = Boolean(transferCommissionOriginId);
+  // These leads keep their Sales Origin, and the handling mode stays open.
+  const fixedOriginId = useLeadAttributions(orgId, role, store.leads).get(text(leadId, ""))?.origin_user_id ?? "";
+  const commissionOriginId = fixedOriginId || chosenOriginId;
   useEffect(() => {
     let active = true;
     setCommissionOfficerDirectory([]);
@@ -16680,10 +16696,10 @@ function PriceQuotationWorkspace({
                     ariaLabel="Sales Origin"
                     required
                     clearable={false}
-                    disabled={transferCommissionLocked || commissionOriginSelectOptions.length === 0}
+                    disabled={transferCommissionLocked || Boolean(fixedOriginId) || commissionOriginSelectOptions.length === 0}
                     className="mt-1"
                   />
-                  <span className="mt-1 block text-[10px] font-normal text-[#8b92a1]">{transferCommissionLocked ? "Fixed by the Lead & Costing Coordinator transfer." : "Choose the officer who originated this commission assignment."}</span>
+                  <span className="mt-1 block text-[10px] font-normal text-[#8b92a1]">{transferCommissionLocked ? "Fixed by the Lead & Costing Coordinator transfer." : fixedOriginId ? "The Sales Origin of this lead cannot be changed." : "Choose the officer who originated this commission assignment."}</span>
                 </label>
               </div>
               <label className="mt-3 block text-[12px] font-medium text-[#202938]">Handling mode
@@ -18003,6 +18019,8 @@ function PriceQuotationReview({
   const transferCommissionOriginId = text(quotationLead?.transfer_se_origin_user_id, "");
   const transferCommissionCoWorkerId = text(quotationLead?.transfer_co_worker_user_id, "");
   const transferCommissionLocked = Boolean(transferCommissionOriginId);
+  const originFixed = useLeadAttributions(finalApproval ? text(quotation.organization_id, "") : "", "admin")
+    .has(text(quotation.lead_id, ""));
   const initialCommissionOriginUserId = text(
     transferCommissionOriginId || quotation.se_origin_user_id,
     text(quotation.created_by, text(quotation.prepared_by_user_id, "")),
@@ -18821,7 +18839,7 @@ function PriceQuotationReview({
           commissionHandlingMode={commissionHandlingMode}
           commissionCoWorkerUserId={commissionCoWorkerUserId}
           commissionOfficerOptions={commissionOfficerOptions}
-          commissionOriginEditable={finalApproval && !transferCommissionLocked}
+          commissionOriginEditable={finalApproval && !transferCommissionLocked && !originFixed}
           commissionHandlingEditable={finalApproval && !transferCommissionLocked}
           editableApprovedSellingPrices={!finalApproval && !readOnly && !costingTaken}
           onCommissionOriginChange={setCommissionOriginUserId}
@@ -28643,14 +28661,21 @@ function Approvals({
 
 function CommissionSummaryView({
   store,
+  organizationId,
   role,
   readOnly = false,
 }: {
   store: Store;
+  organizationId: string;
   role: string;
   readOnly?: boolean;
 }) {
   const canManage = !readOnly && memberRole(role);
+  const attributions = useCommissionAttributions(organizationId, store.commission_summaries);
+  const commissionSummaries = useMemo(
+    () => attributeCommissions(store.commission_summaries, attributions.rows ?? [], canManage),
+    [attributions.rows, canManage, store.commission_summaries],
+  );
   const [commissionQuery, setCommissionQuery] = useState("");
   const [commissionMonth, setCommissionMonth] = useState("");
   const [officerFilter, setOfficerFilter] = useState("all");
@@ -28672,7 +28697,7 @@ function CommissionSummaryView({
     allocationRowsFor(summary).reduce((sum, allocation) => sum + n(allocation.amount), 0);
   const officerIds = Array.from(
     new Set(
-      store.commission_summaries.flatMap((summary) =>
+      commissionSummaries.flatMap((summary) =>
         allocationRowsFor(summary)
           .map((allocation) => text(allocation.recipient_user_id, ""))
           .filter(Boolean),
@@ -28682,7 +28707,7 @@ function CommissionSummaryView({
   const deferredCommissionQuery = useDeferredValue(commissionQuery);
   const filteredRows = useMemo(() => {
     const normalizedQuery = deferredCommissionQuery.trim().toLowerCase();
-    return store.commission_summaries.filter((summary) => {
+    return commissionSummaries.filter((summary) => {
       const allocations = allocationRowsFor(summary);
       if (!allocations.length) return false;
       if (
@@ -28702,6 +28727,7 @@ function CommissionSummaryView({
         summary.my_officer_name,
         ...allocations.flatMap((allocation) => [
           allocation.recipient_name,
+          allocation.sales_origin_name,
           userName(allocation.recipient_user_id),
         ]),
       ].some((value) => text(value, "").toLowerCase().includes(normalizedQuery));
@@ -28711,15 +28737,23 @@ function CommissionSummaryView({
     deferredCommissionQuery,
     commissionMonth,
     officerFilter,
-    store.commission_summaries,
+    commissionSummaries,
     userName,
   ]);
   const totals = commissionTotals(filteredRows.flatMap((summary) =>
     allocationRowsFor(summary).filter((allocation) => officerFilter === "all" || allocation.recipient_user_id === officerFilter),
   ));
 
+  // Finance pays a Sales Agent's share to the Sales Origin, who passes it on.
   const shareStatus = (summary: Row, allocation: Row) =>
-    commissionPayoutStatus(allocation.payout_state, peso.format(n(summary.client_remaining_balance)));
+    allocation.sales_origin_name && allocation.status === "paid"
+      ? { status: "paid", label: releasedLabel(text(allocation.sales_origin_name)) }
+      : commissionPayoutStatus(allocation.payout_state, peso.format(n(summary.client_remaining_balance)));
+  const filteredAttributions = canManage
+    ? (attributions.rows ?? []).filter((row) => row.agent_user_id === officerFilter
+        && filteredRows.some((summary) => summary.quotation_id === row.quotation_id))
+    : [];
+  const agentTotals = attributionTotals(filteredAttributions);
   // One status when every share agrees; otherwise the open one is named.
   const payoutStatus = (summary: Row) => {
     const shares = allocationRowsFor(summary);
@@ -28742,6 +28776,7 @@ function CommissionSummaryView({
       return {
         role: commissionRoleLabel(allocation.allocation_role),
         name: text(allocation.recipient_name, userName(allocation.recipient_user_id)),
+        origin: text(allocation.sales_origin_name, ""),
         amount: n(allocation.amount),
         status: shareStatus(summary, allocation).label,
       };
@@ -28749,6 +28784,18 @@ function CommissionSummaryView({
   const hasPaymentData = (summary: Row) => Object.prototype.hasOwnProperty.call(summary, "client_payment_status");
   const summaryPaymentStatus = (summary: Row) =>
     hasPaymentData(summary) ? text(summary.client_payment_status, "unpaid") : "payment_data_unavailable";
+
+  // Totals wait for this list, so a share is never counted under the wrong person.
+  if (attributions.error || !attributions.rows) return (
+    <Panel title={readOnly ? "My Commission Summary" : "Commission Summary"} detail="Commission shares from approved quotations that are in Production.">
+      {attributions.error ? (
+        <div className="border-t border-[var(--color-border)] px-4 py-8 text-center">
+          <p role="alert" className="mb-3 text-[13px] text-[var(--color-danger-text)]">Commissions could not load. Please try again.</p>
+          <Button secondary onClick={attributions.retry}><RotateCcw size={14} className="button-icon" aria-hidden="true" />Try again</Button>
+        </div>
+      ) : <LoadingState variant="section" label="Loading commissions..." />}
+    </Panel>
+  );
 
   return (
     <div className="space-y-4">
@@ -28761,12 +28808,15 @@ function CommissionSummaryView({
         }
       >
         <FinanceTotals
-          items={[
+          items={filteredAttributions.length ? [
+            { label: NOT_YET_RELEASED, value: peso.format(agentTotals.notYetReleased) },
+            { label: releasedLabel(filteredAttributions[0].origin_name), value: peso.format(agentTotals.released), className: "text-[var(--color-success-text)]" },
+          ] : [
             { label: "Paid", value: peso.format(totals.paid), className: "text-[var(--color-success-text)]" },
             { label: "Ready to pay", value: peso.format(totals.ready) },
             { label: "Waiting for client", value: peso.format(totals.waiting) },
           ]}
-          note="Ready to pay means the client has paid in full, including payouts still waiting for approval."
+          note={filteredAttributions.length ? undefined : "Ready to pay means the client has paid in full, including payouts still waiting for approval."}
         />
         <div className="flex flex-wrap items-end gap-2 border-b border-[#e4e8ef] px-3 py-2 sm:px-4">
           <label className="min-w-48 flex-1 text-[11px] font-medium">
@@ -28814,7 +28864,7 @@ function CommissionSummaryView({
                 <option value="all">All pricing officers</option>
                 {officerIds.map((userId) => (
                   <option key={userId} value={userId}>
-                    {userName(userId)}
+                    {attributions.rows?.find((row) => row.agent_user_id === userId)?.agent_name ?? userName(userId)}
                   </option>
                 ))}
               </select>
@@ -28851,7 +28901,7 @@ function CommissionSummaryView({
           />
         ) : (
           <Empty>
-            {store.commission_summaries.length
+            {commissionSummaries.some((summary) => allocationRowsFor(summary).length)
               ? "No Commission Summaries match the selected filters."
               : canManage
                 ? "Commissions will appear here once an approved project is in Production."
@@ -28859,6 +28909,11 @@ function CommissionSummaryView({
           </Empty>
         )}
       </Panel>
+      {readOnly && attributions.rows.length > 0 && (
+        <Panel title="To pay Sales Agent" detail="Finance releases these shares to you, and you pay them to the Sales Agent. They are not part of your commission above.">
+          <AttributedCommissions rows={attributions.rows} showAgent />
+        </Panel>
+      )}
       {openedSummary && (
         <div className="fixed inset-0 z-[70] grid place-items-center bg-[var(--color-overlay)] p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpenedSummary(null); }}>
           <section role="dialog" aria-modal="true" aria-labelledby="commission-detail-title" className="max-h-[calc(100dvh-2rem)] w-full max-w-lg min-w-0 overflow-y-auto rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 shadow-none">
@@ -28871,7 +28926,10 @@ function CommissionSummaryView({
               ["Quotation date", summaryDate(openedSummary)],
               ["Client", summaryParty(openedSummary).clientName],
               ["Company", summaryParty(openedSummary).companyName],
-              ...summaryOfficers(openedSummary).map((officer): [string, string] => [officer.role, officer.name + " · " + peso.format(officer.amount) + " · " + officer.status]),
+              ...summaryOfficers(openedSummary).flatMap((officer): [string, string][] => [
+                ...(officer.origin ? [["Sales Origin", officer.origin] as [string, string]] : []),
+                [officer.role, officer.name + " · " + peso.format(officer.amount) + " · " + officer.status],
+              ]),
               ["Grand Total", peso.format(n(openedSummary.grand_total))],
               ["Client payment", <Status key="payment" value={summaryPaymentStatus(openedSummary)} />],
               ["Pending payment", peso.format(n(openedSummary.client_pending_payment_amount))],
@@ -29630,13 +29688,14 @@ export function HuswellWorkspace({
   );
   const financeRole = role;
   const revisedFinanceRole = role;
+  const isSalesAgent = role === "sales_agent";
   const defaultWorkspaceView: View = role === "hp_operator"
     ? "Printing"
     : role === "accountant"
       ? "Finance Overview"
       : role === "hr"
         ? "Attendance"
-      : role === "lead_coordinator"
+      : role === "lead_coordinator" || isSalesAgent
         ? "Leads"
         : isManagementRole
           ? "Approvals"
@@ -29661,6 +29720,7 @@ export function HuswellWorkspace({
   // The pages inside the HP LATEX 700W menu, by role.
   const hpLatexViews = useMemo<View[]>(() => {
     if (role === "hr") return [];
+    if (role === "sales_agent") return [];
     const isLeadCoordinator = role === "lead_coordinator";
     return [
       "Printing Summary",
@@ -29755,6 +29815,7 @@ export function HuswellWorkspace({
     accountant: ["Finance Overview", "Supplier's List", "Finance Monitoring", "Finance Requests", "Finance Commissions", "Finance Transactions History", "Printing", "Announcements", "Policy"],
     lead_coordinator: ["Leads", "Supplier's List", "Lead Costing", "Announcements", "Policy"],
     hr: ["Attendance", "Salary", "Letter Request", "Announcements", "Policy"],
+    sales_agent: ["Leads", "Project Status", "Commissions"],
     payroll: ["Dashboard", "Supplier's List", "Payroll & Leave", "Letter Request", "Directory", "Printing", "Announcements", "Policy"],
     production: ["Dashboard", "Supplier's List", "Production", "Inventory", "Finance Foundation", "Printing", "Announcements", "Policy"],
     viewer: [
@@ -30400,7 +30461,7 @@ export function HuswellWorkspace({
   }, [active, client, leadMode, organizationId, productionApprovalEnabled, productionOperationsEnabled, refreshTables, role]);
   useEffect(() => {
     setSidebarQueueCounts(null);
-    if (!currentUserLoaded || !currentUserId) return;
+    if (!currentUserLoaded || !currentUserId || role === "sales_agent") return;
     void refreshSidebarQueueCounts();
     // A tab nobody is looking at does not ask the database. It catches up when opened.
     const refreshWhenVisible = () => {
@@ -30412,8 +30473,9 @@ export function HuswellWorkspace({
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
-  }, [currentUserId, currentUserLoaded, refreshSidebarQueueCounts]);
+  }, [currentUserId, currentUserLoaded, refreshSidebarQueueCounts, role]);
   useEffect(() => {
+    if (role === "sales_agent") return;
     const isManagement = memberRole(role);
     const isFinance = memberRole(role) || role === "accountant";
     const isInternalFinance = role === "accountant";
@@ -30674,6 +30736,15 @@ export function HuswellWorkspace({
         { view: "Policy", icon: ScrollText },
       ],
     },
+  ] : isSalesAgent ? [
+    {
+      label: "Sales & Marketing",
+      items: [
+        { view: "Leads", icon: ClipboardCheck },
+        { view: "Project Status", icon: FileText },
+        { view: "Commissions", icon: PhilippinePeso },
+      ],
+    },
   ] : role === "hp_operator" ? [
     {
       label: "Printing",
@@ -30744,7 +30815,7 @@ export function HuswellWorkspace({
           : "Monitor business performance and current work.",
     },
     Leads: {
-      title: isManagementRole ? "Lead management" : leads.title,
+      title: isManagementRole ? "Lead management" : isSalesAgent ? "My Leads" : leads.title,
       detail:
         role === "lead_coordinator"
           ? "Receive leads, add new leads, and transfer ownership to a Sales & Pricing Officer."
@@ -30753,6 +30824,10 @@ export function HuswellWorkspace({
             : isManagementRole
               ? "Add and assign leads, then review officer-submitted lead changes from the Approval Center."
               : leads.detail,
+    },
+    "Project Status": {
+      title: "Project Status",
+      detail: "Where each project from your leads is now.",
     },
     "Lead Costing": {
       title: "Lead & Costing",
@@ -30982,7 +31057,7 @@ export function HuswellWorkspace({
       detail: "Manage business defaults, profile details, and staff access.",
     },
     Commissions: {
-      title: "Commissions",
+      title: isSalesAgent ? "My Commission" : "Commissions",
       detail: role === "sales_pricing_officer"
         ? "View commission allocations assigned to your Price Quotations."
         : "Manage Pricing Officer Commission allocations.",
@@ -31015,6 +31090,10 @@ export function HuswellWorkspace({
         role={role}
         internalFinanceEnabled={internalFinanceEnabled}
       />
+    ) : isSalesAgent ? (
+      active === "Project Status" ? <SalesAgentProjects organizationId={organizationId} />
+        : active === "Commissions" ? <SalesAgentCommission organizationId={organizationId} />
+        : <SalesAgentLeads organizationId={organizationId} notice={setMessage} statuses={leadStatuses} contactMethods={leadContactMethods} />
     ) : loading ? (
       <Panel
         title={
@@ -31293,6 +31372,7 @@ export function HuswellWorkspace({
     ) : active === "Commissions" ? (
       <CommissionSummaryView
         store={store}
+        organizationId={organizationId}
         role={role}
         readOnly={role === "sales_pricing_officer"}
       />
@@ -31388,7 +31468,8 @@ export function HuswellWorkspace({
     label?: string;
   }) => {
     const navigationLabel =
-      label ? label : view === "Dashboard" && isProjectOfficerRole(role)
+      label ? label : isSalesAgent && view !== "Project Status" ? (view === "Leads" ? "My Leads" : "My Commission")
+      : view === "Dashboard" && isProjectOfficerRole(role)
         ? "KPI"
       : view === "Announcements"
           ? "Announcements"

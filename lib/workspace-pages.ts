@@ -3,6 +3,7 @@ export const WORKSPACE_PAGES = [
   { view: "Dashboard", slug: "dashboard", title: "Dashboard" },
   { view: "Approvals", slug: "approvals", title: "Approvals" },
   { view: "Leads", slug: "leads", title: "Leads" },
+  { view: "Project Status", slug: "project-status", title: "Project Status" },
   { view: "Lead Costing", slug: "lead-costing", title: "Lead Costing" },
   { view: "Price Quotations", slug: "price-quotations", title: "Price Quotations" },
   { view: "Price Quotation Review", slug: "quotation-review", title: "Quotation Review Queue" },
