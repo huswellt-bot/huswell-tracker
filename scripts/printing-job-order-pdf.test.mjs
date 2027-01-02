@@ -43,19 +43,19 @@ const bodyRowCount = (html) =>
 test("Job Order PDF is A5 portrait and follows the paper form", () => {
   const html = renderPrintingJobOrderHtml(baseInput, { logoSrc: pngDataUri });
   assert.match(html, /@page \{ size: 148mm 210mm;/);
-  assert.match(html, /<h1 class="document-title">Job Order<\/h1>/);
-  assert.match(html, /72 Adrian St\., North Fairview Park Subd\./);
-  assert.doesNotMatch(html, /Revision/);
+  assert.match(html, /<div class="company-name">HUSWELL TRADING<\/div>/);
+  assert.equal((html.match(/<svg class="contact-icon"/g) ?? []).length, 3);
+  assert.doesNotMatch(html, /72 Adrian St\.|document-title|Rev\. /);
   assert.match(html, /www\.huswelltrading\.com/);
   assert.match(html, /sales@huswelltrading\.com/);
   assert.match(html, /0917-318-3354 \/ 0917-169-7153/);
   assert.match(html, /<img class="logo" src="data:image\/png;base64,/);
-  assert.match(html, />Job Order No\.<\/span>\s*<span class="order-no">JO-2026-0007<\/span>/);
+  assert.match(html, />Job Order No\.<\/span>\s*<span>JO-2026-0007<\/span>/);
   assert.doesNotMatch(html, /Receipt No|PR-2026-0051/);
-  assert.match(html, />Date<\/span>\s*<span>Dec 21, 2026</);
   for (const label of ["Client Name", "Company Name", "Contact Number", "Delivery Address"]) {
     assert.match(html, new RegExp(label));
   }
+  assert.match(html, /<td class="center">4<\/td><td class="center">pc<\/td>/);
   assert.match(html, /Notes \/ Remarks/);
   assert.doesNotMatch(html, /Requestor/);
   assert.doesNotMatch(html, /Checklist|Checked by|Approved by|Received by|Client Approval/i);

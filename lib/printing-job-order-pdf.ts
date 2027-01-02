@@ -83,6 +83,8 @@ const columnWidths: Record<string, string> = {
   unit: "13%",
 };
 
+const centeredColumns = new Set(["quantity", "unit"]);
+
 const asRecord = (input: unknown): PdfRecord =>
   input && typeof input === "object" && !Array.isArray(input)
     ? (input as PdfRecord)
@@ -183,6 +185,15 @@ const revisionLabel = (input: unknown) =>
 const totalRow = (label: string, amount: string, strong = false) =>
   `<div class="total-row${strong ? " total-row--final line-above" : ""}"><span>${label}</span><span>${amount}</span></div>`;
 
+const contactLine = (icon: string, label: string) =>
+  `<div class="contact-line"><svg class="contact-icon" viewBox="0 0 24 24" fill="none" stroke="#1f2328" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg><span>${label}</span></div>`;
+const webIcon =
+  '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>';
+const mailIcon =
+  '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>';
+const phoneIcon =
+  '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>';
+
 const signatureBlock = (
   label: string,
   name: unknown,
@@ -221,6 +232,7 @@ const THIN_LINE_STYLES = `      .line-below { ${lineBackground(lineBottom)} }
       th:first-child { ${lineBackground(lineTop + lineLeft + lineRight + lineBottom)} }`;
 
 const PRICE_STYLES = `      .right { text-align: right; }
+      .center { text-align: center; }
       .line-remarks { color: #57606a; font-size: 7pt; }
       .totals { margin: 6px 0 0 auto; page-break-inside: avoid; width: 52%; }
       .total-row { display: flex; font-size: 8pt; justify-content: space-between; padding: 2px 4px; }
@@ -245,7 +257,7 @@ export function renderPrintingJobOrderHtml(
     .join("");
   const filledRows = rows.map(
     (values) =>
-      `<tr>${columns.map((column) => `<td>${escapeHtml(values[column.key], "")}</td>`).join("")}</tr>`,
+      `<tr>${columns.map((column) => `<td${centeredColumns.has(column.key) ? ' class="center"' : ""}>${escapeHtml(values[column.key], "")}</td>`).join("")}</tr>`,
   );
   const blankRows = Array.from(
     { length: Math.max(0, MIN_TABLE_ROWS - filledRows.length) },
@@ -254,7 +266,6 @@ export function renderPrintingJobOrderHtml(
 
   const logoSrc = imageSrc(assets.logoSrc);
   const title = `${text(input.job_order_no, "Printing Job Order")} - ${price ? "Printing Price" : "Printing Job Order"}`;
-  const revision = price ? revisionLabel(price.price_revision) : "";
   const productTable = price
     ? `<table>
       <colgroup><col><col style="width: 10%"><col style="width: 11%"><col style="width: 17%"><col style="width: 19%"></colgroup>
@@ -262,7 +273,7 @@ export function renderPrintingJobOrderHtml(
       <tbody>${price.lines
         .map(
           (line) =>
-            `<tr><td>${escapeHtml(line.description, "")}${text(line.remarks, "") ? `<div class="line-remarks">${escapeHtml(line.remarks)}</div>` : ""}</td><td class="right">${plainNumber(line.quantity)}</td><td>${escapeHtml(line.unit, "")}</td><td class="right">${money(line.final_unit_price, 4)}</td><td class="right">${money(line.final_total)}</td></tr>`,
+            `<tr><td>${escapeHtml(line.description, "")}${text(line.remarks, "") ? `<div class="line-remarks">${escapeHtml(line.remarks)}</div>` : ""}</td><td class="center">${plainNumber(line.quantity)}</td><td class="center">${escapeHtml(line.unit, "")}</td><td class="right">${money(line.final_unit_price, 4)}</td><td class="right">${money(line.final_total)}</td></tr>`,
         )
         .join("")}</tbody>
     </table>
@@ -288,16 +299,15 @@ export function renderPrintingJobOrderHtml(
       * { box-sizing: border-box; }
       html, body { margin: 0; padding: 0; color: #1f2328; font-family: Arial, Helvetica, sans-serif; font-size: 8.5pt; }
       body { line-height: 1.3; }
-      .header { ${lineBackground(lineBottom)} align-items: stretch; display: flex; padding-bottom: 9px; }
-      .logo-column { align-items: center; display: flex; flex: 0 0 auto; padding-right: 12px; }
-      .logo { display: block; height: auto; width: 120px; }
-      .brand-fallback { font-size: 20px; font-weight: 700; letter-spacing: 0.06em; }
-      .company { align-self: center; flex: 1 1 auto; font-size: 7pt; min-width: 0; padding-right: 10px; }
-      .document { align-self: stretch; display: flex; flex: 0 0 188px; flex-direction: column; justify-content: center; padding-left: 12px; }
-      .document-title { color: #b42318; font-size: 13pt; line-height: 1.15; margin: 0 0 5px; text-transform: uppercase; }
-      .document-row { align-items: baseline; display: flex; margin-top: 1.5px; }
-      .document-label { flex: 0 0 82px; }
-      .order-no { font-weight: 700; }
+      .header { align-items: center; display: flex; }
+      .logo-column { flex: 0 0 52%; padding: 4px 14px 4px 0; }
+      .logo { display: block; height: auto; margin: 0 auto; width: 42mm; }
+      .brand-fallback { font-size: 28px; font-weight: 700; letter-spacing: 0.06em; }
+      .company { flex: 1 1 auto; min-width: 0; padding-left: 12px; }
+      .company-name { font-size: 11pt; font-weight: 700; line-height: 1.2; margin-bottom: 3px; }
+      .contact-line { align-items: center; display: flex; font-size: 8pt; font-weight: 700; gap: 6px; margin-top: 2px; }
+      .contact-icon { flex: 0 0 auto; height: 11px; width: 11px; }
+      .order-no { color: #b42318; display: flex; font-size: 8.5pt; font-weight: 700; gap: 10px; justify-content: flex-end; margin-top: 5px; }
       .field-label { flex: 0 0 auto; font-weight: 700; }
       .field-value { flex: 1 1 auto; min-height: 15px; min-width: 0; overflow-wrap: anywhere; padding: 0 2px; }
       .section-title { align-items: center; display: flex; font-size: 8.5pt; font-weight: 700; gap: 6px; letter-spacing: 0.02em; margin: 8px 0 4px; page-break-after: avoid; text-transform: uppercase; }
@@ -326,23 +336,16 @@ ${PRICE_STYLES}
   </head>
   <body>
     <header class="header">
-      <div class="logo-column">${logoSrc ? `<img class="logo" src="${logoSrc}" alt="Huswell Trading">` : `<div class="brand-fallback">Huswell</div>`}</div>
-      <div class="company line-right">
-        <div>72 Adrian St., North Fairview Park Subd., Brgy. North Fairview, Quezon City, Metro Manila</div>
-        <div>0917-318-3354 / 0917-169-7153</div>
-        <div>sales@huswelltrading.com</div>
-        <div>www.huswelltrading.com</div>
-      </div>
-      <div class="document">
-        <h1 class="document-title">${price ? "Printing Price" : "Job Order"}</h1>
-        <div class="document-row"><span class="document-label">Job Order No.</span>
-          <span class="order-no">${escapeHtml(input.job_order_no, "")}</span></div>
-        <div class="document-row"><span class="document-label">Date</span>
-          <span>${escapeHtml(formatDate(preparedDate), "")}</span></div>
-        ${revision ? `<div class="document-row"><span class="document-label">Revision</span>
-          <span>${revision}</span></div>` : ""}
+      <div class="logo-column line-right">${logoSrc ? `<img class="logo" src="${logoSrc}" alt="Huswell Trading">` : `<div class="brand-fallback">Huswell</div>`}</div>
+      <div class="company">
+        <div class="company-name">HUSWELL TRADING</div>
+        ${contactLine(webIcon, "www.huswelltrading.com")}
+        ${contactLine(mailIcon, "sales@huswelltrading.com")}
+        ${contactLine(phoneIcon, "0917-318-3354 / 0917-169-7153")}
       </div>
     </header>
+    <div class="order-no"><span>Job Order No.</span>
+      <span>${escapeHtml(input.job_order_no, "")}</span></div>
 
     <h2 class="section-title">Client Information</h2>
     <section class="client-grid">

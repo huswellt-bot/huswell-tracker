@@ -91,9 +91,11 @@ const final = { subtotal: 1300, vat_rate: 12, vat_amount: 156, total: 1456, pric
 
 test("the price PDF shows final prices, VAT, and total without markups", () => {
   const html = renderPrintingJobOrderHtml(jobOrder, { logoSrc: "data:image/png;base64,AAAA" }, final);
-  for (const shown of ["1,300.00", "156.00", "1,456.00", "Rev. 1"]) assert.ok(html.includes(shown), shown);
-  assert.match(html, /<h1 class="document-title">Printing Price<\/h1>/);
-  assert.match(html, />Revision<\/span>\s*<span>Rev\. 1</);
+  for (const shown of ["1,300.00", "156.00", "1,456.00"]) assert.ok(html.includes(shown), shown);
+  assert.match(html, />Job Order No\.<\/span>\s*<span>JO-2026-0007<\/span>/);
+  assert.doesNotMatch(html, /Rev\. /);
+  assert.doesNotMatch(html, /document-title/);
+  assert.match(html, /<td class="center">10<\/td><td class="center">pc<\/td>/);
   assert.doesNotMatch(html, /markup|direct cost|discount/i);
 });
 
